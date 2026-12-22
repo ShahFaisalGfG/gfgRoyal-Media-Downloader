@@ -1,0 +1,650 @@
+[
+ {
+  "url": "https://www.youtube.com/playlist?list=PLtest123",
+  "kind": "playlist",
+  "source_id": "PLtest123",
+  "site": "youtube",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "a6e0d771fbc464e8",
+  "is_collection": true,
+  "canonical": "https://www.youtube.com/playlist?list=PLtest123",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw&list=PLtest123",
+  "kind": "playlist",
+  "source_id": "PLtest123",
+  "site": "youtube",
+  "tab": "",
+  "video_id": "jNQXAC9IVRw",
+  "archive_key": "a6e0d771fbc464e8",
+  "is_collection": true,
+  "canonical": "https://www.youtube.com/watch?v=jNQXAC9IVRw&list=PLtest123",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+  "kind": "video",
+  "source_id": "jNQXAC9IVRw",
+  "site": "youtube",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "single-videos",
+  "is_collection": false,
+  "canonical": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+  "likely_media": true
+ },
+ {
+  "url": "https://youtu.be/jNQXAC9IVRw",
+  "kind": "video",
+  "source_id": "jNQXAC9IVRw",
+  "site": "youtube",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "single-videos",
+  "is_collection": false,
+  "canonical": "https://youtu.be/jNQXAC9IVRw",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.youtube.com/live/jNQXAC9IVRw",
+  "kind": "video",
+  "source_id": "jNQXAC9IVRw",
+  "site": "youtube",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "single-videos",
+  "is_collection": false,
+  "canonical": "https://www.youtube.com/live/jNQXAC9IVRw",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.youtube.com/shorts/jNQXAC9IVRw",
+  "kind": "short",
+  "source_id": "jNQXAC9IVRw",
+  "site": "youtube",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "shorts",
+  "is_collection": false,
+  "canonical": "https://www.youtube.com/shorts/jNQXAC9IVRw",
+  "likely_media": true
+ },
+ {
+  "url": "https://music.youtube.com/watch?v=jNQXAC9IVRw",
+  "kind": "video",
+  "source_id": "jNQXAC9IVRw",
+  "site": "youtube",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "single-videos",
+  "is_collection": false,
+  "canonical": "https://music.youtube.com/watch?v=jNQXAC9IVRw",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw",
+  "kind": "video",
+  "source_id": "jNQXAC9IVRw",
+  "site": "youtube",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "single-videos",
+  "is_collection": false,
+  "canonical": "https://www.youtube-nocookie.com/embed/jNQXAC9IVRw",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.youtube.com/@SomeChannel",
+  "kind": "channel",
+  "source_id": "@SomeChannel",
+  "site": "youtube",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "channel-bfd7bfd1e3cd39d4",
+  "is_collection": true,
+  "canonical": "https://www.youtube.com/@SomeChannel",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.youtube.com/@SomeChannel/shorts",
+  "kind": "channel",
+  "source_id": "@SomeChannel/shorts",
+  "site": "youtube",
+  "tab": "shorts",
+  "video_id": "",
+  "archive_key": "channel-9238017bcd0d96c1",
+  "is_collection": true,
+  "canonical": "https://www.youtube.com/@SomeChannel/shorts",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.youtube.com/channel/UCabc/videos",
+  "kind": "channel",
+  "source_id": "channel/UCabc/videos",
+  "site": "youtube",
+  "tab": "videos",
+  "video_id": "",
+  "archive_key": "channel-c20e6c719eb36e60",
+  "is_collection": true,
+  "canonical": "https://www.youtube.com/channel/UCabc/videos",
+  "likely_media": true
+ },
+ {
+  "url": "  https://vimeo.com/123#t=5  ",
+  "kind": "generic",
+  "source_id": "https://vimeo.com/123",
+  "site": "vimeo",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "generic-7eb4e7d784355fa7",
+  "is_collection": true,
+  "canonical": "https://vimeo.com/123",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.instagram.com/reel/abc/",
+  "kind": "short",
+  "source_id": "https://www.instagram.com/reel/abc/",
+  "site": "instagram",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "instagram-shorts",
+  "is_collection": false,
+  "canonical": "https://www.instagram.com/reel/abc/",
+  "likely_media": true
+ },
+ {
+  "url": "https://example.com/watch/1",
+  "kind": "generic",
+  "source_id": "https://example.com/watch/1",
+  "site": "example.com",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "generic-8badfdfd855293fa",
+  "is_collection": true,
+  "canonical": "https://example.com/watch/1",
+  "likely_media": false
+ },
+ {
+  "url": "https://www.youtube.com/watch?v=test",
+  "error": "This YouTube link looks incomplete. Copy the video's link again."
+ },
+ {
+  "url": "https://www.youtube.com/playlist?list=",
+  "error": "This YouTube playlist link looks broken. Copy the playlist's link again."
+ },
+ {
+  "url": "https://www.youtube.com/playlist",
+  "error": "This YouTube playlist link looks broken. Copy the playlist's link again."
+ },
+ {
+  "url": "https://www.youtube.com/shorts/invalid",
+  "error": "This YouTube link looks incomplete. Copy the video's link again."
+ },
+ {
+  "url": "https://www.youtube.com/feed/history",
+  "error": "This YouTube link isn't a video, Short, playlist, or channel. Copy the link of one of those."
+ },
+ {
+  "url": "ftp://example.com/video",
+  "error": "Paste a link that starts with https:// (copy it from your browser's address bar)."
+ },
+ {
+  "url": "file:///C:/Windows/win.ini",
+  "error": "Paste a link that starts with https:// (copy it from your browser's address bar)."
+ },
+ {
+  "url": "javascript:alert(1)",
+  "error": "Paste a link that starts with https:// (copy it from your browser's address bar)."
+ },
+ {
+  "url": "https://exa mple.com/",
+  "error": "The link has spaces or hidden characters in it. Copy it again."
+ },
+ {
+  "url": "",
+  "error": "Paste a link to a video, playlist, or channel."
+ },
+ {
+  "url": "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "error": "This link is too long. Copy it again from your browser."
+ },
+ {
+  "url": "https://www.tiktok.com/@some.user/video/7300000000000000001?is_from_webapp=1&sender_device=pc",
+  "kind": "short",
+  "source_id": "https://www.tiktok.com/@some.user/video/7300000000000000001",
+  "site": "tiktok",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "tiktok-shorts",
+  "is_collection": false,
+  "canonical": "https://www.tiktok.com/@some.user/video/7300000000000000001",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.tiktok.com/@some.user/photo/7300000000000000002",
+  "kind": "short",
+  "source_id": "https://www.tiktok.com/@some.user/photo/7300000000000000002",
+  "site": "tiktok",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "tiktok-shorts",
+  "is_collection": false,
+  "canonical": "https://www.tiktok.com/@some.user/photo/7300000000000000002",
+  "likely_media": true
+ },
+ {
+  "url": "https://vm.tiktok.com/ZMabc123/",
+  "kind": "short",
+  "source_id": "https://vm.tiktok.com/ZMabc123/",
+  "site": "tiktok",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "tiktok-shorts",
+  "is_collection": false,
+  "canonical": "https://vm.tiktok.com/ZMabc123/",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.tiktok.com/@some.user",
+  "kind": "profile",
+  "source_id": "https://www.tiktok.com/@some.user",
+  "site": "tiktok",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "profile-ff936dce55aa69e9",
+  "is_collection": true,
+  "canonical": "https://www.tiktok.com/@some.user",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.instagram.com/reel/Cabc_12-x/?igsh=abc",
+  "kind": "short",
+  "source_id": "https://www.instagram.com/reel/Cabc_12-x/",
+  "site": "instagram",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "instagram-shorts",
+  "is_collection": false,
+  "canonical": "https://www.instagram.com/reel/Cabc_12-x/",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.instagram.com/someone/reel/Cabc/",
+  "kind": "short",
+  "source_id": "https://www.instagram.com/someone/reel/Cabc/",
+  "site": "instagram",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "instagram-shorts",
+  "is_collection": false,
+  "canonical": "https://www.instagram.com/someone/reel/Cabc/",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.instagram.com/p/Cabc123/?img_index=2",
+  "kind": "post",
+  "source_id": "https://www.instagram.com/p/Cabc123/",
+  "site": "instagram",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "instagram-posts",
+  "is_collection": true,
+  "canonical": "https://www.instagram.com/p/Cabc123/",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.instagram.com/stories/someone/123/",
+  "kind": "post",
+  "source_id": "https://www.instagram.com/stories/someone/123/",
+  "site": "instagram",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "instagram-posts",
+  "is_collection": true,
+  "canonical": "https://www.instagram.com/stories/someone/123/",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.facebook.com/reel/123456789?mibextid=x",
+  "kind": "short",
+  "source_id": "https://www.facebook.com/reel/123456789",
+  "site": "facebook",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "facebook-shorts",
+  "is_collection": false,
+  "canonical": "https://www.facebook.com/reel/123456789",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.facebook.com/share/r/AbC1/",
+  "kind": "short",
+  "source_id": "https://www.facebook.com/share/r/AbC1/",
+  "site": "facebook",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "facebook-shorts",
+  "is_collection": false,
+  "canonical": "https://www.facebook.com/share/r/AbC1/",
+  "likely_media": true
+ },
+ {
+  "url": "https://fb.watch/abcDEF/",
+  "kind": "post",
+  "source_id": "https://fb.watch/abcDEF/",
+  "site": "facebook",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "facebook-posts",
+  "is_collection": true,
+  "canonical": "https://fb.watch/abcDEF/",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.facebook.com/watch/?v=123",
+  "kind": "post",
+  "source_id": "https://www.facebook.com/watch/?v=123",
+  "site": "facebook",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "facebook-posts",
+  "is_collection": true,
+  "canonical": "https://www.facebook.com/watch/?v=123",
+  "likely_media": true
+ },
+ {
+  "url": "https://x.com/some_user/status/123456?s=20&t=abc",
+  "kind": "post",
+  "source_id": "https://x.com/some_user/status/123456",
+  "site": "x",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "x-posts",
+  "is_collection": true,
+  "canonical": "https://x.com/some_user/status/123456",
+  "likely_media": true
+ },
+ {
+  "url": "https://twitter.com/i/web/status/123456",
+  "kind": "post",
+  "source_id": "https://twitter.com/i/web/status/123456",
+  "site": "x",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "x-posts",
+  "is_collection": true,
+  "canonical": "https://twitter.com/i/web/status/123456",
+  "likely_media": true
+ },
+ {
+  "url": "https://t.co/AbCd",
+  "kind": "post",
+  "source_id": "https://t.co/AbCd",
+  "site": "x",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "x-posts",
+  "is_collection": true,
+  "canonical": "https://t.co/AbCd",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.snapchat.com/spotlight/W7_EDlXWTBiXAEEni",
+  "kind": "short",
+  "source_id": "https://www.snapchat.com/spotlight/W7_EDlXWTBiXAEEni",
+  "site": "snapchat",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "snapchat-shorts",
+  "is_collection": false,
+  "canonical": "https://www.snapchat.com/spotlight/W7_EDlXWTBiXAEEni",
+  "likely_media": true
+ },
+ {
+  "url": "https://pin.it/abc",
+  "kind": "post",
+  "source_id": "https://pin.it/abc",
+  "site": "pinterest",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "pinterest-posts",
+  "is_collection": true,
+  "canonical": "https://pin.it/abc",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.reddit.com/r/videos/comments/abc/title/?share_id=1",
+  "kind": "post",
+  "source_id": "https://www.reddit.com/r/videos/comments/abc/title/",
+  "site": "reddit",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "reddit-posts",
+  "is_collection": true,
+  "canonical": "https://www.reddit.com/r/videos/comments/abc/title/",
+  "likely_media": true
+ },
+ {
+  "url": "https://v.redd.it/abc123",
+  "kind": "post",
+  "source_id": "https://v.redd.it/abc123",
+  "site": "reddit",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "reddit-posts",
+  "is_collection": true,
+  "canonical": "https://v.redd.it/abc123",
+  "likely_media": true
+ },
+ {
+  "url": "https://vimeo.com/123?utm_source=share&fbclid=1",
+  "kind": "generic",
+  "source_id": "https://vimeo.com/123",
+  "site": "vimeo",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "generic-7eb4e7d784355fa7",
+  "is_collection": true,
+  "canonical": "https://vimeo.com/123",
+  "likely_media": true
+ },
+ {
+  "url": "https://example.com/clip.mp4",
+  "kind": "generic",
+  "source_id": "https://example.com/clip.mp4",
+  "site": "example.com",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "generic-30da8b0ac243da0c",
+  "is_collection": true,
+  "canonical": "https://example.com/clip.mp4",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw&list=PLtest123&index=4",
+  "kind": "playlist",
+  "source_id": "PLtest123",
+  "site": "youtube",
+  "tab": "",
+  "video_id": "jNQXAC9IVRw",
+  "archive_key": "a6e0d771fbc464e8",
+  "is_collection": true,
+  "canonical": "https://www.youtube.com/watch?v=jNQXAC9IVRw&list=PLtest123&index=4",
+  "likely_media": true
+ },
+ {
+  "url": "https://youtu.be/jNQXAC9IVRw?list=PLtest123",
+  "kind": "playlist",
+  "source_id": "PLtest123",
+  "site": "youtube",
+  "tab": "",
+  "video_id": "jNQXAC9IVRw",
+  "archive_key": "a6e0d771fbc464e8",
+  "is_collection": true,
+  "canonical": "https://youtu.be/jNQXAC9IVRw?list=PLtest123",
+  "likely_media": true
+ },
+ {
+  "url": "https://music.youtube.com/watch?v=jNQXAC9IVRw&list=OLAK5uy_album",
+  "kind": "playlist",
+  "source_id": "OLAK5uy_album",
+  "site": "youtube",
+  "tab": "",
+  "video_id": "jNQXAC9IVRw",
+  "archive_key": "9309fc9412932dd5",
+  "is_collection": true,
+  "canonical": "https://music.youtube.com/watch?v=jNQXAC9IVRw&list=OLAK5uy_album",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw&list=RDjNQXAC9IVRw&start_radio=1",
+  "kind": "playlist",
+  "source_id": "RDjNQXAC9IVRw",
+  "site": "youtube",
+  "tab": "",
+  "video_id": "jNQXAC9IVRw",
+  "archive_key": "a624a9b9cdec5108",
+  "is_collection": true,
+  "canonical": "https://www.youtube.com/watch?v=jNQXAC9IVRw&list=RDjNQXAC9IVRw&start_radio=1",
+  "likely_media": true
+ },
+ {
+  "url": "https://youtu.be/jNQXAC9IVRw?si=abc&t=5",
+  "kind": "video",
+  "source_id": "jNQXAC9IVRw",
+  "site": "youtube",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "single-videos",
+  "is_collection": false,
+  "canonical": "https://youtu.be/jNQXAC9IVRw?t=5",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw&list=&pp=x",
+  "kind": "video",
+  "source_id": "jNQXAC9IVRw",
+  "site": "youtube",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "single-videos",
+  "is_collection": false,
+  "canonical": "https://www.youtube.com/watch?v=jNQXAC9IVRw&list=",
+  "likely_media": true
+ },
+ {
+  "url": "https://open.spotify.com/intl-de/track/4cOdK2wGLETKBW3PvgPWqT?si=x",
+  "kind": "video",
+  "source_id": "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT",
+  "site": "spotify",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "single-videos",
+  "is_collection": false,
+  "canonical": "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT",
+  "likely_media": true
+ },
+ {
+  "url": "https://spotify.link/abc",
+  "error": "Open this Spotify share link in your browser, then copy the open.spotify.com address it shows."
+ },
+ {
+  "url": "https://open.spotify.com/artist/4cOdK2wGLETKBW3PvgPWqT",
+  "error": "Only Spotify playlists, albums, and songs can be downloaded. Copy a link to one of them."
+ },
+ {
+  "url": "https://www.youtube.com/feed/playlists",
+  "kind": "playlist",
+  "source_id": "feed-playlists",
+  "site": "youtube",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "f670b5238677eacb",
+  "is_collection": true,
+  "canonical": "https://www.youtube.com/feed/playlists",
+  "likely_media": true
+ },
+ {
+  "url": "https://m.facebook.com/watch/?v=123&mibextid=x&utm_source=y",
+  "kind": "post",
+  "source_id": "https://m.facebook.com/watch/?v=123",
+  "site": "facebook",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "facebook-posts",
+  "is_collection": true,
+  "canonical": "https://m.facebook.com/watch/?v=123",
+  "likely_media": true
+ },
+ {
+  "url": "https://vm.tiktok.com/ZMabc/",
+  "kind": "short",
+  "source_id": "https://vm.tiktok.com/ZMabc/",
+  "site": "tiktok",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "tiktok-shorts",
+  "is_collection": false,
+  "canonical": "https://vm.tiktok.com/ZMabc/",
+  "likely_media": true
+ },
+ {
+  "url": "https://example.com/a%20b?q=x y&z=%C3%A9&fbclid=1#frag",
+  "error": "The link has spaces or hidden characters in it. Copy it again."
+ },
+ {
+  "url": "HTTPS://WWW.YouTube.com/watch?v=jNQXAC9IVRw",
+  "kind": "video",
+  "source_id": "jNQXAC9IVRw",
+  "site": "youtube",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "single-videos",
+  "is_collection": false,
+  "canonical": "https://WWW.YouTube.com/watch?v=jNQXAC9IVRw",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.youtube.com/c/Name/streams",
+  "kind": "channel",
+  "source_id": "c/Name/streams",
+  "site": "youtube",
+  "tab": "streams",
+  "video_id": "",
+  "archive_key": "channel-e1955d32c26e1529",
+  "is_collection": true,
+  "canonical": "https://www.youtube.com/c/Name/streams",
+  "likely_media": true
+ },
+ {
+  "url": "https://www.youtube.com/user/Name/about",
+  "error": "This YouTube link isn't a video, Short, playlist, or channel. Copy the link of one of those."
+ },
+ {
+  "url": "https://www.dailymotion.com/video/x8abc",
+  "kind": "generic",
+  "source_id": "https://www.dailymotion.com/video/x8abc",
+  "site": "dailymotion",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "generic-5e2a40e38cdb85de",
+  "is_collection": true,
+  "canonical": "https://www.dailymotion.com/video/x8abc",
+  "likely_media": true
+ },
+ {
+  "url": "https://sub.bandcamp.com/track/song",
+  "kind": "generic",
+  "source_id": "https://sub.bandcamp.com/track/song",
+  "site": "sub.bandcamp.com",
+  "tab": "",
+  "video_id": "",
+  "archive_key": "generic-5e1ffd46d3e9efcd",
+  "is_collection": true,
+  "canonical": "https://sub.bandcamp.com/track/song",
+  "likely_media": false
+ }
+]

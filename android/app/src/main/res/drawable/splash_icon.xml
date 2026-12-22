@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launch screen's icon: the app's play mark and download badge spring in on its rose tile.
+     Android 12 and later play it; older phones show it still (core-splashscreen). The rounded square is drawn here, inside
+     the circle Android cuts the icon to, as Android gives an icon only a round background. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector
+            android:width="108dp"
+            android:height="108dp"
+            android:viewportWidth="108"
+            android:viewportHeight="108">
+            <path android:pathData="M44.3,25H63.7A19.3,19.3 0,0 1,83 44.3V63.7A19.3,19.3 0,0 1,63.7 83H44.3A19.3,19.3 0,0 1,25 63.7V44.3A19.3,19.3 0,0 1,44.3 25Z">
+                <aapt:attr name="android:fillColor">
+                    <gradient
+                        android:endColor="#BE123C"
+                        android:endX="83"
+                        android:endY="83"
+                        android:startColor="#F43F5E"
+                        android:startX="25"
+                        android:startY="25"
+                        android:type="linear" />
+                </aapt:attr>
+            </path>
+            <group
+                android:pivotX="54"
+                android:pivotY="54"
+                android:scaleX="0.8"
+                android:scaleY="0.8">
+            <group
+                android:name="mark"
+                android:pivotX="54"
+                android:pivotY="54">
+                <path
+                    android:fillColor="#FFFFFF"
+                    android:pathData="M42.17,39.74L61.77,50.4L42.17,61.06Z"
+                    android:strokeWidth="8.64"
+                    android:strokeColor="#FFFFFF"
+                    android:strokeLineJoin="round" />
+                <path
+                    android:fillColor="#BE123C"
+                    android:pathData="M53.64,68.4a14.76,14.76 0,1 0,29.52 0a14.76,14.76 0,1 0,-29.52 0Z" />
+                <path
+                    android:fillColor="#FFFFFF"
+                    android:pathData="M56.16,68.4a12.24,12.24 0,1 0,24.48 0a12.24,12.24 0,1 0,-24.48 0Z" />
+                <path
+                    android:pathData="M68.4,62.52L68.4,73.91M63.26,69.03L68.4,73.91L73.54,69.03"
+                    android:strokeWidth="3.24"
+                    android:strokeColor="#BE123C"
+                    android:strokeLineCap="round"
+                    android:strokeLineJoin="round" />
+            </group>
+            </group>
+        </vector>
+    </aapt:attr>
+    <target android:name="mark">
+        <aapt:attr name="android:animation">
+            <set>
+                <objectAnimator
+                    android:duration="350"
+                    android:interpolator="@android:interpolator/overshoot"
+                    android:propertyName="scaleX"
+                    android:valueFrom="0.6"
+                    android:valueTo="1" />
+                <objectAnimator
+                    android:duration="350"
+                    android:interpolator="@android:interpolator/overshoot"
+                    android:propertyName="scaleY"
+                    android:valueFrom="0.6"
+                    android:valueTo="1" />
+            </set>
+        </aapt:attr>
+    </target>
+</animated-vector>

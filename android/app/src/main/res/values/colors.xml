@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The kit's background for Media Downloader's rose, so the launch screen and the app are one colour. -->
+    <color name="window_background">#FDF9FA</color>
+</resources>

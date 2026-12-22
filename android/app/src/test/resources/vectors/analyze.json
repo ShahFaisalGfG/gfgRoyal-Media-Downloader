@@ -1,0 +1,359 @@
+{
+ "parse": [
+  {
+   "info": {
+    "_type": "playlist",
+    "title": "List",
+    "extractor_key": "YoutubeTab",
+    "uploader": "Me",
+    "entries": [
+     {
+      "id": "a",
+      "title": "A",
+      "duration": 60,
+      "thumbnails": [
+       {
+        "url": "s",
+        "width": 120
+       },
+       {
+        "url": "m",
+        "width": 336
+       }
+      ]
+     },
+     {
+      "id": "b",
+      "title": "B",
+      "playlist_index": 5,
+      "availability": "private"
+     },
+     {
+      "title": "no id"
+     },
+     {
+      "id": "c",
+      "url": "https://soundcloud.com/band/world-on-fire-1"
+     }
+    ]
+   },
+   "options": {},
+   "result": {
+    "kind": "playlist",
+    "title": "List",
+    "extractor": "YoutubeTab",
+    "webpage_url": "",
+    "uploader": "Me",
+    "thumbnail": "",
+    "duration": 0.0,
+    "live_status": "",
+    "release_timestamp": 0.0,
+    "heights": [],
+    "subtitle_langs": [],
+    "auto_subtitle_langs": [],
+    "language": "",
+    "audio_tracks": [],
+    "artist": "",
+    "track": "",
+    "album": "",
+    "entries": [
+     {
+      "id": "a",
+      "title": "A",
+      "index": 1,
+      "duration": 60.0,
+      "url": "",
+      "live_status": "",
+      "availability": "",
+      "thumbnail": "m",
+      "named": true
+     },
+     {
+      "id": "b",
+      "title": "B",
+      "index": 5,
+      "duration": 0.0,
+      "url": "",
+      "live_status": "",
+      "availability": "private",
+      "thumbnail": "",
+      "named": true
+     },
+     {
+      "id": "c",
+      "title": "World on fire 1",
+      "index": 4,
+      "duration": 0.0,
+      "url": "https://soundcloud.com/band/world-on-fire-1",
+      "live_status": "",
+      "availability": "",
+      "thumbnail": "",
+      "named": false
+     }
+    ],
+    "chapters": [],
+    "selectable": true,
+    "size_estimate": 0
+   }
+  },
+  {
+   "info": {
+    "_type": "playlist",
+    "title": "Ch",
+    "entries": [
+     {
+      "_type": "url",
+      "id": "UC1",
+      "ie_key": "YoutubeTab"
+     }
+    ]
+   },
+   "options": {},
+   "result": {
+    "kind": "playlist",
+    "title": "Ch",
+    "extractor": "",
+    "webpage_url": "",
+    "uploader": "",
+    "thumbnail": "",
+    "duration": 0.0,
+    "live_status": "",
+    "release_timestamp": 0.0,
+    "heights": [],
+    "subtitle_langs": [],
+    "auto_subtitle_langs": [],
+    "language": "",
+    "audio_tracks": [],
+    "artist": "",
+    "track": "",
+    "album": "",
+    "entries": [
+     {
+      "id": "UC1",
+      "title": "UC1",
+      "index": 1,
+      "duration": 0.0,
+      "url": "",
+      "live_status": "",
+      "availability": "",
+      "thumbnail": "",
+      "named": false
+     }
+    ],
+    "chapters": [],
+    "selectable": false,
+    "size_estimate": 0
+   }
+  },
+  {
+   "info": {
+    "id": "v",
+    "title": "V",
+    "duration": 30,
+    "live_status": "not_live",
+    "uploader": "U",
+    "artist": "A",
+    "formats": [
+     {
+      "format_id": "137",
+      "vcodec": "avc1",
+      "acodec": "none",
+      "width": 1920,
+      "height": 1080,
+      "filesize": 3000
+     },
+     {
+      "format_id": "136",
+      "vcodec": "avc1",
+      "acodec": "none",
+      "width": 1280,
+      "height": 720,
+      "filesize_approx": 2000
+     },
+     {
+      "format_id": "short",
+      "vcodec": "vp9",
+      "acodec": "none",
+      "width": 1080,
+      "height": 1920
+     },
+     {
+      "format_id": "140",
+      "vcodec": "none",
+      "acodec": "mp4a",
+      "filesize": 500
+     }
+    ],
+    "subtitles": {
+     "en": [],
+     "live_chat": []
+    },
+    "automatic_captions": {
+     "ur": [],
+     "de": []
+    },
+    "chapters": [
+     {
+      "title": "Intro",
+      "start_time": 0,
+      "end_time": 10
+     },
+     {
+      "title": "",
+      "start_time": 10,
+      "end_time": 20
+     }
+    ],
+    "thumbnails": [
+     {
+      "url": "t1",
+      "height": 90
+     },
+     {
+      "url": "t2",
+      "height": 180
+     }
+    ]
+   },
+   "options": {
+    "max_height": 720
+   },
+   "result": {
+    "kind": "video",
+    "title": "V",
+    "extractor": "",
+    "webpage_url": "",
+    "uploader": "U",
+    "thumbnail": "t2",
+    "duration": 30.0,
+    "live_status": "not_live",
+    "release_timestamp": 0.0,
+    "heights": [
+     1080,
+     720
+    ],
+    "subtitle_langs": [
+     "en"
+    ],
+    "auto_subtitle_langs": [
+     "de",
+     "ur"
+    ],
+    "language": "",
+    "audio_tracks": [],
+    "artist": "A",
+    "track": "",
+    "album": "",
+    "entries": [],
+    "chapters": [
+     {
+      "title": "Intro",
+      "start": 0.0,
+      "end": 10.0
+     }
+    ],
+    "selectable": true,
+    "size_estimate": 2500
+   }
+  },
+  {
+   "info": {
+    "id": "d",
+    "title": "Dubbed",
+    "formats": [
+     {
+      "format_id": "18",
+      "acodec": "mp4a",
+      "vcodec": "avc1",
+      "language": "en",
+      "format_note": "360p"
+     },
+     {
+      "format_id": "251-1",
+      "acodec": "opus",
+      "vcodec": "none",
+      "language": "es",
+      "format_note": "Spanish, medium"
+     },
+     {
+      "format_id": "251-0",
+      "acodec": "opus",
+      "vcodec": "none",
+      "language": "en",
+      "format_note": "English original (default), medium",
+      "language_preference": 10
+     }
+    ]
+   },
+   "options": {
+    "kind": "audio"
+   },
+   "result": {
+    "kind": "video",
+    "title": "Dubbed",
+    "extractor": "",
+    "webpage_url": "",
+    "uploader": "",
+    "thumbnail": "",
+    "duration": 0.0,
+    "live_status": "",
+    "release_timestamp": 0.0,
+    "heights": [],
+    "subtitle_langs": [],
+    "auto_subtitle_langs": [],
+    "language": "en",
+    "audio_tracks": [
+     {
+      "code": "en",
+      "label": "English",
+      "original": true
+     },
+     {
+      "code": "es",
+      "label": "Spanish",
+      "original": false
+     }
+    ],
+    "artist": "",
+    "track": "",
+    "album": "",
+    "entries": [],
+    "chapters": [],
+    "selectable": true,
+    "size_estimate": 0
+   }
+  }
+ ],
+ "items_spec": [
+  {
+   "indices": [
+    1,
+    2,
+    3,
+    5
+   ],
+   "spec": "1:3,5"
+  },
+  {
+   "indices": [
+    7
+   ],
+   "spec": "7"
+  },
+  {
+   "indices": [],
+   "spec": ""
+  },
+  {
+   "indices": [
+    3,
+    1,
+    2,
+    2,
+    9,
+    10
+   ],
+   "spec": "1:3,9:10"
+  }
+ ]
+}

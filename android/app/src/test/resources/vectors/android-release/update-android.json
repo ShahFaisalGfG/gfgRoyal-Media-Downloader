@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "app": "gfgRoyal Media Downloader for Android",
+  "version": "1.2.3",
+  "tag": "android-v1.2.3",
+  "notes_url": "https://github.com/owner/repo/releases/tag/android-v1.2.3",
+  "packages": [
+    {
+      "kind": "apk",
+      "edition": "arm64-v8a",
+      "files": [
+        {
+          "name": "gfgRoyal-Media-Downloader-Android_1.2.3_arm64-v8a.apk",
+          "size": 13,
+          "sha256": "72f91b5d5a094eb865f89f159349f9ddf175c8c8a30d32ec62c23e7a63ed1c8b"
+        }
+      ]
+    },
+    {
+      "kind": "apk",
+      "edition": "armeabi-v7a",
+      "files": [
+        {
+          "name": "gfgRoyal-Media-Downloader-Android_1.2.3_armeabi-v7a.apk",
+          "size": 15,
+          "sha256": "28c0e27818b2c7fb8f88031780485ac1c415d81e585b8a6e39a8b1bf91c10c57"
+        }
+      ]
+    },
+    {
+      "kind": "apk",
+      "edition": "universal",
+      "files": [
+        {
+          "name": "gfgRoyal-Media-Downloader-Android_1.2.3_universal.apk",
+          "size": 13,
+          "sha256": "de647ed8625b5224052298c9389e2321e3d5c08845f68aaf50228f41885aebcc"
+        }
+      ]
+    },
+    {
+      "kind": "apk",
+      "edition": "x86",
+      "files": [
+        {
+          "name": "gfgRoyal-Media-Downloader-Android_1.2.3_x86.apk",
+          "size": 7,
+          "sha256": "22ea0e02a50c1c5b2b5d499692830d8899a3b1ea1dcae792e5d02e8775995b4d"
+        }
+      ]
+    },
+    {
+      "kind": "apk",
+      "edition": "x86_64",
+      "files": [
+        {
+          "name": "gfgRoyal-Media-Downloader-Android_1.2.3_x86_64.apk",
+          "size": 10,
+          "sha256": "af85f6af465b29c79f88c957a2d05ef6174308dbfec146d94283ace53c4e18a1"
+        }
+      ]
+    }
+  ]
+}
