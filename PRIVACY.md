@@ -4,12 +4,13 @@ gfgRoyal Media Downloader has no accounts, no telemetry, and no ads. It never se
 
 ## Connections you ask for
 
-- **The sites you download from, play from, subscribe to, or sign in to.** yt-dlp reads and downloads the links you give the app, and the app fetches their thumbnails. A link pasted into the link box is read as soon as it is pasted, and a YouTube link's title and thumbnail come first from YouTube's own oEmbed page (youtube.com/oembed), which is sent only that link. Subscriptions check the channels and playlists you added, as often as you set.
+- **The sites you download from, play from, subscribe to, or sign in to.** yt-dlp reads and downloads the links you give the app, and the app fetches their thumbnails. A link pasted into the link box is read as soon as it is pasted, and a YouTube link's title and thumbnail come first from YouTube's own oEmbed page (youtube.com/oembed), which is sent only that link. A YouTube video's qualities and a playlist's videos are read straight from YouTube (the video's page, or youtube.com/youtubei), which is sent the video's or playlist's ID without your sign-in; the Android app also sends back the visitor ID YouTube gives it, kept only until the app closes. Subscriptions check the channels and playlists you added, as often as you set.
 - **A site's sign-in page**, opened in a browser window of its own when you click Sign in. A YouTube sign-in is checked once by opening your Watch later list.
 - **YouTube's search**, when you type words in the link box (YouTube Music's song search with Audio chosen). The words go to YouTube, as a search on its own site would send them.
 - **Spotify and YouTube, for a Spotify link.** The app reads the playlist's, album's, or song's public embed page (open.spotify.com/embed) and its cover from Spotify's picture servers, then searches YouTube for each song by its artist and title and downloads the matches from YouTube. For a playlist longer than 100 songs, spotDL reads the whole list from Spotify's web player. Spotify is sent only the link; no Spotify account is used.
 - **Picture sites** (Instagram, X, Reddit, Pinterest, pixiv, Imgur, Flickr, and others), when you download a post's pictures or a picture link: gallery-dl reads them from the site, as yt-dlp does videos.
 - **The download tools' releases** when you choose to install or update them from Preferences > Tools: yt-dlp, FFmpeg, Deno, and spotDL from GitHub, and gallery-dl from Codeberg (codeberg.org), each checked against its published checksum.
+- **gfgLock's release (GitHub)** when you click **Download** in the Vault tab: its signed list of files, then the installer or portable exe that matches this app, checked against its signature and checksum. The requests carry nothing about you.
 
 ## Connections the app makes on its own
 

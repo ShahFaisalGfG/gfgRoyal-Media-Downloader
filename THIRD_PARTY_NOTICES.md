@@ -15,6 +15,7 @@ pure Python and `ctypes`: it ships no native module of its own.
 | [Python](https://www.python.org/) 3.12 | PSF License 2.0, which also covers the libraries in Python's Windows build: bzip2, libffi, OpenSSL 3.0, SQLite, xz, zlib, expat, and mpdecimal | The app runtime, the library database, and HTTPS |
 | [PyInstaller](https://github.com/pyinstaller/pyinstaller) bootloader | GPL-2.0-or-later with the bootloader exception, which allows distributing it with any program | Starting the bundled app, `gfgmd.exe`, and the companion's host |
 | Microsoft Visual C++ runtime and Universal C Runtime | Microsoft's redistribution terms (see below) | Running the bundled runtime |
+| [Fluent System Icons](https://github.com/microsoft/fluentui-system-icons), cut down to the icons the app draws | MIT, in `gfgmd/assets/fonts/LICENSE-FluentSystemIcons.txt` | The outlined and filled icons of page tabs, Preferences sections, chosen options, and toggles |
 
 ## Programs downloaded separately, not bundled
 

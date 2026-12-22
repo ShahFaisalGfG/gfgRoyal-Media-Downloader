@@ -1,12 +1,10 @@
 import QtQuick
 import QtQuick.Layouts
 
-// A settings row: a label and its control on one line, with an optional hint spanning the full
-// width below. Unlike FormRow, the hint is never squeezed into the label's column, so a long hint
-// wraps across the whole row instead of leaving empty space beside a small control. Set
-// `fillControl` for a wide control (a combo box); leave it off for a small one (a switch), so the
-// label takes the width instead.
-ColumnLayout {
+// A settings row, as in Windows' Settings: the label, with an optional hint under it, on the left and
+// the control on the right. Set `fillControl` for a control that takes a width (a combo box, a text
+// box); leave it off for one with its own (a switch, buttons). The same file in every app.
+RowLayout {
     id: root
 
     property string label: ""
@@ -15,16 +13,17 @@ ColumnLayout {
     default property alias control: slot.data
 
     Layout.fillWidth: true
-    spacing: Theme.spaceXs
+    Layout.minimumHeight: Theme.controlHeight
+    spacing: Theme.spaceLg
 
-    RowLayout {
+    ColumnLayout {
         Layout.fillWidth: true
-        spacing: Theme.spaceMd
+        Layout.preferredWidth: 1
+        spacing: 2
 
         Text {
             textFormat: Text.PlainText
-            Layout.fillWidth: !root.fillControl
-            Layout.preferredWidth: root.fillControl ? -1 : 1
+            Layout.fillWidth: true
             text: root.label
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontBody
@@ -32,23 +31,23 @@ ColumnLayout {
             wrapMode: Text.WordWrap
             Accessible.ignored: true
         }
-
-        RowLayout {
-            id: slot
-            Layout.fillWidth: root.fillControl
-            Layout.alignment: Qt.AlignVCenter
-            spacing: Theme.spaceSm
+        Text {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            visible: root.hint.length > 0
+            text: root.hint
+            font.family: Theme.fontFamilySmall
+            font.pixelSize: Theme.fontCaption
+            color: Theme.textMuted
+            wrapMode: Text.Wrap
         }
     }
 
-    Text {
-        textFormat: Text.PlainText
-        visible: root.hint.length > 0
-        Layout.fillWidth: true
-        text: root.hint
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.fontCaption
-        color: Theme.textMuted
-        wrapMode: Text.WordWrap
+    RowLayout {
+        id: slot
+        Layout.fillWidth: false
+        Layout.preferredWidth: root.fillControl ? Math.min(280, root.width * 0.55) : -1
+        Layout.alignment: Qt.AlignVCenter | Qt.AlignRight
+        spacing: Theme.spaceSm
     }
 }

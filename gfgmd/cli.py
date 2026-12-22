@@ -32,9 +32,11 @@ from gfgmd.core.errors import CATEGORIES, Category, Failure, classify
 from gfgmd.core.gallery import (GalleryExecutor, GallerySpec, has_photos_pass, merge_results, photos_only,
                                 pictures_follow)
 from gfgmd.core.jobs import JobExecutor, JobResult, JobSpec
+from gfgmd.core.lanes import LanesExecutor
 from gfgmd.core.lyrics import fetch_json
 from gfgmd.core.naming import normalize_downloads
 from gfgmd.core.options import DownloadOptions, check_proxy, parse_time
+from gfgmd.core.platform import set_responsive
 from gfgmd.core.progress import Event, Snapshot
 from gfgmd.core.search import FIRST_RESULTS, MORE_RESULTS, SearchResult, clean_query
 from gfgmd.core.search import search as run_search
@@ -108,6 +110,18 @@ def nonnegative_int(value: str) -> int:
     return number
 
 
+def videos_at_once(value: str) -> int:
+    """Parse how many of a list's videos download side by side."""
+    range_error = f"must be a whole number from 1 to {DownloadDefaults.MAX_VIDEOS_AT_ONCE}"
+    try:
+        count = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(range_error) from exc
+    if not 1 <= count <= DownloadDefaults.MAX_VIDEOS_AT_ONCE:
+        raise argparse.ArgumentTypeError(range_error)
+    return count
+
+
 def fragment_count(value: str) -> int:
     """Parse how many parts of a video download at once."""
     range_error = f"must be a whole number from 1 to {DownloadDefaults.MAX_FRAGMENTS}"
@@ -173,6 +187,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="first wait between attempts; doubles up to five minutes (default: 10)")
     parser.add_argument("-c", "--concurrent-fragments", type=fragment_count, default=DownloadDefaults.AUTO_FRAGMENTS,
                         metavar="N", help="how many parts of a video download at once, 1-16 (default: 8)")
+    parser.add_argument("--full-speed", action="store_true",
+                        help="use every processor thread, and let videos downloading side by side join and "
+                             "convert their files at the same time (by default one thread stays free for "
+                             "Windows, and the files are finished one at a time, to keep the PC responsive)")
     parser.add_argument("--cookies", type=Path,
                         help="a cookies.txt sign-in file exported from your browser, for links that need sign-in")
     parser.add_argument("--cookies-from-browser", metavar="BROWSER[:PROFILE]",
@@ -232,10 +250,14 @@ def build_parser() -> argparse.ArgumentParser:
     selection.add_argument("--items", metavar="SPEC",
                            help="which playlist videos to download, by number, such as 1:5,8 (a link to a "
                                 "video inside a playlist then means the playlist)")
+    selection.add_argument("--videos-at-once", type=videos_at_once, default=1, metavar="N",
+                           help=f"for a playlist or channel, how many of its videos download side by side, "
+                                f"1-{DownloadDefaults.MAX_VIDEOS_AT_ONCE} (default: 1, one after another)")
     selection.add_argument("--section", type=section_range, metavar="START-END",
                            help="download only this part of the video, such as 1:30-4:05 (2:00- runs to the end)")
     selection.add_argument("--exact-cut", action="store_true",
-                           help="cut --section at the exact times (converts the part again, slower)")
+                           help="cut --section at the exact times (converts the part again, slower; on the "
+                                "graphics card when the PC has one that can)")
     selection.add_argument("--live-from-start", action="store_true", help="record live streams from the start")
     selection.add_argument("--wait-for-video", action="store_true", help="wait for scheduled streams to begin")
     selection.add_argument("--strict", action="store_true",
@@ -293,6 +315,7 @@ def options_from_args(args: argparse.Namespace) -> DownloadOptions:
         exact_cut=args.exact_cut,
         split_chapters=args.split_chapters,
         save_photos=not args.no_photos,
+        videos_at_once=args.videos_at_once,
     ).validate()
 
 
@@ -403,7 +426,7 @@ class _Reporter:
     The download tools' own error text and their warnings come only with --verbose.
     """
 
-    def __init__(self, executor_ref: list[JobExecutor | SpotifyExecutor], spec: JobSpec, verbose: bool,
+    def __init__(self, executor_ref: list[JobExecutor | LanesExecutor | SpotifyExecutor], spec: JobSpec, verbose: bool,
                  console: _Console | None = None) -> None:
         self._console = console or _Console()
         self._executor_ref = executor_ref
@@ -417,8 +440,21 @@ class _Reporter:
         # the closing line doesn't repeat.
         self.titles: dict[str, str] = {}
         self.said: set[str] = set()
+        # Several runs report at once with --videos-at-once: one line at a time.
+        self._lock = threading.Lock()
+
+    def in_turn(self, report: Callable[..., None]) -> Callable[..., None]:
+        """`report` called one at a time with this reporter's own lines."""
+        def call(*args: Any) -> None:
+            with self._lock:
+                report(*args)
+        return call
 
     def __call__(self, event: Event) -> None:
+        with self._lock:
+            self._report(event)
+
+    def _report(self, event: Event) -> None:
         if event.kind == "item":
             item_id, title = str(event.data.get("id") or ""), str(event.data.get("title") or "")
             if item_id and title:
@@ -454,13 +490,16 @@ class _Reporter:
 
 
 def _progress_line(snap: Snapshot, kind: str) -> str:
-    """One progress line: "Video 2 of 8  Downloading  45% of 40.0 MB  2.1 MB/s  about 1 minute left"."""
+    """One progress line: "Video 2 of 8  Downloading  45% of 40.0 MB  2.1 MB/s  about 1 minute left", or
+    with --videos-at-once "3 videos at once  Downloading ..." (the leading video's size, every one's speed)."""
     parts = []
-    if snap.item_count > 1 and snap.item_index > 0:
+    if len(snap.lanes) > 1:
+        parts.append(f"{len(snap.lanes)} {media_noun(kind, len(snap.lanes))} at once")
+    elif snap.item_count > 1 and snap.item_index > 0:
         parts.append(f"{media_noun(kind).capitalize()} {snap.item_index} of {snap.item_count}")
     parts.append(snap.stage)
     if snap.total and not snap.size_guessed:
-        parts.append(f"{snap.item_fraction * 100:.0f}% of {format_bytes(snap.total)}")
+        parts.append(f"{snap.item_fraction * 100:.0f}% of {'~' if snap.size_approx else ''}{format_bytes(snap.total)}")
     elif snap.downloaded:
         parts.append(format_bytes(snap.downloaded))
     if snap.speed:
@@ -483,6 +522,7 @@ def run(argv: Sequence[str] | None = None) -> int:
     """Download the link, retrying temporary failures until it succeeds or the attempt limit is reached."""
     args = parse_args(argv)
     console = _Console(args.json)
+    set_responsive(not args.full_speed)
     url = as_link(args.url)
     try:
         source = source_from_url(url)
@@ -528,13 +568,16 @@ def run(argv: Sequence[str] | None = None) -> int:
     paths = RunPaths(output_root, archive, job_folder(output_root, source, options.profile), cache_dir())
     spec = JobSpec(canonical_url(source, url), source, options, paths, auth, args.max_attempts,
                    args.retry_delay)
-    holder: list[JobExecutor | SpotifyExecutor] = []
+    holder: list[JobExecutor | LanesExecutor | SpotifyExecutor] = []
     reporter = _Reporter(holder, spec, args.verbose, console)
-    executor: JobExecutor | SpotifyExecutor
+    executor: JobExecutor | LanesExecutor | SpotifyExecutor
     if source.site == "spotify":
         # Each song is found on YouTube and tagged with Spotify's details.
         executor = SpotifyExecutor(spec, lambda: tools, cache_dir() / "spotdl", on_file=console.saved,
                                    on_event=reporter, lyrics_fetch=fetch_json)
+    elif options.videos_at_once > 1 and source.is_collection:
+        executor = LanesExecutor(spec, lambda: tools, options.videos_at_once, on_file=reporter.in_turn(console.saved),
+                                 on_event=reporter, lyrics_fetch=fetch_json)
     else:
         executor = JobExecutor(spec, lambda: tools, on_file=console.saved, on_event=reporter, lyrics_fetch=fetch_json)
     holder.append(executor)
@@ -568,7 +611,8 @@ def _save_pictures(url: str, source: Source, root: Path, auth: Auth | None, opti
     return GalleryExecutor(spec, lambda: tools, on_file=console.saved).run()
 
 
-def _sleep_reporting(executor: JobExecutor | SpotifyExecutor, console: _Console) -> Callable[[float], bool]:
+def _sleep_reporting(executor: JobExecutor | LanesExecutor | SpotifyExecutor,
+                     console: _Console) -> Callable[[float], bool]:
     """The wait between attempts, saying when the next one starts."""
     def wait(seconds: float) -> bool:
         console.retrying(executor.retries, seconds)

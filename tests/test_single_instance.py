@@ -2,6 +2,7 @@
 
 import ctypes
 import json
+import msvcrt
 import os
 import subprocess
 import sys
@@ -11,7 +12,8 @@ import uuid
 from ctypes import wintypes
 
 import pytest
-from PySide6.QtNetwork import QLocalServer
+from PySide6.QtCore import QByteArray
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
 
 from gfgmd.utils import launch as launch_pipe
@@ -28,6 +30,7 @@ _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _LAUNCHER = r"""
 import json, os, sys, time
 from PySide6.QtCore import QCoreApplication
+from PySide6.QtNetwork import QLocalSocket
 from gfgmd.utils import paths
 paths._data_dir = os.environ["GFGVD_TEST_DATA"]
 from gfgmd.utils.single_instance import LaunchRequest, SingleInstance
@@ -35,6 +38,7 @@ from gfgmd.utils.single_instance import LaunchRequest, SingleInstance
 role, prefix, tag, notice = sys.argv[1:5]
 app = QCoreApplication([])
 instance = SingleInstance(prefix)
+print("sending", flush=True)
 started = time.monotonic()
 forwarded = instance.try_forward(LaunchRequest("encrypt", (tag,), notice))
 waited = time.monotonic() - started
@@ -45,7 +49,8 @@ received = [tag]
 instance.filesReceived.connect(lambda mode, paths: received.extend(paths))
 instance.attach()
 deadline = time.monotonic() + float(sys.argv[5])
-while time.monotonic() < deadline and len(received) < int(sys.argv[6]):
+# Closing drops an answer its sender hasn't read yet, so stay until every sender has hung up.
+while time.monotonic() < deadline and (len(received) < int(sys.argv[6]) or instance._server.findChildren(QLocalSocket)):
     app.processEvents()
     time.sleep(0.005)
 instance.close()
@@ -128,6 +133,26 @@ class _Recorder:
 
     def __call__(self, *args):
         self.calls.append(args)
+
+
+class _FakeSocket:
+    """A later launch's connection holding one request, whose answer can't be seen going out."""
+
+    def __init__(self, request: LaunchRequest, handle: int):
+        self._data, self._handle = request.encode(), handle
+        self.sent: list[bytes] = []
+
+    def readAll(self) -> QByteArray:
+        return QByteArray(self._data)
+
+    def socketDescriptor(self) -> int:
+        return self._handle
+
+    def write(self, data: bytes) -> None:
+        self.sent.append(data)
+
+    def waitForBytesWritten(self, _ms: int) -> bool:
+        return False
 
 
 def _pump_until(qapp, done, timeout_s: float = 30.0) -> bool:
@@ -215,11 +240,37 @@ class TestDelivery:
     def test_busy_window_still_gets_the_files(self, qapp, make_instance, launch):
         window, files, _, _ = _window(make_instance)
         proc = launch("send", "C:\\busy.txt")
+        assert proc.stdout is not None and proc.stdout.readline().strip() == "sending"
         time.sleep(3)  # the window's event loop is blocked, as during a long call on the GUI thread
         report = _result(qapp, proc)
         assert report["forwarded"] is True
         assert report["waited"] > 0.5  # it waited for the busy window instead of giving up
         assert files.calls == [("encrypt", ["C:\\busy.txt"])]
+
+    @pytest.mark.parametrize("connected", [True, False])
+    def test_a_request_is_kept_only_when_its_sender_was_there_for_the_answer(self, make_instance, connected):
+        """A sender hangs up once it has the answer, so a failed wait for the write says nothing. One that
+        had stopped waiting opened its own window, and taking its request too would open the files twice."""
+        window, files, _, _ = _window(make_instance)
+        reading, writing = os.pipe()
+        sock = _FakeSocket(LaunchRequest("links", ("https://example.com/v",)), msvcrt.get_osfhandle(reading))
+        if not connected:
+            os.close(writing)
+        window._inboxes[sock] = bytearray()
+        window._read(sock)
+        assert files.calls == ([("links", ["https://example.com/v"])] if connected else [])
+        assert sock.sent == ([b"OK\n"] if connected else [])
+        os.close(reading)
+        if connected:
+            os.close(writing)
+
+    def test_pipe_connected_sees_the_other_end_close(self):
+        reading, writing = os.pipe()
+        handle = msvcrt.get_osfhandle(reading)
+        assert launch_pipe.pipe_connected(handle) is True
+        os.close(writing)
+        assert launch_pipe.pipe_connected(handle) is False
+        os.close(reading)
 
     def test_simultaneous_launches_make_one_window(self, qapp, launch):
         tags = [f"C:\\file {index}.txt" for index in range(4)]
@@ -255,6 +306,20 @@ class TestFallbacks:
             assert squatter.nextPendingConnection().readAll().data() == b""
         finally:
             squatter.close()
+
+    def test_close_hangs_up_on_a_sender_still_connected(self, make_instance):
+        """Its socket must not be left to report the hang-up while it is being destroyed."""
+        window = make_instance()
+        assert window.try_forward(LaunchRequest()) is False and window._server is not None
+        sender = QLocalSocket()
+        sender.connectToServer(window._pipe_name)
+        assert sender.waitForConnected(2000)
+        window._server.waitForNewConnection(2000)
+        (accepted,) = window._server.findChildren(QLocalSocket)
+        assert accepted.state() == QLocalSocket.LocalSocketState.ConnectedState
+        window.close()
+        assert accepted.state() == QLocalSocket.LocalSocketState.UnconnectedState
+        sender.abort()
 
     def test_close_frees_the_name_for_a_new_window(self, make_instance):
         first = make_instance()

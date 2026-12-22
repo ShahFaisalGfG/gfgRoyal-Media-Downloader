@@ -15,7 +15,7 @@ from gfgmd.core.command import Auth, RunPaths
 from gfgmd.core.jobs import JobExecutor, JobSpec
 from gfgmd.core.options import DownloadOptions
 from gfgmd.core.runner import run_to_completion
-from gfgmd.core.sources import Source
+from gfgmd.core.sources import Source, source_from_url
 from gfgmd.core.tools import ToolSet
 
 TOOLS = ToolSet("FAKE-YT-DLP", "ffmpeg", "ffprobe", "deno")
@@ -431,3 +431,11 @@ def test_an_empty_list_says_so() -> None:
     from gfgmd.core.jobs import JobResult
     assert JobResult("done").message == "There was nothing to download: the list is empty"
     assert JobResult("done", archived=2).message == "All 2 were downloaded before"
+
+
+def test_a_mix_downloads_its_first_videos_unless_some_were_picked(tmp_path: Path) -> None:
+    mix = source_from_url("https://www.youtube.com/playlist?list=RDaaaaaaaaaaa")
+    paths = make_spec(tmp_path, "x").paths
+    assert JobSpec("u", mix, DownloadOptions(), paths).options.items == "1:50"
+    assert JobSpec("u", mix, DownloadOptions(items="3,7"), paths).options.items == "3,7"
+    assert JobSpec("u", source_from_url("https://www.youtube.com/playlist?list=PLtest123"), DownloadOptions(), paths).options.items == ""

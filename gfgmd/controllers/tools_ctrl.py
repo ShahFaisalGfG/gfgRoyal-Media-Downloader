@@ -78,6 +78,7 @@ class ToolsController(QObject):
         self._read_state()
         self._extras_later = False  # Not now on the Downloads card, until the app starts again
         self._updates: list[str] = []
+        self._checking = False
         self._busy = False
         self._stage = ""
         self._done = 0
@@ -133,7 +134,7 @@ class ToolsController(QObject):
     @Property(bool, notify=changed)
     def foundOnPath(self) -> bool:
         """True when every required program is already on PATH (installed with winget, for example)."""
-        return all(name in path_tools() for name in REQUIRED_TOOLS)
+        return len(path_tools(REQUIRED_TOOLS)) == len(REQUIRED_TOOLS)
 
     @Property(str, notify=changed)
     def downloadSize(self) -> str:
@@ -153,6 +154,47 @@ class ToolsController(QObject):
     @Property(bool, notify=changed)
     def busy(self) -> bool:
         return self._busy
+
+    # Preferences > Tools has one button, which takes the next step: Download tools while any program
+    # is missing, Update tools once a check found newer versions (only those install), and Check for
+    # updates otherwise.
+    def _action(self) -> str:
+        if self._missing or self._missing_extras:
+            return "download"
+        return "update" if self._updates else "check"
+
+    @Property(str, notify=changed)
+    def actionText(self) -> str:
+        """The one button's words."""
+        if self._checking:
+            return "Checking..."
+        return {"download": "Download tools", "update": "Update tools", "check": "Check for updates"}[self._action()]
+
+    @Property(str, notify=changed)
+    def actionIcon(self) -> str:
+        return "sync" if self._action() == "check" else "download"
+
+    @Property(bool, notify=changed)
+    def actionPrimary(self) -> bool:
+        """True when the button installs something (it stands out then)."""
+        return self._action() != "check"
+
+    @Property(bool, notify=changed)
+    def actionEnabled(self) -> bool:
+        return not self._busy and not self._checking and sys.platform == "win32"
+
+    @Slot()
+    def act(self) -> None:
+        """The one button's step (see _action)."""
+        if self._busy or self._checking:
+            return
+        action = self._action()
+        if action == "download":
+            self.installMissing()
+        elif action == "update":
+            self._install(list(self._updates))
+        else:
+            self.checkUpdates()
 
     @Property(str, notify=changed)
     def stage(self) -> str:
@@ -277,12 +319,19 @@ class ToolsController(QObject):
     @Slot()
     def checkUpdates(self) -> None:
         """Ask GitHub whether newer releases exist (reads only the small checksum files)."""
+        if self._checking:
+            return
+        self._checking = True
         self._stage = "Checking for tool updates..."
         self.changed.emit()
-        self._runner.start(self._manager.check_updates, on_done=self._checked,
-                           on_error=lambda _message: self._set_stage(CHECK_OFFLINE))
+        self._runner.start(self._manager.check_updates, on_done=self._checked, on_error=self._check_failed)
+
+    def _check_failed(self, _message: str) -> None:
+        self._checking = False
+        self._set_stage(CHECK_OFFLINE)
 
     def _checked(self, names: list[str]) -> None:
+        self._checking = False
         self._updates = names
         if names:
             labels = ", ".join(dict.fromkeys(_LABELS.get(name, name) for name in names))
@@ -352,16 +401,16 @@ class ToolsController(QObject):
 
 
 def extras_text(names: list[str], failed: bool = False) -> str:
-    """What missing extras mean, as Preferences > Tools and a notice say it ("" for none). The app is
-    ready without them, so its button there reads Update tools (which installs them too)."""
+    """What missing extras mean, as Preferences > Tools and a notice say it ("" for none). The button
+    there, and the Downloads card's, read Download tools while anything is missing."""
     if not names:
         return ""
     parts = [f"{_LABELS.get(name, name)} ({_EXTRA_USES.get(name, 'some links')})" for name in names]
     listed = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
     if failed:
-        return f"{listed} couldn't be installed. Click Update tools in Preferences > Tools to try again."
+        return f"{listed} couldn't be installed. Click Download tools to try again."
     one = len(parts) == 1
-    return f"{listed} {'is' if one else 'are'} not installed. Click Update tools to get {'it' if one else 'them'}."
+    return f"{listed} {'is' if one else 'are'} not installed. Click Download tools to get {'it' if one else 'them'}."
 
 
 def extras_offer(names: list[str], size_mb: int) -> tuple[str, str]:

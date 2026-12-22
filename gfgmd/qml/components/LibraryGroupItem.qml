@@ -1,12 +1,15 @@
 // qmllint disable unqualified
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 
 import "MediaKind.js" as MediaKind
 
 // A playlist's, channel's, or post's files in the Library, as one row: its newest cover, its name,
-// how many songs, videos, and pictures, and Play all (View all for pictures). Its button opens it into its files, listed under it in order;
-// picking it picks all of them.
+// and how many songs, videos, and pictures. They all play in order (View all for pictures) on Enter,
+// its thumbnail's Play, or its menu. Its button opens it into its files, listed under it in order,
+// and Open folder shows them in File Explorer, as a file's Show in folder does; picking it picks
+// all of them.
 Rectangle {
     id: group
 
@@ -33,17 +36,22 @@ Rectangle {
     // The keyboard's current row in a list that has focus.
     readonly property bool _focused: group.current && !!group.ListView.view && group.ListView.view.activeFocus
 
-    implicitHeight: 68
-    radius: Theme.radius
-    color: group.selected ? Theme.accentSoft
-        : hover.hovered || group.current ? Theme.surfaceHover : "transparent"
-    border.width: group._focused ? 2 : 0
-    border.color: Theme.focusRing
+    implicitHeight: Math.max(Theme.rowLibrary, texts.implicitHeight + 2 * Theme.spaceSm)
+    color: "transparent"
     Accessible.role: Accessible.ListItem
     Accessible.name: group.title + ", " + group.countText + (group.expanded ? ", open" : ", closed")
     Accessible.selectable: true
     Accessible.selected: group.selected
     HoverHandler { id: hover }
+
+    RowBackground {
+        anchors.fill: parent
+        z: -2
+        hovered: hover.hovered
+        focused: group._focused
+        selected: group.selected
+        card: true
+    }
 
     RowLayout {
         anchors.fill: parent
@@ -52,11 +60,15 @@ Rectangle {
         spacing: Theme.spaceMd
 
         Thumb {
-            Layout.preferredWidth: 88
-            Layout.preferredHeight: 50
+            Layout.preferredWidth: Theme.thumbLargeWidth
+            Layout.preferredHeight: Theme.thumbLargeHeight
             source: group.thumbnail
             kind: group.kind
-            label: "" + group.fileCount
+            stack: true
+            count: group.fileCount
+            // Plays them all in order, as Enter and the menu's Play all do.
+            playable: group.kind !== "photo"
+            onPlayRequested: group.playAllRequested(group.groupKey)
 
             SelectMark {
                 checked: group.selected
@@ -66,7 +78,9 @@ Rectangle {
             }
         }
         ColumnLayout {
+            id: texts
             Layout.fillWidth: true
+            Layout.alignment: Qt.AlignVCenter
             spacing: 3
             Text {
                 textFormat: Text.PlainText
@@ -76,13 +90,19 @@ Rectangle {
                 font.pixelSize: Theme.fontBody
                 font.weight: Font.DemiBold
                 color: Theme.text
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
                 elide: Text.ElideRight
+                ToolTip.visible: titleHover.hovered && truncated
+                ToolTip.text: group.title
+                ToolTip.delay: 700
+                HoverHandler { id: titleHover }
             }
             Text {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: [group.countText, group.site, group.dateText].filter(part => part.length > 0).join("  ·  ")
-                font.family: Theme.fontFamily
+                font.family: Theme.fontFamilySmall
                 font.pixelSize: Theme.fontCaption
                 color: Theme.textMuted
                 elide: Text.ElideRight
@@ -99,9 +119,9 @@ Rectangle {
         AppButton {
             kind: "ghost"
             compact: true
-            iconName: group.kind === "photo" ? "photo" : "play"
-            toolTipText: group.kind === "photo" ? "View all, in order (Enter)" : "Play all, in order (Enter)"
-            onClicked: group.playAllRequested(group.groupKey)
+            iconName: "folderOpen"
+            toolTipText: "Open folder"
+            onClicked: appController.openPath(group.path)
         }
         AppButton {
             kind: "ghost"

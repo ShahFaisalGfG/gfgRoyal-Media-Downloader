@@ -1,4 +1,5 @@
-"""Run one external program, hand each output line to a callback, and stop it on request."""
+"""Run one external program, hand each output line to a callback, and stop it on request; or run a
+long list of work in batches, a few at a time."""
 
 from __future__ import annotations
 
@@ -6,16 +7,25 @@ import os
 import subprocess
 import threading
 from collections.abc import Callable, Mapping, Sequence
-from typing import IO
+from concurrent.futures import ThreadPoolExecutor
+from typing import IO, TypeVar
 
-from gfgmd.core.platform import ProcessGroup
+from gfgmd.core.platform import ProcessGroup, responsive
+
+T = TypeVar("T")
 
 # A line longer than this is dropped rather than kept growing (a runaway program printing without
 # newlines); yt-dlp's own lines, including the JSON this app asks for, are far shorter.
 MAX_LINE_BYTES = 1024 * 1024
 _READ_SIZE = 64 * 1024
 
-LineHandler = Callable[[str, str], object]  # (stream name "out" or "err", line); result ignored
+# The runner's own notes, on a stream the program can't write to: with Keep the PC responsive, the
+# program's finishing step waits for another download's to end, or goes on (see ProcessGroup).
+TURN_STREAM = "turn"
+TURN_WAIT = "wait"
+TURN_GO = "go"
+
+LineHandler = Callable[[str, str], object]  # (stream "out", "err", or TURN_STREAM, line); result ignored
 # How a program is run: run_to_completion, or a stand-in a test gives (command, on_line, stop) -> (code, killed).
 Runner = Callable[..., tuple[int, bool]]
 
@@ -52,7 +62,7 @@ class ProcessRunner:
 
     def start(self) -> None:
         """Launch the program; raises OSError when it can't be started."""
-        group = ProcessGroup()
+        group = ProcessGroup(responsive=responsive(), on_wait=self._turn)
         try:
             process = group.launch(self._argv, self._env, self._cwd)
         except OSError:
@@ -94,6 +104,10 @@ class ProcessRunner:
             group = self._group
         if group is not None:
             group.kill()
+
+    def _turn(self, waiting: bool) -> None:
+        """Pass on that the program's finishing step waits its turn, or goes on."""
+        self._on_line(TURN_STREAM, TURN_WAIT if waiting else TURN_GO)
 
     def _read(self, stream: IO[bytes], name: str) -> None:
         """Split a pipe into lines on "\\n" and "\\r" (ffmpeg redraws progress with "\\r").
@@ -164,3 +178,17 @@ def run_to_completion(argv: Sequence[str], on_line: LineHandler, stop_event: thr
         if watcher is not None:
             watcher.join()
     return code, runner.killed
+
+
+def run_batches(items: Sequence[T], size: int, runs: int, work: Callable[[list[T]], object],
+                stop: threading.Event | None = None, name: str = "gfgmd-batch") -> None:
+    """Split items into batches of `size` and call `work` on each, `runs` batches at a time (each
+    usually one program run); batches not yet started are skipped once `stop` is set."""
+    batches = [list(items[start:start + size]) for start in range(0, len(items), max(size, 1))]
+
+    def run(batch: list[T]) -> None:
+        if stop is None or not stop.is_set():
+            work(batch)
+
+    with ThreadPoolExecutor(max_workers=max(runs, 1), thread_name_prefix=name) as pool:
+        list(pool.map(run, batches))

@@ -12,10 +12,26 @@ if sys.platform == "win32":
 else:
     from gfgmd.core.platform.posix import ProcessGroup
 
-__all__ = ["ProcessGroup", "hidden_window_flags", "hide_folder"]
+__all__ = ["ProcessGroup", "hidden_window_flags", "hide_folder", "responsive", "set_responsive"]
 
 _FILE_ATTRIBUTE_HIDDEN = 0x2
 _INVALID_FILE_ATTRIBUTES = 0xFFFFFFFF
+
+# Keep the PC responsive (Preferences > Downloads, on by default; the command line's --full-speed
+# turns it off): the download tools leave one processor thread free, and their finishing steps
+# (ffmpeg joining, converting, and rewriting files) take turns across downloads (see ProcessGroup).
+_responsive = True
+
+
+def set_responsive(enabled: bool) -> None:
+    """Keep the PC responsive with the tools started from now on (True), or let them use it all."""
+    global _responsive
+    _responsive = enabled
+
+
+def responsive() -> bool:
+    """Whether tools started now keep the PC responsive."""
+    return _responsive
 
 
 def hidden_window_flags() -> int:

@@ -15,38 +15,81 @@ QtObject {
     property bool motion: true
 
     // ── Motion ───────────────────────────────────────────────────────────────
-    // Short, so a control answers at once and only eases into its new look.
-    readonly property int motionFast:   motion ? 120 : 0  // hover, press, and checked colors
-    readonly property int motionMedium: motion ? 180 : 0  // fades: dialogs, toasts, check marks
-    readonly property int motionSlow:   motion ? 260 : 0  // Smart Mode's bulb lighting up
+    // Windows 11's timings (Fluent's fast, normal, and slow), so a control answers at once and only
+    // eases into its new look.
+    readonly property int motionFast:   motion ? 83 : 0   // hover, press, and checked colors
+    readonly property int motionMedium: motion ? 167 : 0  // fades: dialogs, toasts, check marks, pages
+    readonly property int motionSlow:   motion ? 250 : 0  // Smart Mode's bulb lighting up, the nav pane
+    // Moves and colors settle without overshoot; a scale springs a touch past its mark and back.
+    readonly property int easeOut: Easing.OutCubic
+    readonly property int easeSpring: Easing.OutBack
+    // A pressed button sinks in a little; a button's icon grows under the pointer and squeezes when
+    // pressed, or moves its own way (iconMotions). All of it stays still while motion is off.
+    readonly property real pressScale:     motion ? 0.96 : 1.0
+    readonly property real iconHoverScale: motion ? 1.12 : 1.0
+    readonly property real iconPressScale: motion ? 0.86 : 1.0
+    readonly property real nudge:          motion ? 2 : 0
+    // How an icon answers the pointer, by name (see MotionIcon.qml); any other icon grows a little.
+    // "dip" moves down, "right"/"left" slide that way, "lift" moves up, "spin" turns half a turn,
+    // "turn" an eighth, "quarter" a quarter, and "pulse" grows and springs back.
+    readonly property var iconMotions: ({
+        download: "dip", downArrow: "dip", "import": "dip",
+        chevronRight: "right", next: "right", forward: "right", skip: "right", openExternal: "right",
+        previous: "left", rewind: "left",
+        up: "lift", folder: "lift", folderOpen: "lift", chevronUp: "lift",
+        sync: "spin", refresh: "spin", repeatAll: "spin", repeatOne: "spin", rotate: "spin",
+        settings: "turn", repair: "turn", close: "quarter", cancel: "quarter", clear: "quarter",
+        play: "pulse", pause: "pulse", stop: "pulse", bell: "pulse"
+    })
 
     // ── Surfaces ─────────────────────────────────────────────────────────────
-    readonly property color background:   dark ? "#15171c" : "#f3f4f6"
-    readonly property color surface:      dark ? "#1d2027" : "#ffffff"
-    readonly property color surfaceAlt:   dark ? "#242832" : "#f7f8fa"
-    readonly property color surfaceHover: dark ? "#2b303b" : "#eceff3"
-    readonly property color titleBar:     dark ? "#111317" : "#e9ebef"
-    readonly property color border:       dark ? "#343a46" : "#d6dae1"
-    readonly property color borderStrong: dark ? "#4a5263" : "#b7bec9"
+    // Windows 11's neutral greys. On Windows 11 the window itself is Mica (ui/window_chrome.py) and
+    // `background` only shows where Mica isn't available; cards, menus, and dialogs sit on it as
+    // `surface`, and the page area as `layer` (a light wash over Mica, as WinUI's content area).
+    readonly property color background:   dark ? "#202020" : "#f3f3f3"
+    readonly property color layer:        dark ? "#4d3a3a3a" : "#80ffffff"
+    readonly property color surface:      dark ? "#2b2b2b" : "#fbfbfb"
+    readonly property color surfaceAlt:   dark ? "#323232" : "#f6f6f6"
+    readonly property color surfaceHover: dark ? "#373737" : "#f0f0f0"
+    readonly property color titleBar:     dark ? "#1c1c1c" : "#ebebeb"
+    readonly property color border:       dark ? "#3d3d3d" : "#e2e2e2"
+    readonly property color borderStrong: dark ? "#525252" : "#cbcbcb"
+    // Windows 11's raised edge on buttons: a darker line along the bottom in the light theme, a
+    // lighter one along the top in the dark theme; accent buttons take a stronger one.
+    readonly property color controlEdge: dark ? "#14ffffff" : "#29000000"
+    readonly property color accentEdge:  dark ? "#24ffffff" : "#66000000"
     // Outlines of text boxes, combo boxes, and switch tracks: at least 3:1 against surface and
     // surfaceHover (WCAG 1.4.11), where border is kept light for card edges and dividers.
-    readonly property color inputBorder:  dark ? "#7a8394" : "#7d8694"
+    readonly property color inputBorder:  dark ? "#8b8b8b" : "#868686"
 
     // ── Text ─────────────────────────────────────────────────────────────────
-    readonly property color text:      dark ? "#e8eaee" : "#1a1d23"
-    readonly property color textMuted: dark ? "#a6adba" : "#565f6c"
+    readonly property color text:      dark ? "#f3f3f3" : "#1b1b1b"
+    readonly property color textMuted: dark ? "#c3c3c3" : "#5c5c5c"
     readonly property color textOnAccent: "#ffffff"
 
     // ── Accent and status (gfgRoyal Media Downloader rose) ───────────────────
     readonly property color accent:      dark ? "#fb7185" : "#be123c"
     readonly property color accentFill:  dark ? "#c81e4a" : "#be123c"
     readonly property color accentHover: dark ? "#a8173d" : "#9f1239"
+    readonly property color accentPressed: dark ? "#8c1333" : "#881337"
     readonly property color accentSoft:  dark ? "#3b1620" : "#ffe4e6"
+    // A selected row (accentSoft) under the pointer.
+    readonly property color selectedHover: dark ? "#4a1b28" : "#fecdd3"
     readonly property color success:     dark ? "#4ac26b" : "#17733a"
     readonly property color successSoft: dark ? "#16301f" : "#e3f4e8"
     readonly property color danger:      dark ? "#ff6b63" : "#c62828"
     readonly property color dangerSoft:  dark ? "#3a1d1d" : "#fdecec"
-    readonly property color warning:     dark ? "#e0b341" : "#8a5a00"
+    readonly property color dangerPressed: dark ? "#4d2424" : "#f9d4d4"
+    // Hover and press drawn over any fill (a row, a checked button, a tinted card): a wash of the
+    // text color, so a button shows its hover even on a row that is itself hovered.
+    readonly property color hoverLayer:  dark ? "#17ffffff" : "#0f000000"
+    readonly property color pressLayer:  dark ? "#29ffffff" : "#1f000000"
+    // Scroll bars (AppScrollBar): a muted handle, stronger under the pointer and the accent while
+    // dragged, over a faint track.
+    readonly property color scrollHandle:      Qt.alpha(textMuted, 0.5)
+    readonly property color scrollHandleHover: Qt.alpha(textMuted, 0.85)
+    readonly property color scrollTrack:       hoverLayer
+    readonly property color warning:    dark ? "#e0b341" : "#8a5a00"
     readonly property color warningSoft: dark ? "#332a16" : "#fbf2dd"
     readonly property color focusRing:   dark ? "#fda4af" : "#be123c"
     // Smart Mode's lit bulb: a golden glass, with its edge, base, and rays in a deeper gold that
@@ -68,23 +111,39 @@ QtObject {
     readonly property color overlayHover:   "#26ffffff"
     readonly property color overlayChecked: "#33ffffff"
     readonly property color overlayPressed: "#40ffffff"
-    // Toasts use the opposite theme's colors so they stand out from the window.
+    // The players' stage behind the picture, which also outlines the video's captions: black in
+    // both themes.
+    readonly property color videoBackdrop:  "#000000"
+    // The shade under the players' controls: clear at its top edge, scrimTop a third of the way
+    // down, and scrimBottom at the window's edge.
+    readonly property color scrimTop:       "#99000000"
+    readonly property color scrimBottom:    "#cc000000"
+    // A slider's unfilled track over video (AppSlider's `light`).
+    readonly property color trackOnDark:    "#4dffffff"
     // Tooltips (GfgmdStyle/ToolTip.qml): a raised card in the window's own theme, as Windows 11 draws them.
     readonly property color toolTip:       dark ? "#2b303b" : "#ffffff"
     readonly property color toolTipBorder: dark ? "#4a5263" : "#c3c9d2"
+    // Toasts (Toast.qml) and desktop notifications (NotificationCard.qml) use the same soft edge.
     readonly property color toolTipShadow: dark ? "#59000000" : "#1f000000"
-    readonly property color inverseSurface: dark ? "#e8eaee" : "#22262e"
-    readonly property color inverseText:    dark ? "#1a1d23" : "#ffffff"
     // The title bar's close button turns Windows red on hover in both themes.
     readonly property color closeHover:     "#c42b1c"
     readonly property color closeHoverText: "#ffffff"
 
     // ── Typography (pixel sizes) ─────────────────────────────────────────────
-    readonly property string fontFamily: "Segoe UI Variable Text"
+    // Windows 11's Segoe UI Variable in its optical sizes, as Windows draws its own text: Text for
+    // body text, Small for captions and chips (open and sturdy at 10 to 12 px), Display for titles
+    // (tighter at 18 px and up). Windows 10 has plain Segoe UI for all three.
+    readonly property bool _variableFont: Qt.fontFamilies().indexOf("Segoe UI Variable Text") >= 0
+    readonly property string fontFamily: _variableFont ? "Segoe UI Variable Text" : "Segoe UI"
+    readonly property string fontFamilySmall: _variableFont ? "Segoe UI Variable Small" : "Segoe UI"
+    readonly property string fontFamilyDisplay: _variableFont ? "Segoe UI Variable Display" : "Segoe UI"
+    // Windows 11's type ramp: caption 12, body 14, subtitle, title.
     readonly property int fontCaption: 12
-    readonly property int fontBody: 13
-    readonly property int fontSubtitle: 15
-    readonly property int fontTitle: 18
+    readonly property int fontBody: 14
+    readonly property int fontSubtitle: 16
+    readonly property int fontTitle: 20
+    // The small chip on a thumbnail (a video's length).
+    readonly property int fontBadge: 10
 
     // ── Spacing and shape ────────────────────────────────────────────────────
     readonly property int spaceXs: 4
@@ -92,9 +151,40 @@ QtObject {
     readonly property int spaceMd: 12
     readonly property int spaceLg: 16
     readonly property int spaceXl: 24
-    readonly property int radius: 6
-    readonly property int radiusLarge: 10
+    // Windows 11's corners: 4 on controls, 8 on cards, dialogs, and flyouts.
+    readonly property int radius: 4
+    readonly property int radiusLarge: 8
     readonly property int controlHeight: 34
+    // A compact button: row actions, the audio bar, chips.
+    readonly property int controlCompact: 28
+    readonly property int focusRingWidth: 2
+    readonly property int focusRingGap: 3
+    // Form labels' column, and how far a list's items sit in under their list's row.
+    readonly property int labelWidth: 110
+    readonly property int indent: 40
+
+    // ── Rows and thumbnails ──────────────────────────────────────────────────
+    // One rhythm for every list: a download, a video under it, a library file, and their 16:9 pictures.
+    // Pictures large enough to tell videos apart at a glance, as video apps show them.
+    readonly property int rowJob: 88
+    readonly property int rowEntry: 79
+    readonly property int rowLibrary: 88
+    readonly property int thumbLargeWidth: 128
+    readonly property int thumbLargeHeight: 72
+    readonly property int thumbSmallWidth: 112
+    readonly property int thumbSmallHeight: 63
+
+    // ── Scroll bars (AppScrollBar) ───────────────────────────────────────────
+    // A handle this thin at rest and this wide under the pointer or while dragged, inside a small
+    // inset, never shorter than scrollHandleMin; it fades out scrollIdle ms after the last scroll.
+    readonly property int scrollBarThin: 6
+    readonly property int scrollBarWidth: 10
+    readonly property int scrollBarInset: 1
+    readonly property int scrollHandleMin: 32
+    readonly property int scrollIdle: 1000
+    // The room every list and scrolling page keeps free on its right for the bar and a gap, so the bar
+    // never covers a row, a card, or a button.
+    readonly property int scrollLane: scrollBarWidth + 2 * scrollBarInset + spaceXs
 
     // ── Icon sizes (pixel sizes) ─────────────────────────────────────────────
     readonly property int iconXs: 10
@@ -138,6 +228,8 @@ QtObject {
         globe: "\uE774",
         video: "\uE714",
         audio: "\uE8D6",
+        menu: "\uE700",
+        auto: "\uE945",
         play: "\uE768",
         pause: "\uE769",
         stop: "\uE71A",
@@ -151,6 +243,8 @@ QtObject {
         account: "\uE77B",
         key: "\uE8D7",
         lock: "\uE72E",
+        unlock: "\uE785",
+        shield: "\uEA18",
         search: "\uE721",
         filter: "\uE71C",
         calendar: "\uE787",
@@ -187,5 +281,40 @@ QtObject {
         zoomOut: "\uE71F",
         fitPage: "\uE9A6",
         slideshow: "\uE786"
+    })
+
+    // ── Selectable icons (bundled Fluent System Icons) ───────────────────────
+    // A page tab, a Preferences section, a chosen segment, or a toggle that is on shows its icon
+    // filled, and outlined otherwise (Icon's `selectable` and `selected`). Segoe Fluent Icons has no
+    // filled form for most of them, so both forms come from two small fonts cut from Microsoft's Fluent
+    // System Icons (MIT): assets/fonts, made by scripts/make_icon_fonts.py, the same files in every
+    // gfgRoyal app. Until they load, or if they can't, these icons stay Segoe's.
+    readonly property FontLoader _fluentRegular: FontLoader { source: "../../assets/fonts/FluentSystemIcons-Regular.ttf" }
+    readonly property FontLoader _fluentFilled: FontLoader { source: "../../assets/fonts/FluentSystemIcons-Filled.ttf" }
+    readonly property bool fluentReady: _fluentRegular.status === FontLoader.Ready && _fluentFilled.status === FontLoader.Ready
+    readonly property string fluentRegular: _fluentRegular.name
+    readonly property string fluentFilled: _fluentFilled.name
+    // Their designs keep a margin inside the em that Segoe's fill, so they're drawn this much larger.
+    readonly property real fluentScale: 1.25
+    // An icon name and its glyphs, outlined and filled.
+    readonly property var fluentIcons: ({
+        download: ["\uF150", "\uF150"],
+        library: ["\uE762", "\uE770"],
+        bell: ["\uF114", "\uF114"],
+        key: ["\uF4B6", "\uF4C0"],
+        settings: ["\uF6A9", "\uF6B2"],
+        video: ["\uF84C", "\uF864"],
+        audio: ["\uE854", "\uE862"],
+        globe: ["\uF45A", "\uF45E"],
+        repair: ["\uEE86", "\uEE86"],
+        sync: ["\uF190", "\uF190"],
+        speed: ["\uED9B", "\uED9B"],
+        list: ["\uECD9", "\uECD7"],
+        photo: ["\uF488", "\uF48F"],
+        auto: ["\uE618", "\uE625"],
+        shuffle: ["\uEF36", "\uEF36"],
+        repeatAll: ["\uF171", "\uF171"],
+        repeatOne: ["\uEF33", "\uEF33"],
+        shield: ["\uF6BE", "\uF6C7"]
     })
 }

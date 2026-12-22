@@ -31,8 +31,8 @@ from gfgmd.core.lyrics import Fetch, add_lyrics
 from gfgmd.core.naming import finalize_file
 from gfgmd.core.options import DownloadOptions
 from gfgmd.core.platform import hidden_window_flags, hide_folder
-from gfgmd.core.progress import Snapshot
-from gfgmd.core.runner import Runner, run_to_completion
+from gfgmd.core.progress import WAITING_TURN, Snapshot
+from gfgmd.core.runner import TURN_STREAM, TURN_WAIT, Runner, run_to_completion
 from gfgmd.core.tools import ToolSet
 
 # ffmpeg's encoder for each audio format the app offers (yt-dlp's --audio-format names).
@@ -242,6 +242,8 @@ class AudioExtractor:
         self._snap = Snapshot(title=spec.title, thumbnail=spec.thumbnail)
         self._duration = 0.0
         self._errors: list[str] = []
+        # The stage the conversion showed before it was held for another download's finishing step.
+        self._stage_before_turn = ""
         self._partials: set[str] = set()
 
     def stop(self) -> None:
@@ -400,7 +402,16 @@ class AudioExtractor:
             self._snap = replace(self._snap, stage=stage)
 
     def _feed(self, stream: str, line: str) -> None:
-        """Read ffmpeg's progress lines (out_time_us=, speed=) into the snapshot; keep its error lines."""
+        """Read ffmpeg's progress lines (out_time_us=, speed=) into the snapshot; keep its error lines;
+        show when the conversion waits for another download's finishing step."""
+        if stream == TURN_STREAM:
+            with self._lock:
+                if line == TURN_WAIT:
+                    self._stage_before_turn = self._snap.stage
+                    self._snap = replace(self._snap, stage=WAITING_TURN)
+                elif self._snap.stage == WAITING_TURN:
+                    self._snap = replace(self._snap, stage=self._stage_before_turn)
+            return
         if stream == "err":
             if line.strip():
                 self._errors = [*self._errors[-9:], line.strip()]

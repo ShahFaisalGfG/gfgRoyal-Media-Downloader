@@ -20,6 +20,7 @@ import platform
 import re
 import shutil
 import threading
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -30,7 +31,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from gfgmd.core import web
-from gfgmd.core.tools import MANIFEST, read_manifest, tool_version
+from gfgmd.core.tools import MANIFEST, read_manifest, version_check
 
 ALLOWED_HOSTS = ("github.com", "api.github.com", "objects.githubusercontent.com",
                  "release-assets.githubusercontent.com", "github-releases.githubusercontent.com",
@@ -41,6 +42,12 @@ MAX_CHECKSUM_BYTES = 256 * 1024
 # A release's description of itself (its files, their links and hashes) from the forge's API.
 MAX_RELEASE_BYTES = 2 * 1024 * 1024
 TIMEOUT_S = 30
+# A program written a moment ago can be held by the antivirus while it scans it, and a self-unpacking
+# one (gallery-dl, spotDL) can take a minute to start the first time on a slower PC, with each file
+# it unpacks scanned; so its first start gets a long wait and a few tries before the install gives up.
+FIRST_START_TIMEOUT_S = 120
+FIRST_START_TRIES = 3
+FIRST_START_PAUSE_S = 5
 _CHUNK = 256 * 1024
 _HEX64 = re.compile(r"\b([0-9a-fA-F]{64})\b")
 _TAG = re.compile(r"/releases/download/([^/]+)/")
@@ -398,10 +405,12 @@ def install(package: Package, tools_root: Path, progress: Progress | None = None
     # starting the program again (gallery-dl and spotDL unpack themselves on every start).
     reported: dict[str, str] = {}
     for name, path in programs.items():
-        reported[name] = tool_version(name, str(path))
+        reported[name], why = first_start(name, str(path), cancel)
         if not reported[name]:
             shutil.rmtree(staging, ignore_errors=True)
-            raise ToolStartError(f"{path.name} from {package.label} didn't run on this PC", package.label)
+            if cancel is not None and cancel.is_set():
+                raise ToolInstallCancelled("The install was stopped")
+            raise ToolStartError(f"{path.name} from {package.label} didn't run on this PC: {why}", package.label)
     final = tools_root / package.tool / folder_name
     shutil.rmtree(final, ignore_errors=True)
     final.parent.mkdir(parents=True, exist_ok=True)
@@ -416,6 +425,19 @@ def install(package: Package, tools_root: Path, progress: Progress | None = None
     archive.unlink(missing_ok=True)
     progress("Done", 1, 1)
     return entries
+
+
+def first_start(name: str, path: str, cancel: threading.Event | None = None) -> tuple[str, str]:
+    """A just-installed program's version, giving its first start time and a few tries (see
+    FIRST_START_TIMEOUT_S); else ("", why the last try failed). A Cancel stops between tries."""
+    why = ""
+    for attempt in range(FIRST_START_TRIES):
+        if attempt and (cancel.wait(FIRST_START_PAUSE_S) if cancel is not None else time.sleep(FIRST_START_PAUSE_S)):
+            break
+        version, why = version_check(name, path, FIRST_START_TIMEOUT_S)
+        if version:
+            return version, ""
+    return "", why
 
 
 def _slug(text: str) -> str:

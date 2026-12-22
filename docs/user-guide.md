@@ -1,0 +1,140 @@
+# User Guide
+
+This page covers everyday use in full: the Downloads list, every format choice, extracting audio and removing downloads, parts and chapters, pictures, the players, the other ways to sign in, and every keyboard shortcut. The README has the short version of each.
+
+[Back to the README](../README.md)
+
+## Adding Links
+
+The app starts reading a link as soon as it is pasted, so Download options are usually ready when they open; a YouTube link's title and thumbnail show within about a second. A link to one video watched inside a playlist (`watch?v=...&list=...`) asks whether to download that video or the whole playlist, and can remember the answer (Preferences > Downloads changes it).
+
+## The Downloads List
+
+**Downloads** lists what is downloading, waiting, paused, or failed, and what finished since you opened the app; the **Library** keeps every finished file. What is happening comes first: downloads in progress, then those that failed, try again soon, or need a sign-in, then those waiting their turn (paused ones too), then those that ended. Each group keeps the queue's order, so the waiting ones show the order they start in, and **Move up** and **Move down** move a download within its group. Rows glide to their new place as downloads start and end. Each row's own button fits what it is doing: **Pause** while it downloads or waits, **Resume** once paused, **Download first** while it waits (it starts next), and **Try again** once it failed. A finished one plays on a double-click or its thumbnail's Play.
+
+A playlist, channel, or several new uploads from a subscription make one download that lists every video under it, numbered, as soon as the site names them: **Saved**, **Downloading** with its size, speed, and time left, **Waiting**, **Downloaded before**, **Skipped** with the reason, **Waiting for its server**, or **Paused**. Each video has its own button too, acting on it alone while the rest of the list goes on: **Pause** stops it (its partial file waits) and **Resume** lets it go on; **Download first** makes it the next one the list downloads (for a playlist or a subscription's uploads; a channel counts its tabs, not its videos); **Try again** gives a video that couldn't download, or was skipped, another chance. When the list has ended, Resume, Download first, and Try again queue it again for that video. The same order applies there: the videos downloading, then those that couldn't download, were skipped, or wait for their server, then those still to come, then those saved, each video keeping its number in the playlist; a video that finishes takes its place among the saved ones. Its button (**8 videos**, **8 songs**) shows or hides the list, and each song lands in the Library the moment it is saved. When a video's download stops moving for a minute and a half (its server stopped answering), it waits while the rest of the list downloads, then tries again with fresh links; the playlist's progress counts what is saved and never jumps back. **Clear finished** above the list tidies it at any time, and finished downloads leave it on their own when you quit the app (Preferences > Downloads can keep them). Failed and unfinished downloads stay, to be tried again or resumed.
+
+## Selecting Several
+
+Songs, and playlists or albums of songs, show a square card, their cover, and videos a wide one; the square sits in the middle of a video card's room, so titles line up in a list of both. Each has a badge naming the type (**♪ MP3**, **▶ MP4**). To act on several at once, select them with the round box on their thumbnails (it appears on hover or on the row the keyboard is on), or Ctrl+click and Shift+click them; a bar above the list then offers Pause, Resume, Try again, and Remove in Downloads, and Play, Extract audio, Remove, and Recycle Bin in the Library. **Select all** there takes every file the Library's search and filters show.
+
+## Video and Audio Formats
+
+Preferences > Video and Audio hold the defaults: Smart Mode downloads with them, and Download options start from them. Download options show the everyday choices first (quality and file type, or the audio format and quality; subtitles; dubbed tracks; lyrics) and fold the rest under **Advanced**: compatibility, where subtitles go and their file type, what goes inside the file, the cover's shape, and SponsorBlock. For one video, **Subtitles** lists the subtitles it has: the creator's own, the captions the site made from its speech, and the site's machine translations, folded under a search box. Several links pasted at once share one set of choices.
+
+| Video | Choices |
+|---|---|
+| Quality | Best available, 2160p, 1440p, 1080p, 720p, 480p, 360p (measured on the shorter side, so portrait Shorts fit too) |
+| File type | MP4 (plays everywhere), MKV (keeps everything), WebM (for web browsers) |
+| Compatibility | Balanced (highest resolution first, the default), Plays everywhere (older devices too), Best quality (not for older devices) |
+| Audio tracks | The original language only, or dubbed languages too as extra tracks in one MP4 or MKV file; the download options list the languages a video has |
+| Subtitles | Pick from the languages a video has (or common languages for a playlist); inside the video, as separate SRT or WebVTT files, or both; optionally the site's automatic captions |
+
+| Audio | Choices |
+|---|---|
+| Format | MP3 (default), M4A (Apple devices), Opus, OGG, FLAC and WAV (full quality, larger files), or Original (the site's own sound, as it sends it) |
+| Quality | 320 kbps (default), 256, 192, 160, 128, 96, or 64 kbps; FLAC, WAV, and Original have none. Higher numbers sound better and make bigger files; above 256 the sound can't get better than the site's. M4A and Opus keep the site's sound as it is when they can |
+| Cover | The video's thumbnail, cropped square like an album cover or kept in its shape; WAV gets it as a `.jpg` beside the file |
+| Lyrics | A timed `.lrc` file and plain lyrics in the tags (see [Lyrics](../README.md#lyrics)) |
+
+## Extract Audio and Remove
+
+**Extract audio** in a finished download's menu (or a library video's) turns a video you already downloaded into a song, without downloading it again. It offers the audio download's choices, starting from Preferences: format and bitrate, the cover and its shape, the tags and chapters, and lyrics. The cover is the thumbnail the video holds, the artist and title are cleaned up as in audio downloads, and the lyrics come from the video's caption files, then LRCLIB. The extraction runs in the download list with its progress, and the song takes the video's place in the audio folder: a single video's song goes straight into it, and a playlist video's into a folder of the playlist's name.
+
+**Cancel and delete unfinished files** in the same menu stops a download, deletes its unfinished parts, and takes it off the list at once; the files it saved stay in the Library. **Remove** takes a download off the list and always deletes its unfinished parts too. A cancelled or failed download that saved nothing goes at once; an unfinished one asks first; one that saved files asks too, and **Also move the saved files to the Recycle Bin** sends them there with their captions and lyrics (left unticked, they stay in the folder and the Library).
+
+## Part of a Video and Chapters
+
+For one video that isn't live, **Advanced** in Download options offers **Part**: type where it starts and ends (`1:30`, `1:02:30`, or seconds; leave the end empty to run to the end), or pick one of the video's chapters to fill both. The file name carries the times, such as `Talk (1m30s-4m05s).mp4`, so several parts of one video sit side by side, and a part never counts as the whole video being downloaded. Parts start at the nearest keyframe, up to a few seconds early; **Exact cut** (under Advanced, with a default in Preferences > Downloads) converts the part again to start and end on the times you typed, which takes longer. A video's part converts on the graphics card when the PC has one that can ([how](how-it-works.md#parts-on-the-graphics-card)). SponsorBlock only marks the sponsor parts of a part.
+
+**Chapters** (a switch for a video with chapters, or for a playlist, where each video splits by its own) saves one file per chapter instead of the whole video, in a folder named after the video: `01 Intro.mp3`, `02 First Song.mp3`, and so on. Each file is tagged with its chapter's title and its place (track 2 of 13), with the video's title as the album, and songs keep the cover and get their own lyrics. A part and chapters don't combine. Preferences > Video and Audio each hold a default for it, off to start with; `gfgmd` takes `--section START-END`, `--exact-cut`, and `--split-chapters`.
+
+## Pictures
+
+Pictures download with **gallery-dl**, one of the download tools.
+
+- **Posts.** A video download of an Instagram, X, Reddit, Pinterest, TikTok, Facebook, Tumblr, or Bluesky post saves its videos, then its pictures, so a carousel of both keeps both. A post with pictures only saves them. **Save the pictures in posts** in Preferences > Downloads (on by default), and the **Pictures** switch in Download options for a post, turn this off; audio downloads never save pictures.
+- **Picture sites.** A link to pixiv, DeviantArt, Imgur, ArtStation, or Flickr (a post, an album, or a profile) saves its pictures whatever Video or Audio says, and so does a direct link to a picture file, which keeps its own name. Download options show the link's first pictures before you download.
+- **Where they go.** `Pictures\gfgRoyal Media Downloader` (Preferences > Downloads changes it). A post with one picture puts it straight in; several get a folder named after the site and the post, such as `Instagram DLtSAJ3t3Ia`. Pictures saved before are skipped.
+- **In the Library.** Pictures show themselves as thumbnails, the **Pictures** tab lists them alone, and a post's pictures group in one row. **View** opens the photo viewer (see [Built-in Players](#built-in-players)).
+- Instagram and X usually need a sign-in to the site for their pictures, as for their videos. A post whose pictures couldn't be saved keeps its saved videos and says why.
+
+## Built-in Players
+
+A double-click, Enter, or the Play on a thumbnail, in the Library or on a finished download, opens videos in the player window and songs in the music bar at the bottom of the app (a playlist's thumbnail, or Enter on it, plays it all); **Play all** plays the list as filtered. Both continue where a file last stopped, and **Open in another player** uses the program Windows chooses.
+
+- **Video player**: its own window, so downloads stay in view. Subtitles (embedded, or files saved beside the video), audio tracks, speed from 0.25× to 2×, loop, keep on top, and fullscreen. Portrait videos open in a portrait window.
+- **Music player**: cover art, previous and next, shuffle, repeat the list or one song, speed, and volume. **Lyrics and up next** opens the Now playing view: a large cover, lyrics that light up and scroll with the song (click a line to jump to it), and the play order.
+- **Photo viewer**: its own window, opened by **View** on a picture. The picture fits the window (never past its own size); the wheel zooms where the pointer is, dragging moves a zoomed picture, and a filmstrip shows the post's or list's other pictures. A slideshow, turning the view, fullscreen, **Open in another app**, **Show in folder**, and **Move to the Recycle Bin** are on its bar; GIFs and animated WebP pictures play.
+
+The music bar takes the keyboard when you click anywhere on it or reach it with Tab (it shows a focus ring), and then the same keys work on the song; in the Library, Space plays and pauses the song too.
+
+Media keys play, pause, and skip songs while the app is in front, and the tray menu plays or pauses the music.
+
+## Other Ways to Sign In
+
+On the **Sign-ins** page, click **Sign in** next to the site. The site's sign-in page opens in Google Chrome, or without Chrome in your default browser (Edge, Brave, Vivaldi, or Firefox; otherwise Edge), in a window of its own with its own profile, so your everyday browsing isn't touched. Sign in there, then click **Done** in the app: it closes that window and saves the sign-in. A YouTube sign-in is then checked by opening Watch later, and the site's card offers **Watch later**, **Liked videos**, and **Your playlists** to download from.
+
+**Other ways to sign in** (in the site's ⋯ menu) offers:
+
+| Method | How it works |
+|---|---|
+| **Another browser window** | The same, in another installed browser. **Refresh from the browser** in the ⋯ menu renews a browser-window sign-in later without a window, and the app does it by itself once when a download finds the sign-in expired. |
+| **Companion extension** | Open the site signed in, click the extension, and choose **Sign this site in to the app**. Works with the browser you use every day. |
+| **Firefox** | Downloads read your everyday Firefox's sign-in each time. |
+| **Cookies file** | Import a `cookies.txt` exported from a browser; the app offers to move the original to the Recycle Bin. |
+
+**Sign out** deletes the sign-in from this PC; signing out on the site itself also ends the session there. [How sign-ins are kept](how-it-works.md#sign-ins).
+
+## Keyboard Shortcuts
+
+### The App
+
+| Shortcut | Action |
+|---|---|
+| Ctrl+V | Put the copied link in the search box |
+| Enter | Download (at once with Smart on, or through Download options) |
+| Ctrl+Shift+O | Open Download options for the link |
+| Esc / Ctrl+Enter | In Download options: close them / download |
+| Ctrl+K or Ctrl+L | Go to the search box |
+| Space | Pause or resume the selected download |
+| Delete | Remove the selected download from the list (asks first when it is unfinished or has saved files) |
+| Ctrl+click, Shift+click | Select several downloads or library files, or a range of them |
+| Ctrl+A / Ctrl+Space / Esc | Select every row / select the current row / clear the selection |
+| Menu key or Shift+F10 | Open the current row's menu (Downloads, Library, Subscriptions) |
+| Enter | Play the current file or group (Library); check now (Subscriptions); sign in (Sign-ins) |
+| Right / Left | Show or hide a playlist's videos (Downloads) or a group's files (Library) |
+| Ctrl+Shift+P | Pause or resume every download |
+| Ctrl+1 to Ctrl+5 | Downloads, Library, Subscriptions, Sign-ins, Vault |
+| Ctrl+, | Preferences |
+| F5 | Check subscriptions now (on Subscriptions) |
+| F1 | About |
+| Ctrl+Q | Quit (closing the window keeps the app in the tray; asks first while downloading) |
+
+### Video Player and Music Bar
+
+| Key (video player, and the music bar while it has the keyboard) | Action |
+|---|---|
+| Space or K | Play or pause |
+| J / L | Back or ahead 10 seconds |
+| Left / Right | Back or ahead 5 seconds |
+| Up / Down | Volume |
+| M | Mute |
+| [ / ] | Slower or faster |
+| P / N | Previous or next video or song |
+| Home / End | The start or the end |
+| F (Esc leaves) | Fullscreen (video player) |
+| C | Next subtitle choice (video player) |
+| S / R | Shuffle, and repeat the list, one song, or none (music bar) |
+
+### Photo Viewer
+
+| Key (photo viewer) | Action |
+|---|---|
+| Left / Right, Page Up / Page Down | Previous or next picture |
+| Home / End | First or last picture |
+| + / - / 0 | Zoom in, zoom out, fit to the window |
+| R / Shift+R | Turn the view right or left |
+| Space | Start or stop the slideshow |
+| F (Esc leaves) | Fullscreen |
+| Delete | Move the picture to the Recycle Bin (asks first) |

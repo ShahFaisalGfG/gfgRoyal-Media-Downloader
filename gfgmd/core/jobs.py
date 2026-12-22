@@ -21,22 +21,24 @@ import re
 import shutil
 import subprocess
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
 from gfgmd.core.archive import ArchiveLock
-from gfgmd.core.command import CHAPTERS_FOLDER, Auth, RunPaths, download_command, run_marker, url_args
+from gfgmd.core.command import (CHAPTERS_FOLDER, Auth, RunPaths, download_command, first_links, gpu_cut, items_first,
+                                items_hold, run_marker, url_args)
 from gfgmd.core.errors import CATEGORIES, Failure, Policy, classify, folder_failure, given_up, judge
+from gfgmd.core.gpu import gpu_encoder
 from gfgmd.core.lyrics import Fetch, add_lyrics
 from gfgmd.core.naming import MEDIA_EXTENSIONS, clean_stem, finalize_file, inside_root
 from gfgmd.core.options import DownloadOptions
 from gfgmd.core.progress import PHASE_WAIT, Event, ProgressTracker, Snapshot, listed_entries, read_convert_progress
 from gfgmd.core.retry import retry_delay
 from gfgmd.core.runner import Runner, run_to_completion
-from gfgmd.core.sources import Source
+from gfgmd.core.sources import MIX_LIMIT, Source, is_mix
 from gfgmd.core.tags import retag
 from gfgmd.core.tools import ToolSet
 from gfgmd.utils.format import count_media, format_wait
@@ -56,6 +58,7 @@ _WATCH_EVERY = 1.0
 MAX_SET_ASIDE = 5
 # Marks a playlist file in the finishing queue, which otherwise holds saved files' details.
 _LIST_KEY = "__playlist_file__"
+WAITING_FOR_ARCHIVE = "Waiting for another download of the same videos to finish"
 # A chapter file as --split-chapters names it in the staging folder: "007 Title [id] (requested-...)".
 _CHAPTER_NUMBER = re.compile(r"^(?P<number>\d{3}) (?P<rest>.+)$")
 # The format names in "Converting to MP3".
@@ -81,10 +84,28 @@ class JobSpec:
     urls: tuple[str, ...] = ()
     folder: str = ""
 
+    def __post_init__(self) -> None:
+        # A mix has no end: only its first videos download, unless some were picked.
+        if is_mix(self.source) and not self.options.items and not self.urls:
+            object.__setattr__(self, "options", self.options.with_changes(items=f"1:{MIX_LIMIT}"))
+
     @property
     def label_quality(self) -> bool:
         """True when finished video names end in their measured quality."""
         return self.options.filename_style != "title"
+
+
+@dataclass(frozen=True)
+class ItemControls:
+    """What the person asked of a list's videos, read at the start of each run (see JobExecutor.replan):
+    the videos paused, by ID; those to download first, by playlist number, or by link for a list of
+    links (a subscription's uploads), in the order asked; and those to try again, by ID, which come
+    out of the videos left out as failed."""
+
+    held: tuple[str, ...] = ()
+    first: tuple[int, ...] = ()
+    first_urls: tuple[str, ...] = ()
+    retry: tuple[str, ...] = ()
 
 
 @dataclass
@@ -151,8 +172,20 @@ class JobExecutor:
         runner: Runner = run_to_completion,
         lyrics_fetch: Fetch | None = None,
         stall_seconds: float = STALL_SECONDS,
+        exclusive: bool = True,
+        controls: Callable[[], ItemControls] | None = None,
     ) -> None:
         self._spec = spec
+        # Whether run() holds the archive's lock itself: runs sharing one list's archive side by side
+        # (core/lanes.py) are given it by the run that holds it for them all.
+        self._exclusive = exclusive
+        # What the person asked of the list's videos, read at each run's start (None: nothing asked).
+        self._controls = controls
+        # Set by replan(): the controls changed, so run once more before finishing (`_rerun`), or stop
+        # the current run and start again at once (`_replanning`).
+        self._plan_lock = threading.Lock()
+        self._rerun = False
+        self._replanning = False
         self._tools = tools
         self._on_file = on_file
         self._on_event = on_event
@@ -174,6 +207,9 @@ class JobExecutor:
         self._saved: list[Path] = []
         self._rename_errors: list[str] = []
         self._attempt_tools: ToolSet | None = None
+        # The graphics card encoder an Exact cut encodes with (see core/gpu.py): None until the first
+        # attempt asks, and "" for the processor, also after an attempt with the graphics card failed.
+        self._encoder: str | None = None
         # Attempts that waited or failed (set-aside videos restart at once and don't count).
         self._retries = 0
         # IDs of the videos this run saved, which a later attempt's archive check names as downloaded.
@@ -196,6 +232,39 @@ class JobExecutor:
         """Stop the running attempt (or the wait before the next one)."""
         self._stop.set()
         self._attempt_stop.set()
+
+    def replan(self, restart: bool, number: int = 0, url: str = "") -> None:
+        """Take changed controls (see ItemControls): `restart` stops the current run and starts the list
+        again at once (a paused video stops, one to go first starts; the interrupted video resumes from
+        its partial file later), else they apply once the current run ends. With `number` (or `url`),
+        a run that doesn't take that video (another run of Videos at once) is left alone."""
+        spec = self._spec
+        if spec.urls and url and url not in spec.urls:
+            return
+        if not spec.urls and number and not items_hold(spec.options.items, number):
+            return
+        with self._plan_lock:
+            self._rerun = True
+            if restart:
+                self._replanning = True
+                self._attempt_stop.set()
+
+    def _read_controls(self) -> ItemControls:
+        """The controls for the run about to start; changes asked from now on come after it."""
+        with self._plan_lock:
+            self._rerun = self._replanning = False
+        return self._controls() if self._controls is not None else ItemControls()
+
+    def _restarting(self) -> bool:
+        """True (once) when the run just ended was stopped to start again with new controls."""
+        with self._plan_lock:
+            restarting, self._replanning = self._replanning, False
+        return restarting
+
+    def _more_asked(self) -> bool:
+        """True when a video was resumed or put back since this run started: one more run before done."""
+        with self._plan_lock:
+            return self._rerun
 
     @property
     def retries(self) -> int:
@@ -245,18 +314,11 @@ class JobExecutor:
         """
         spec = self._spec
         result = JobResult("failed", kind=spec.options.kind)
-        lock = ArchiveLock(spec.paths.archive, timeout=1.0)
-        try:
-            spec.paths.prepare()
-            while not lock.acquire():
-                self._tracker.mark_stage("Waiting for another download of the same videos to finish", PHASE_WAIT)
-                if self._stop.is_set():
-                    result.state = "stopped"
-                    return result
-        except OSError as error:  # the download folder is full, not allowed, or not there
-            result.failure = folder_failure(error)
-            result.state = "disk_full" if result.failure.category.key == "disk_full" else "failed"
-            return result
+        lock = ArchiveLock(spec.paths.archive, timeout=1.0) if self._exclusive else None
+        ended = take_folders(spec.paths, lock, self._stop, lambda: self._tracker.mark_stage(WAITING_FOR_ARCHIVE, PHASE_WAIT),
+                             result)
+        if ended is not None:
+            return ended
         finisher = threading.Thread(target=self._finish_files, daemon=True, name="gfgmd-finish")
         finisher.start()
         try:
@@ -264,7 +326,8 @@ class JobExecutor:
         finally:
             self._finish_queue.put(None)
             finisher.join()
-            lock.release()
+            if lock is not None:
+                lock.release()
 
     def _attempts(self, result: JobResult, wait: Callable[[float], bool]) -> JobResult:
         """The attempt loop (see run())."""
@@ -286,7 +349,17 @@ class JobExecutor:
         while True:
             # Tries so far, this one included; a restart after setting a stalled video aside isn't one.
             result.attempts = self._retries + 1
-            self._begin_attempt()
+            controls = self._read_controls()
+            for item in controls.retry:  # asked to try again: no longer left out
+                for left_out in (skip_ids, deferred):
+                    if item in left_out:
+                        left_out.remove(item)
+                item_failures.pop(item, None)
+                stall_counts.pop(item, None)
+            urls = first_links(spec.urls, controls.first_urls)
+            options = spec.options if spec.urls else spec.options.with_changes(
+                items=items_first(spec.options.items, controls.first))
+            self._begin_attempt(urls)
             try:
                 tools = self._tools()
             except RuntimeError as error:
@@ -295,9 +368,11 @@ class JobExecutor:
             self._attempt_tools = tools
             with self._files_lock:
                 saved_before = len(self._saved)
-            # Set-aside videos go first, so the filter's length limit never drops them.
-            command = download_command(spec.url, spec.source, spec.options, tools, spec.paths, spec.auth,
-                                       deferred + skip_ids, urls=spec.urls, folder=spec.folder, marker=self._marker)
+            # Set-aside and paused videos go first, so the filter's length limit never drops them.
+            encoder = self._video_encoder(tools)
+            command = download_command(spec.url, spec.source, options, tools, spec.paths, spec.auth,
+                                       deferred + list(controls.held) + skip_ids, urls=urls, folder=spec.folder,
+                                       marker=self._marker, video_encoder=encoder)
             stalled: list[str] = []
             try:
                 code, stopped = self._run_attempt(command, stalled)
@@ -309,6 +384,12 @@ class JobExecutor:
             if self._stop.is_set():
                 result.state = "stopped"
                 return result
+            if self._restarting():
+                continue  # a video was paused or put first: start again with that, no try counted
+            if code != 0 and encoder:
+                # The graphics card may be what failed (a driver, another program holding the encoder):
+                # the processor encodes from here on.
+                self._encoder = ""
             signed_in, single = spec.auth is not None, not spec.source.is_collection
             failures = [classify(event.text, self._video_id(str(event.data.get("id", ""))), signed_in, single)
                         for event in self._tracker.errors if not _harmless(event.text)]
@@ -369,6 +450,8 @@ class JobExecutor:
                 if deferred:
                     self._release(deferred, released)
                     continue
+                if self._more_asked():
+                    continue  # a video was resumed or put back meanwhile
                 result.state = "done"
                 return result
             if not failures:
@@ -390,6 +473,8 @@ class JobExecutor:
                     # The rest is done apart from what can't be downloaded; now the stalled videos.
                     self._release(deferred, released)
                     continue
+                if self._more_asked():
+                    continue  # a video was resumed or put back meanwhile
                 # Done when anything else in the list was saved or was already saved before;
                 # a single video, or a list whose every item failed for good, has failed.
                 snap = self._tracker.snapshot()
@@ -482,6 +567,13 @@ class JobExecutor:
                                failure.category.final)) for item, failure in retried.items() if item not in saved])
         return [failure for failure in failures if failure.item_id not in saved]
 
+    def _video_encoder(self, tools: ToolSet) -> str:
+        """The graphics card encoder for an Exact cut, found the first time one is asked for ("" for
+        the processor, or when the download encodes nothing)."""
+        if self._encoder is None:
+            self._encoder = gpu_encoder(tools.ffmpeg, self._spec.paths.cache_dir) if gpu_cut(self._spec.options) else ""
+        return self._encoder
+
     def _run_alone(self, links: list[str], folder: str) -> None:
         """One yt-dlp run for videos by their own links, without the sign-in, saved in `folder`."""
         spec, tools = self._spec, self._attempt_tools
@@ -490,7 +582,8 @@ class JobExecutor:
         # Whatever the list's choices picked out of it (--playlist-items) doesn't apply to its videos' own links.
         options = spec.options.with_changes(items="")
         command = download_command(links[0], Source("video", "", spec.source.site), options, tools, spec.paths,
-                                   urls=links, folder=folder, marker=self._marker)
+                                   urls=links, folder=folder, marker=self._marker,
+                                   video_encoder=self._video_encoder(tools))
         batch = url_args(links, spec.paths.job_dir)[1]
         try:
             if batch:
@@ -505,8 +598,9 @@ class JobExecutor:
         released.update(deferred)
         deferred.clear()
 
-    def _begin_attempt(self) -> None:
-        """A fresh tracker, keeping what the last one noted; and a fresh playlist file to read."""
+    def _begin_attempt(self, urls: Sequence[str] = ()) -> None:
+        """A fresh tracker, keeping what the last one noted; a fresh playlist file to read; and the
+        batch file of `urls`, the links this run downloads in place of the list."""
         self._pull_tracker()
         self._partials |= self._tracker.partials
         self._tracker = self._new_tracker()
@@ -515,7 +609,7 @@ class JobExecutor:
             self._attempt_lists = 0
         # yt-dlp leaves an existing playlist file alone, and then never says where it is.
         shutil.rmtree(self._spec.paths.lists, ignore_errors=True)
-        batch = url_args(self._spec.urls, self._spec.paths.job_dir)[1] if self._spec.urls else ""
+        batch = url_args(urls, self._spec.paths.job_dir)[1] if urls else ""
         if batch:
             self._spec.paths.job_dir.mkdir(parents=True, exist_ok=True)
             (self._spec.paths.job_dir / "urls.txt").write_text(batch, encoding="utf-8")
@@ -528,7 +622,10 @@ class JobExecutor:
     def _run_attempt(self, command: list[str], stalled: list[str]) -> tuple[int, bool]:
         """Run yt-dlp once, stopping it when the job stops or its current video stalls (noted in `stalled`)."""
         attempt_stop = threading.Event()
-        self._attempt_stop = attempt_stop
+        with self._plan_lock:  # a restart asked as this run starts stops it at once (see replan)
+            self._attempt_stop = attempt_stop
+            if self._replanning:
+                attempt_stop.set()
         if self._stop.is_set():
             attempt_stop.set()
         done = threading.Event()
@@ -771,14 +868,34 @@ class JobExecutor:
             result.rename_errors = list(self._rename_errors)
 
     def _add_lyrics(self, audio: Path, info: dict[str, Any], tools: ToolSet) -> None:
-        """Save timed lyrics beside a finished audio file and put plain lyrics in its tags."""
+        """Save timed lyrics beside a finished audio file and put plain lyrics in its tags; the file's
+        details then say it has lyrics (info["_lyrics"])."""
         options = self._spec.options
         # A part of a song has no lyrics of its own to line up with.
         if options.kind != "audio" or not options.lyrics or options.has_section:
             return
         online = options.lyrics_online and self._lyrics_fetch is not None
-        add_lyrics(audio, info, options.subtitle_langs, online, tools.ffmpeg, tools.ffprobe,
-                   self._lyrics_fetch or (lambda _url: None))
+        found = add_lyrics(audio, info, options.subtitle_langs, online, tools.ffmpeg, tools.ffprobe,
+                           self._lyrics_fetch or (lambda _url: None))
+        info["_lyrics"] = found.synced or found.embedded
+
+
+def take_folders(paths: RunPaths, lock: ArchiveLock | None, stop: threading.Event, on_wait: Callable[[], object],
+                 result: JobResult) -> JobResult | None:
+    """Make the download's folders and take its archive's lock, waiting while another download of the
+    same videos holds it (`on_wait` says so); None when the download can go on, else how it ended."""
+    try:
+        paths.prepare()
+        while lock is not None and not lock.acquire():
+            on_wait()
+            if stop.is_set():
+                result.state = "stopped"
+                return result
+    except OSError as error:  # the download folder is full, not allowed, or not there
+        result.failure = folder_failure(error)
+        result.state = "disk_full" if result.failure.category.key == "disk_full" else "failed"
+        return result
+    return None
 
 
 def _link_names(url: str) -> set[str]:

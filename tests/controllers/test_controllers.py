@@ -16,6 +16,7 @@ from gfgmd.controllers.queue_ctrl import QueueController
 from gfgmd.controllers.signins_ctrl import SignInsController
 from gfgmd.controllers.subscriptions_ctrl import SubscriptionsController
 from gfgmd.core import analyze as analyze_module
+from gfgmd.core import describe as describe_module
 from gfgmd.core.archive import archive_path, read_archive_ids
 from gfgmd.core.auth import Cookie, format_netscape
 from gfgmd.core.options import DownloadOptions
@@ -85,6 +86,32 @@ def test_analyze_then_queue_a_subset(qapp, context, paused_queue, fake_ytdlp, tm
     assert (options["kind"], options["items"]) == ("audio", "1")
     assert [item["item_id"] for item in context.store.job_items(job["id"])] == ["aaaaaaaaaaa"]
     assert controller.hasResult is False
+    controller.shutdown()
+
+
+def test_a_list_named_by_link_only_fills_in_its_videos(qapp, context, paused_queue, fake_ytdlp, tmp_path):
+    """A list yt-dlp names by link only (Dailymotion's) shows each video's ID, then its own title and
+    length as they are read; the list shows its first video's picture and the uploader they share,
+    and a video that couldn't be read goes to the queue without a title."""
+    controller = AnalyzeController(context, paused_queue)
+    runner = fake_runner(fake_ytdlp + ["--paths", str(tmp_path)])
+    with (patch.object(analyze_module, "run_to_completion", runner),
+          patch.object(describe_module, "run_to_completion", runner)):
+        controller.analyze("https://fake.test/untitled")
+        assert wait_for(qapp, lambda: controller.ready)
+        assert wait_for(qapp, lambda: controller.entries.get(0)["title"] == "Episode x96zaza")
+        assert wait_for(qapp, lambda: controller.entries.get(3)["title"] == "Episode alias7")
+    rows = [controller.entries.get(row) for row in range(4)]
+    assert [row["title"] for row in rows] == ["Episode x96zaza", "Episode x96wx3i", "gone4", "Episode alias7"]
+    assert rows[0]["durationText"] and rows[2]["durationText"] == ""
+    assert (controller.title, controller.uploader) == ("x7ze26", "Fake TV")
+    assert controller.thumbnail == "https://img.fake.test/x96zaza/x240"
+    assert controller.addToQueue({"kind": "video"})
+    job = context.store.jobs()[0]
+    items = {item["item_id"]: item for item in context.store.job_items(job["id"])}
+    assert (items["x96wx3i"]["title"], items["gone4"]["title"]) == ("Episode x96wx3i", "")
+    assert items["x96wx3i"]["thumbnail"] == "https://img.fake.test/x96wx3i/x240" and items["x96wx3i"]["duration"] > 0
+    assert job["thumbnail"] == "https://img.fake.test/x96zaza/x240"
     controller.shutdown()
 
 
@@ -191,6 +218,84 @@ def test_the_quick_title_shows_while_the_details_are_read(qapp, context, paused_
     controller.shutdown()
 
 
+def _video_page(_url, _body):
+    """YouTube's page for a 720p video."""
+    def video(height, size):
+        return {"mimeType": 'video/mp4; codecs="avc1"', "width": height * 16 // 9, "height": height, "contentLength": str(size)}
+    details = {"playabilityStatus": {"status": "OK"},
+               "videoDetails": {"videoId": "aaaaaaaaaaa", "title": "Page Clip", "lengthSeconds": "60"},
+               "streamingData": {"adaptiveFormats": [video(720, 20 * 1024 * 1024), video(360, 5 * 1024 * 1024)]}}
+    return f"<script>var ytInitialPlayerResponse = {json.dumps(details)};</script>"
+
+
+def test_a_videos_qualities_show_before_yt_dlp_has_read_it(qapp, context, paused_queue, fake_ytdlp, tmp_path):
+    hold = threading.Event()
+    controller = AnalyzeController(context, paused_queue, youtube_fetch=_video_page)
+    runner = counting_runner(fake_ytdlp + ["--paths", str(tmp_path)], [], hold)
+    with patch.object(analyze_module, "run_to_completion", runner):
+        controller.analyze("https://www.youtube.com/watch?v=aaaaaaaaaaa")
+        assert controller.busy and not controller.ready
+        assert wait_for(qapp, lambda: controller.ready)
+        assert not controller.busy and controller.hasResult and not controller.complete
+        assert controller.title == "Page Clip" and controller.subtitleTracks == []
+        # Best is the video's own best; limits above it aren't listed.
+        assert controller.heightOptions == [{"label": "Best (720p)  ·  20.0 MB", "code": 0},
+                                            {"label": "360p  ·  5.0 MB", "code": 480}]
+        hold.set()
+        assert wait_for(qapp, lambda: controller.complete)
+        assert controller.title == "Clip" and controller.subtitleTracks != []
+    controller.shutdown()
+
+
+def test_a_video_downloads_before_yt_dlp_has_read_it(qapp, context, paused_queue, fake_ytdlp, tmp_path):
+    hold = threading.Event()
+    controller = AnalyzeController(context, paused_queue, youtube_fetch=_video_page)
+    runner = counting_runner(fake_ytdlp + ["--paths", str(tmp_path)], [], hold)
+    with patch.object(analyze_module, "run_to_completion", runner):
+        controller.analyze("https://www.youtube.com/watch?v=aaaaaaaaaaa")
+        assert wait_for(qapp, lambda: controller.ready)
+        assert controller.addToQueue({"kind": "video", "max_height": 480})
+        job = context.store.jobs()[0]
+        assert job["title"] == "Page Clip" and json.loads(job["options_json"])["max_height"] == 480
+        assert not controller.hasResult
+        hold.set()
+        controller.shutdown()
+
+
+def test_a_playlist_shows_without_waiting_for_yt_dlp(qapp, context, paused_queue):
+    def listed(_url, _body):
+        lockups = [{"lockupViewModel": {"contentId": f"video{i}", "contentType": "LOCKUP_CONTENT_TYPE_VIDEO",
+                                        "metadata": {"lockupMetadataViewModel": {"title": {"content": f"Video {i}"}}}}}
+                   for i in (1, 2, 3)]
+        return json.dumps({"contents": {"twoColumnBrowseResultsRenderer": {"tabs": [{"tabRenderer": {"content": {
+            "sectionListRenderer": {"contents": [{"itemSectionRenderer": {"contents": lockups}}]}}}}]}},
+            "metadata": {"playlistMetadataRenderer": {"title": "Quick list"}}})
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("yt-dlp isn't needed")
+
+    controller = AnalyzeController(context, paused_queue, youtube_fetch=listed)
+    with patch.object(analyze_module, "run_to_completion", never):
+        controller.analyze("https://www.youtube.com/playlist?list=PLfake")
+        assert wait_for(qapp, lambda: controller.ready)
+        assert controller.isPlaylist and controller.title == "Quick list" and controller.entries.totalCount == 3
+        controller.entries.toggle(0)
+        assert controller.addToQueue({"kind": "video"})
+    job = context.store.jobs()[0]
+    assert json.loads(job["options_json"])["items"] == "2:3"
+    assert [item["title"] for item in context.store.job_items(job["id"])] == ["Video 2", "Video 3"]
+    controller.shutdown()
+
+
+def test_a_playlist_youtube_wont_list_is_read_by_yt_dlp(qapp, context, paused_queue, fake_ytdlp, tmp_path):
+    controller = AnalyzeController(context, paused_queue, youtube_fetch=lambda _url, _body: "{}")
+    with patch.object(analyze_module, "run_to_completion", fake_runner(fake_ytdlp + ["--paths", str(tmp_path)])):
+        controller.analyze("https://www.youtube.com/playlist?list=PLfake")
+        assert wait_for(qapp, lambda: controller.ready)
+    assert controller.title == "Fake List" and controller.entries.totalCount == 2
+    controller.shutdown()
+
+
 def test_a_video_inside_a_playlist_reads_the_video_or_the_list(qapp, context, paused_queue, fake_ytdlp, tmp_path):
     calls: list[list[str]] = []
     controller = AnalyzeController(context, paused_queue)
@@ -276,7 +381,11 @@ def test_library_filters_and_recycle_bin(qapp, context, tmp_path):
     context.store.add_history(str(tmp_path / "gone.mp3"), title="Song", site="soundcloud", kind="audio")
     library = LibraryController(context)
     assert library.total == 2
+    # The tabs, All first, each with its count under today's search and site.
+    assert [tab["label"] for tab in library.categories] == ["All 2", "Videos 1", "Audio 1", "Pictures 0"]
+    assert library.model.get(0)["facts"][0]["text"] in ("MP4", "MP3")
     library.setFilters("lecture", "", "")
+    assert [tab["label"] for tab in library.categories] == ["All 1", "Videos 1", "Audio 0", "Pictures 0"]
     assert library.total == 1 and library.model.get(0)["missing"] is False and library.model.get(0)["format"] == "MP4"
     library.setFilters("", "audio", "")
     assert library.model.get(0)["missing"] is True

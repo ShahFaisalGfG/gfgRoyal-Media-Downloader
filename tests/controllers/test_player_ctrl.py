@@ -255,3 +255,38 @@ def test_release_files_moves_the_viewer_on_or_closes_it(player, tmp_path):
     assert player.photoPath == "" and player.photoCount == 0
     player.closePhoto()  # the window's own close afterwards changes nothing
     assert player.photoIndex == -1
+
+def test_volume_and_speed_keys_step_and_stop_at_the_ends(player):
+    """Up and Down, and [ and ], in both players: steps that stop at the ends; turning up unmutes."""
+    player.setVolume(0.98)
+    player.setMuted(True)
+    player.nudgeVolume(-0.05)
+    assert player.volume == pytest.approx(0.93) and player.muted  # turning down leaves it muted
+    player.nudgeVolume(0.05)
+    player.nudgeVolume(0.05)
+    assert player.volume == 1.0 and not player.muted
+    player.setSpeed(1.75)
+    player.stepSpeed(1)
+    player.stepSpeed(1)
+    assert player.speed == 2.0
+    player.stepSpeed(-3)
+    assert player.speed == 1.25
+
+
+def test_both_players_read_their_keys_from_one_map(qapp):
+    """PlayerKeys.js: the video window and the audio bar share each key's action."""
+    from PySide6.QtCore import QUrl
+    from PySide6.QtQml import QQmlComponent, QQmlEngine
+    keys = Path(__file__).parents[2] / "gfgmd" / "qml" / "components" / "PlayerKeys.js"
+    engine = QQmlEngine()
+    component = QQmlComponent(engine)
+    component.setData(("import QtQuick\nimport \"" + QUrl.fromLocalFile(str(keys)).toString() + "\" as PlayerKeys\n"
+                       "QtObject { property var actions: [Qt.Key_Space, Qt.Key_J, Qt.Key_Right, Qt.Key_Up, Qt.Key_M, "
+                       "Qt.Key_BracketRight, Qt.Key_N, Qt.Key_MediaPrevious, Qt.Key_S, Qt.Key_R, Qt.Key_Q]"
+                       ".map(PlayerKeys.action); property int back: PlayerKeys.seekStep(\"back10\") }").encode(),
+                      QUrl.fromLocalFile(str(keys.parent / "test.qml")))
+    made = component.create()
+    assert made is not None, component.errorString()
+    assert made.property("actions").toVariant() == ["toggle", "back10", "forward5", "louder", "mute", "faster", "next",
+                                        "previous", "shuffle", "repeat", ""]
+    assert made.property("back") == -10000

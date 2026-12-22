@@ -39,6 +39,8 @@ class Entry:
     live_status: str = ""
     availability: str = ""
     thumbnail: str = ""
+    # False when the list gave no title, so `title` is a guess from the link or the ID (see core.describe).
+    named: bool = True
 
 
 @dataclass(frozen=True)
@@ -87,6 +89,8 @@ class Analysis:
     # False when entries are themselves lists (a channel's tabs), which can't be picked one by one.
     selectable: bool = True
     size_estimate: int = 0
+    # About how many bytes the video takes at each of its heights; 0 where the site gives no sizes.
+    height_sizes: dict[int, int] = field(default_factory=dict)
 
     @property
     def is_live(self) -> bool:
@@ -133,7 +137,10 @@ def parse_info(info: dict[str, Any], options: DownloadOptions | None = None) -> 
     result.album = str(info.get("album") or "")
     result.subtitle_langs = sorted(str(key) for key in (info.get("subtitles") or {}) if key != "live_chat")
     result.auto_subtitle_langs = sorted(str(key) for key in (info.get("automatic_captions") or {}))
-    result.size_estimate = estimate_size(formats, options or DownloadOptions())
+    options = options or DownloadOptions()
+    result.size_estimate = estimate_size(formats, options)
+    for height in result.heights:
+        result.height_sizes[height] = estimate_size(formats, options.with_changes(kind="video", max_height=height))
     result.chapters = chapters_of(info)
     return result
 
@@ -155,15 +162,17 @@ def entry_from(entry: dict[str, Any], position: int) -> Entry | None:
     """One listed video as an Entry (`position` is its place when yt-dlp doesn't number it); None without an ID."""
     if not entry.get("id"):
         return None
+    url = str(entry.get("url") or entry.get("webpage_url") or "")
     return Entry(
         id=str(entry["id"]),
-        title=str(entry.get("title") or title_from_url(str(entry.get("url") or "")) or "Untitled"),
+        title=str(entry.get("title") or title_from_url(url) or entry["id"]),
         index=int(entry.get("playlist_index") or position),
         duration=_number(entry.get("duration")),
-        url=str(entry.get("url") or entry.get("webpage_url") or ""),
+        url=url,
         live_status=str(entry.get("live_status") or ""),
         availability=str(entry.get("availability") or ""),
         thumbnail=pick_thumbnail(entry),
+        named=bool(entry.get("title")),
     )
 
 
@@ -262,10 +271,10 @@ def analyze(url: str, tools: ToolSet, cache_dir: Path, auth: Auth | None = None,
 def analyze_list(url: str, tools: ToolSet, cache_dir: Path, auth: Auth | None = None,
                  options: DownloadOptions | None = None, stop: threading.Event | None = None,
                  on_entry: Callable[[dict[str, Any]], None] | None = None,
-                 on_line: Callable[[str], None] | None = None) -> Analysis:
+                 on_line: Callable[[str], None] | None = None, limit: int = 0) -> Analysis:
     """Read a playlist or channel page by page: each video goes to `on_entry` as it arrives (from the
-    worker thread), so a long list shows its first videos in seconds; raises AnalyzeError when the
-    list can't be read."""
+    worker thread), so a long list shows its first videos in seconds; `limit` stops after that many
+    (0: every one). Raises AnalyzeError when the list can't be read."""
     marker = run_marker()
     entries: list[dict[str, Any]] = []
     playlist: dict[str, Any] = {}
@@ -284,7 +293,8 @@ def analyze_list(url: str, tools: ToolSet, cache_dir: Path, auth: Auth | None = 
         elif on_line is not None and event.text:
             on_line(event.text)
 
-    code, stopped = run_to_completion(list_command(url, tools, cache_dir, auth, options, marker), collect, stop)
+    command = list_command(url, tools, cache_dir, auth, options, marker, limit)
+    code, stopped = run_to_completion(command, collect, stop)
     if stopped:
         raise AnalyzeError(classify("Cancelled"))
     if code != 0 and not entries:

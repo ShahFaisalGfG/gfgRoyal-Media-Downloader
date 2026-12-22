@@ -6,8 +6,8 @@ import QtQuick.Layouts
 import "components"
 import "pages"
 
-// The main window: four pages (Downloads, Library, Subscriptions, Sign-ins) over the audio player and
-// the run bar.
+// The main window: five pages (Downloads, Library, Subscriptions, Sign-ins, Vault) over the audio player
+// and the run bar.
 // Links dropped anywhere on the window are downloaded (or shown in Download options with Smart Mode
 // off); closing keeps the app in the tray when that is on, so subscriptions and downloads carry on.
 AppWindow {
@@ -19,20 +19,22 @@ AppWindow {
     minimumHeight: 560
     // Starts hidden; app.py shows it after load unless it starts in the tray.
     visible: false
-    title: appController.appName
+    title: appController.appName + " " + appController.appVersion
 
     property int page: 0
     property bool _quitting: false
     readonly property bool _trayHide: prefsController.closeToTray && appController.trayAvailable
 
+    // The pages, in the navigation pane's order (mainWin.page indexes them).
+    readonly property var pages: [
+        { "text": "Downloads", "icon": "download" },
+        { "text": "Library", "icon": "library" },
+        { "text": "Subscriptions", "icon": "bell" },
+        { "text": "Sign-ins", "icon": "key" },
+        { "text": "Vault", "icon": "shield" }
+    ]
+
     titleActions: [
-        AppButton {
-            kind: "ghost"
-            compact: true
-            iconName: "settings"
-            toolTipText: "Preferences (Ctrl+,)"
-            onClicked: mainWin.openPreferences()
-        },
         AppButton {
             kind: "ghost"
             compact: true
@@ -113,7 +115,8 @@ AppWindow {
     Shortcut { sequence: "Ctrl+2"; onActivated: mainWin.page = 1 }
     Shortcut { sequence: "Ctrl+3"; onActivated: mainWin.page = 2 }
     Shortcut { sequence: "Ctrl+4"; onActivated: mainWin.page = 3 }
-    Shortcut { sequence: "Ctrl+L"; onActivated: { mainWin.page = 0; downloads.focusLink() } }
+    Shortcut { sequence: "Ctrl+5"; onActivated: mainWin.page = 4 }
+    Shortcut { sequences: ["Ctrl+K", "Ctrl+L"]; onActivated: { mainWin.page = 0; downloads.focusLink() } }
     Shortcut { sequence: "Ctrl+Shift+O"; onActivated: { mainWin.page = 0; downloads.showOptions() } }
     Shortcut {
         sequence: "Ctrl+Shift+P"
@@ -130,81 +133,105 @@ AppWindow {
         anchors.fill: parent
         spacing: 0
 
-        Rectangle {
+        RowLayout {
             Layout.fillWidth: true
-            Layout.preferredHeight: 48
-            color: Theme.surface
+            Layout.fillHeight: true
+            spacing: 0
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: Theme.spaceLg
-                anchors.rightMargin: Theme.spaceLg
-                spacing: Theme.spaceSm
+            NavPane {
+                id: navPane
+                Layout.fillHeight: true
+                Layout.preferredWidth: implicitWidth
+                current: mainWin.page
+                // Downloads turns its arrow while downloads run, as gfgLock's pages do for their work.
+                busyItems: [queueController.busy]
+                items: mainWin.pages
+                onSelected: function (index) { mainWin.page = index }
 
-                Repeater {
-                    model: [
-                        { "text": "Downloads", "icon": "download" },
-                        { "text": "Library", "icon": "library" },
-                        { "text": "Subscriptions", "icon": "bell" },
-                        { "text": "Sign-ins", "icon": "key" }
-                    ]
-                    delegate: AppButton {
-                        required property var modelData
-                        required property int index
-                        kind: mainWin.page === index ? "primary" : "ghost"
-                        text: modelData.text
-                        iconName: modelData.icon
-                        onClicked: mainWin.page = index
-                        Accessible.role: Accessible.PageTab
-                        Accessible.checkable: true
-                        Accessible.checked: mainWin.page === index
-                    }
-                }
-                Item { Layout.fillWidth: true }
                 // Smart Mode covers every way a link arrives (the box, the extension, the tray), so it
                 // sits with the pages; its bulb lights up golden while it is on.
-                AppButton {
+                NavPaneItem {
+                    id: smartButton
+                    Layout.fillWidth: true
+                    compact: navPane.compact
                     text: "Smart Mode"
-                    iconComponent: Component { SmartBulb { lit: downloads.smart } }
                     checked: downloads.smart
                     checkedTint: Theme.warningSoft
-                    toolTipText: downloads.smart
-                        ? "On: Download starts at once with your defaults from Preferences > Video and Audio"
-                        : "Off: Download opens Download options, to choose each time"
-                    Accessible.name: "Smart Mode"
+                    iconComponent: Component {
+                        // As large as the pane's other icons (Fluent glyphs drawn at fluentScale).
+                        SmartBulb {
+                            lit: downloads.smart
+                            warm: smartButton.hovered
+                            size: Math.round(Theme.iconLg * Theme.fluentScale)
+                        }
+                    }
+                    toolTipText: downloads.smart ? "On: downloads start at once with your defaults"
+                                                 : "Off: choose the options for each download"
                     Accessible.checkable: true
                     Accessible.checked: downloads.smart
                     onClicked: prefsController.saveSettings({"downloads.smart_mode": !downloads.smart})
                 }
+                NavPaneItem {
+                    Layout.fillWidth: true
+                    compact: navPane.compact
+                    text: "Settings"
+                    iconName: "settings"
+                    toolTipText: "Preferences (Ctrl+,)"
+                    onClicked: mainWin.openPreferences()
+                }
             }
-            Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: Theme.border }
-        }
 
-        // The expanded audio player takes the page area; the pages keep their state behind it.
-        NowPlaying {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            visible: audioBar.expanded && playerController.hasAudio
-            player: audioBar.player
-            title: audioBar.title
-            artist: audioBar.artist
-        }
+            // The page area: a light layer with a rounded top-left corner over the window's Mica, as
+            // Windows 11 sets a page apart from its navigation pane.
+            Item {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
 
-        StackLayout {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            visible: !(audioBar.expanded && playerController.hasAudio)
-            currentIndex: mainWin.page
+                Rectangle {
+                    width: parent.width + radius
+                    height: parent.height + radius
+                    radius: Theme.radiusLarge
+                    color: Theme.layer
+                    border.width: 1
+                    border.color: Theme.border
+                }
 
-            DownloadsPage {
-                id: downloads
-                onOpenPreferences: { mainWin.openPreferences(); preferences.showTools() }
-                onOpenSignIns: mainWin.page = 3
-            }
-            LibraryPage {}
-            SubscriptionsPage {}
-            SignInsPage {
-                onOpenLink: function (url) { mainWin.page = 0; downloads.openLink(url) }
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.topMargin: 1
+                    anchors.leftMargin: 1
+                    spacing: 0
+
+                    // The expanded audio player takes the page area; the pages keep their state behind it.
+                    NowPlaying {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: audioBar.expanded && playerController.hasAudio
+                        player: audioBar.player
+                        title: audioBar.title
+                        artist: audioBar.artist
+                    }
+
+                    StackLayout {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: !(audioBar.expanded && playerController.hasAudio)
+                        currentIndex: mainWin.page
+
+                        DownloadsPage {
+                            id: downloads
+                            onOpenPreferences: { mainWin.openPreferences(); preferences.showTools() }
+                            onOpenSignIns: mainWin.page = 3
+                        }
+                        LibraryPage {}
+                        SubscriptionsPage {}
+                        SignInsPage {
+                            onOpenLink: function (url) { mainWin.page = 0; downloads.openLink(url) }
+                        }
+                        VaultPage {}
+                    }
+                }
             }
         }
 
@@ -218,6 +245,7 @@ AppWindow {
             id: runBar
             Layout.fillWidth: true
             updates: updateController
+            onDownloads: mainWin.page === 0
         }
     }
 
@@ -244,18 +272,23 @@ AppWindow {
         }
         Rectangle {
             anchors.fill: parent
-            visible: drop.containsDrag
+            anchors.margins: Theme.spaceSm
+            radius: Theme.radiusLarge
             color: Theme.dropFill
             border.width: 2
             border.color: Theme.accent
+            opacity: drop.containsDrag ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity { NumberAnimation { duration: Theme.motionFast; easing.type: Theme.easeOut } }
+
             Text {
                 textFormat: Text.PlainText
                 anchors.centerIn: parent
-                text: "Drop links to download them"
+                text: "Drop to download"
                 font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontTitle
+                font.pixelSize: Theme.fontSubtitle
                 font.weight: Font.DemiBold
-                color: Theme.text
+                color: Theme.accent
             }
         }
     }
@@ -265,6 +298,24 @@ AppWindow {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: runBar.height + audioBar.height + Theme.spaceLg
+    }
+
+    // Desktop notifications (a download finished, new uploads), shown even while the window is in
+    // the tray. A click brings the window forward; Show in folder shows the saved file.
+    NotificationCard {
+        id: desktopNotice
+        anchorWindow: mainWin
+        timeoutMs: 20000
+        clickable: true
+        hideWhenAppActive: true
+        onClicked: notifier.showWindow()
+        onPrimaryClicked: notifier.showFile()
+    }
+    Connections {
+        target: notifier
+        function onPosted(heading, message, hasFile) {
+            desktopNotice.show(heading, message, hasFile ? "Show in folder" : "", "")
+        }
     }
 
     // A copied link the app can download (Preferences: Offer copied links).
@@ -380,7 +431,7 @@ AppWindow {
         Text {
             textFormat: Text.PlainText
             width: parent.width
-            text: "Downloads stop now and continue from where they stopped the next time the app opens."
+            text: "Downloads continue the next time the app opens."
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontBody
             color: Theme.text
@@ -391,75 +442,162 @@ AppWindow {
     AppDialog {
         id: aboutDialog
         title: "About " + appController.appName
+        width: Math.min(480, mainWin.width - 48)
+        // A short window scrolls the dialog's text instead of cutting it off; the scroll bar sits in
+        // the dialog's right margin.
+        height: Math.min(implicitHeight, (parent ? parent.height : mainWin.height) - 2 * Theme.spaceSm)
         standardButtons: Dialog.Close
         defaultButton: Dialog.Close
-        width: Math.min(mainWin.width - 2 * Theme.spaceXl, 480)
 
-        ColumnLayout {
-            width: parent.width
-            spacing: Theme.spaceMd
+        Flickable {
+            id: aboutScroll
+            anchors.fill: parent
+            anchors.rightMargin: -Theme.scrollLane
+            implicitHeight: aboutColumn.implicitHeight
+            contentHeight: aboutColumn.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: AppScrollBar {}
 
-            Text {
-                textFormat: Text.PlainText
-                Layout.fillWidth: true
-                text: appController.appName + " " + appController.appVersion
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSubtitle
-                font.weight: Font.DemiBold
-                color: Theme.text
-            }
-            Text {
-                textFormat: Text.PlainText
-                Layout.fillWidth: true
-                text: appController.appDescription + "."
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontBody
-                color: Theme.textMuted
-                wrapMode: Text.WordWrap
-            }
-            Text {
-                textFormat: Text.PlainText
-                Layout.fillWidth: true
-                text: "Downloading uses the free programs yt-dlp, FFmpeg, Deno, gallery-dl, and spotDL, each under its own license. "
-                    + "Download only what you own or have permission to save."
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontCaption
-                color: Theme.textMuted
-                wrapMode: Text.WordWrap
-            }
-            RowLayout {
-                spacing: Theme.spaceSm
-                AppButton {
-                    text: "Check for updates"
-                    iconName: "sync"
-                    enabled: updateController.status !== "checking" && updateController.status !== "downloading"
-                    onClicked: updateController.checkNow()
+            FocusScroll { flickable: aboutScroll }
+
+            ColumnLayout {
+                id: aboutColumn
+                width: aboutScroll.width - Theme.scrollLane
+                spacing: Theme.spaceMd
+
+                RowLayout {
+                    spacing: Theme.spaceLg
+                    Image {
+                        source: "../assets/icons/Square44x44Logo.targetsize-48.png"
+                        Layout.preferredWidth: 48
+                        Layout.preferredHeight: 48
+                        fillMode: Image.PreserveAspectFit
+                        Accessible.ignored: true
+                    }
+                    ColumnLayout {
+                        spacing: 2
+                        Text {
+                            textFormat: Text.PlainText
+                            text: appController.appName + " " + appController.appVersion
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.fontSubtitle
+                            font.weight: Font.DemiBold
+                            color: Theme.text
+                        }
+                        Text {
+                            textFormat: Text.PlainText
+                            text: "By " + appController.appAuthor
+                            font.family: Theme.fontFamilySmall
+                            font.pixelSize: Theme.fontCaption
+                            color: Theme.textMuted
+                        }
+                    }
                 }
-                AppButton {
-                    kind: "ghost"
-                    text: "Download page"
-                    iconName: "openExternal"
-                    onClicked: updateController.openDownloadPage()
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    text: appController.appDescription + "."
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontBody
+                    color: Theme.text
+                    wrapMode: Text.WordWrap
                 }
-            }
-            Text {
-                textFormat: Text.PlainText
-                Layout.fillWidth: true
-                visible: text !== ""
-                text: updateController.message
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontCaption
-                color: updateController.status === "error" ? Theme.danger : Theme.textMuted
-                wrapMode: Text.WordWrap
-            }
-            Text {
-                textFormat: Text.PlainText
-                Layout.fillWidth: true
-                text: "Free and open source (MIT license). Built by " + appController.appAuthor + "."
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontCaption
-                color: Theme.textMuted
-                wrapMode: Text.WordWrap
+                // Every shortcut, in a two-column table: keys, then what they do.
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: 2
+                    columnSpacing: Theme.spaceLg
+                    rowSpacing: 2
+                    Accessible.role: Accessible.Table
+                    Accessible.name: "Keyboard shortcuts"
+
+                    Repeater {
+                        // [text, kind]: a key, what it does, or a heading across both columns.
+                        model: [
+                            ["Ctrl+V", "key"], ["Paste a link", "action"],
+                            ["Ctrl+K", "key"], ["Search box", "action"],
+                            ["Ctrl+Enter", "key"], ["Download, in Download options", "action"],
+                            ["Ctrl+Shift+O", "key"], ["Download options", "action"],
+                            ["Ctrl+Shift+P", "key"], ["Pause or resume all", "action"],
+                            ["Ctrl+1 to Ctrl+5", "key"], ["Pages", "action"],
+                            ["Ctrl+,", "key"], ["Preferences", "action"],
+                            ["Ctrl+Q", "key"], ["Quit", "action"],
+                            ["F1", "key"], ["About", "action"],
+                            ["In a list", "heading"],
+                            ["Space", "key"], ["Pause, resume, or play", "action"],
+                            ["Ctrl+Space, Ctrl+A", "key"], ["Select one, select all", "action"],
+                            ["Right, Left", "key"], ["Open or close a playlist", "action"],
+                            ["Delete", "key"], ["Remove", "action"],
+                            ["Shift+F10 or Menu", "key"], ["More actions", "action"]
+                        ]
+                        delegate: Text {
+                            required property var modelData
+                            textFormat: Text.PlainText
+                            Layout.columnSpan: modelData[1] === "heading" ? 2 : 1
+                            Layout.topMargin: modelData[1] === "heading" ? Theme.spaceXs : 0
+                            Layout.fillWidth: modelData[1] === "action"
+                            text: modelData[0]
+                            font.family: Theme.fontFamilySmall
+                            font.pixelSize: Theme.fontCaption
+                            font.weight: modelData[1] === "action" ? Font.Normal : Font.DemiBold
+                            color: modelData[1] === "action" ? Theme.textMuted : Theme.text
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+                }
+                RowLayout {
+                    spacing: Theme.spaceSm
+                    AppButton {
+                        text: "Check for updates"
+                        iconName: "sync"
+                        enabled: updateController.status !== "checking" && updateController.status !== "downloading"
+                        onClicked: updateController.checkNow()
+                    }
+                    AppButton {
+                        kind: "ghost"
+                        text: "Download page"
+                        iconName: "openExternal"
+                        onClicked: updateController.openDownloadPage()
+                    }
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: Theme.spaceXs
+                    AppButton {
+                        kind: "ghost"
+                        compact: true
+                        text: "Privacy policy"
+                        iconName: "openExternal"
+                        onClicked: Qt.openUrlExternally(appController.privacyUrl)
+                    }
+                    AppButton {
+                        kind: "ghost"
+                        compact: true
+                        text: "Licences"
+                        iconName: "openExternal"
+                        onClicked: Qt.openUrlExternally(appController.licensesUrl)
+                    }
+                    AppButton {
+                        kind: "ghost"
+                        compact: true
+                        text: "Report a problem"
+                        iconName: "openExternal"
+                        onClicked: Qt.openUrlExternally(appController.issuesUrl)
+                    }
+                }
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    visible: text !== ""
+                    text: updateController.message
+                    font.family: Theme.fontFamilySmall
+                    font.pixelSize: Theme.fontCaption
+                    color: updateController.status === "error" ? Theme.danger : Theme.textMuted
+                    wrapMode: Text.WordWrap
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
             }
         }
     }

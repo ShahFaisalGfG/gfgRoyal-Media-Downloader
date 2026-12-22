@@ -81,6 +81,21 @@ def test_new_options_map_to_download_options() -> None:
     assert (options.limit_rate, options.proxy, options.items) == (1048576, "http://127.0.0.1:8080", "1:3")
 
 
+def test_videos_at_once_takes_one_to_four() -> None:
+    """--videos-at-once sets how many of a list's videos download side by side; one is the default."""
+    assert cli.options_from_args(cli.parse_args([URL, "--videos-at-once", "3"])).videos_at_once == 3
+    assert cli.options_from_args(cli.parse_args([URL])).videos_at_once == 1
+    for bad in ("0", "5", "two"):
+        with pytest.raises(SystemExit):
+            cli.parse_args([URL, "--videos-at-once", bad])
+
+
+def test_progress_says_how_many_videos_download_at_once() -> None:
+    lane = Snapshot(stage="Downloading", item_id="a", speed=1024.0)
+    line = cli._progress_line(Snapshot(stage="Downloading", item_id="a", speed=3072.0, lanes=[lane, lane, lane]), "audio")
+    assert line.startswith("3 songs at once  Downloading") and "3.0 KB/s" in line
+
+
 def test_bad_proxy_is_rejected() -> None:
     """Refuse a proxy that isn't a URL."""
     with pytest.raises(SystemExit):
@@ -181,7 +196,7 @@ def test_progress_line_reads_plainly() -> None:
     """Song or video n of m, the stage, size, speed, and the time left in words."""
     snap = Snapshot(stage="Downloading", item_index=2, item_count=8, total=40 * 1024 * 1024, item_fraction=0.45,
                     speed=2.1 * 1024 * 1024, eta=75)
-    expected = "Video 2 of 8  Downloading  45% of 40.0 MB  2.1 MB/s  about 1 minute left"
+    expected = "Video 2 of 8  Downloading  45% of 40.0 MB  2.1 MB/s  About 1 minute left"
     assert cli._progress_line(snap, "video") == expected
     assert cli._progress_line(snap, "audio").startswith("Song 2 of 8  ")
     assert cli._progress_line(Snapshot(stage="Starting", item_count=8), "video") == "Starting"

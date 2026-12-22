@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
+from gfgmd.core.gpu import cut_args
 from gfgmd.core.options import DownloadOptions
 from gfgmd.core.platform import hide_folder
 from gfgmd.core.sources import CHANNEL_TABS, Source
@@ -28,6 +29,8 @@ MARKER = "@@gfgr:"
 CHAPTERS_FOLDER = ".chapters-"
 # The archive file of a Download again, in the job's folder (see RunPaths.session_archive).
 SESSION_ARCHIVE = "session-archive.txt"
+# The archive of a download saved into a gfgLock vault, kept in its job's folder (removed with the job).
+VAULT_ARCHIVE = "vault-archive.txt"
 # More links than this go through a batch file, which keeps the command line short.
 MAX_INLINE_URLS = 50
 # --match-filters entries beyond this are dropped; the skipped items then fail fast and are skipped again.
@@ -36,8 +39,10 @@ MAX_SKIP_FILTERS = 200
 # An item line's filename is where the video will be saved, known before it downloads.
 _ITEM_FIELDS = ("id,extractor_key,title,uploader,channel,duration,live_status,playlist_title,"
                 "playlist_index,n_entries,format_id,webpage_url,filename,thumbnail,release_timestamp")
+# requested_subtitles: the subtitle languages yt-dlp fetched for the file (saved beside or inside it).
 _FILE_FIELDS = ("id,extractor_key,title,filepath,height,width,vcodec,acodec,webpage_url,duration,uploader,"
-                "channel,playlist_title,playlist_index,thumbnail,artist,creator,track,album,chapters")
+                "channel,playlist_title,playlist_index,thumbnail,artist,creator,track,album,chapters,"
+                "requested_subtitles")
 _ENTRY_FIELDS = ("id,url,title,duration,live_status,availability,release_timestamp,timestamp,"
                  "playlist_index,ie_key,channel,uploader")
 _DOWNLOAD_PROGRESS = (
@@ -452,14 +457,51 @@ def skip_filter(skip_ids: Sequence[str]) -> list[str]:
     return ["--match-filters", " & ".join(f"id!={item}" for item in ids[:MAX_SKIP_FILTERS])]
 
 
+def items_hold(items: str, number: int) -> bool:
+    """Whether a --playlist-items choice ("" for every video, or such as "1:5,8" or a run's "2::3")
+    takes this playlist number; a part counted from the end is never taken to."""
+    if not items.strip():
+        return True
+    for part in (piece.strip().replace("-", ":", 1) for piece in items.split(",")):
+        start, colon, rest = part.partition(":")
+        stop, _, step = rest.partition(":")
+        try:
+            first = int(start) if start else 1
+            last = int(stop) if stop else None
+            every = int(step) if step else 1
+        except ValueError:
+            continue
+        if not colon:
+            last = first
+        if first > 0 and every > 0 and (last is None or last > 0) and first <= number \
+                and (last is None or number <= last) and (number - first) % every == 0:
+            return True
+    return False
+
+
+def items_first(items: str, first: Sequence[int]) -> str:
+    """A --playlist-items choice that downloads the playlist numbers in `first`, in that order, before
+    the rest of `items` ("" for every video); numbers the choice doesn't take are left out. yt-dlp keeps
+    the order given, fetches each video once, and still names each by its own number."""
+    wanted = [str(number) for number in dict.fromkeys(first) if number > 0 and items_hold(items, number)]
+    return ",".join([*wanted, items.strip() or "1:"]) if wanted else items
+
+
+def first_links(urls: Sequence[str], first: Sequence[str]) -> tuple[str, ...]:
+    """A list of links with those in `first` (in that order) ahead of the rest; others are left out."""
+    ahead = [url for url in dict.fromkeys(first) if url in urls]
+    return (*ahead, *(url for url in urls if url not in ahead))
+
+
 def download_command(url: str, source: Source, options: DownloadOptions, tools: ToolSet, paths: RunPaths,
                      auth: Auth | None = None, skip_ids: Sequence[str] = (), urls: Sequence[str] = (),
-                     folder: str = "", marker: str = MARKER) -> list[str]:
+                     folder: str = "", marker: str = MARKER, video_encoder: str = "") -> list[str]:
     """One download attempt: resumable, archived, and reporting progress as JSON lines.
 
     `urls`, when given, are downloaded in place of `url` (a subscription's new uploads); over
     MAX_INLINE_URLS they go through a batch file the caller writes (see url_args). `folder` names the
     folder outright (see output_template). `marker` starts the lines the app reads (see run_marker).
+    `video_encoder` is the graphics card encoder an Exact cut encodes with (see core/gpu.py).
     """
     root = paths.root
     command = base_args(tools, paths.cache_dir) + retry_args() + [
@@ -496,10 +538,18 @@ def download_command(url: str, source: Source, options: DownloadOptions, tools: 
         command += ["--download-sections", f"*{start:g}-{'inf' if end is None else f'{end:g}'}"]
         if options.exact_cut:
             command.append("--force-keyframes-at-cuts")
+            if gpu_cut(options):
+                command += cut_args(video_encoder)
     command += skip_filter(skip_ids)
     command += structured_output_args(paths.journal, marker)
     command += playlist_list_args(paths.lists)
     return command + (url_args(urls, paths.job_dir)[0] if urls else ["--", url])
+
+
+def gpu_cut(options: DownloadOptions) -> bool:
+    """Whether the download encodes video again (an Exact cut of a Part) into a file a graphics card's
+    H.264 encoder can write: an MP4 or MKV video, not WebM, which holds no H.264."""
+    return options.has_section and options.exact_cut and options.kind == "video" and options.container != "webm"
 
 
 def _archive_args(options: DownloadOptions, paths: RunPaths) -> list[str]:
@@ -533,9 +583,10 @@ _LIST_FIELDS = "id,title,uploader,channel,playlist_uploader,webpage_url,extracto
 
 
 def list_command(url: str, tools: ToolSet, cache_dir: Path, auth: Auth | None = None,
-                 options: DownloadOptions | None = None, marker: str = MARKER) -> list[str]:
+                 options: DownloadOptions | None = None, marker: str = MARKER, limit: int = 0) -> list[str]:
     """Read a playlist's or channel's videos flat as they arrive, without downloading: one marked
-    line per video ("entry"), then the list's own details ("pl") once its last page is read."""
+    line per video ("entry"), then the list's own details ("pl") once its last page is read.
+    `limit` reads only that many videos (0: every one)."""
     command = base_args(tools, cache_dir) + [
         "--flat-playlist",
         "--lazy-playlist",
@@ -544,6 +595,8 @@ def list_command(url: str, tools: ToolSet, cache_dir: Path, auth: Auth | None = 
         *print_arg("video", f"{marker}entry %(.{{{_LIST_ENTRY_FIELDS}}})j"),
         *print_arg("playlist", f"{marker}pl %(.{{{_LIST_FIELDS}}})j"),
     ]
+    if limit:
+        command += ["--playlist-items", f"1:{limit}"]
     if options is not None:
         command += network_args(options)
     command += auth_args(auth)

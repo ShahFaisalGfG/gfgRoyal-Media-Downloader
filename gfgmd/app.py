@@ -10,18 +10,22 @@ from typing import Any, Optional, cast
 from PySide6.QtCore import QMetaObject, QSize
 from PySide6.QtGui import QAction, QGuiApplication, QIcon, QWindow
 from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickWindow
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from gfgmd.config.defaults import AppInfo
 from gfgmd.core import web
 from gfgmd.core.lyrics import fetch_json
+from gfgmd.core.platform import set_responsive
 from gfgmd.core.quick_info import fetch_json as oembed_fetch
 from gfgmd.core.sources import likely_media
+from gfgmd.core.youtube import fetch as youtube_fetch
 from gfgmd.services import autostart
 from gfgmd.services.companion import cookies_from_extension
 from gfgmd.ui.boot_thread import BootThread
 from gfgmd.ui.splash_screen import SplashScreen
+from gfgmd.ui.window_chrome import WindowChrome, mica_available
 from gfgmd.utils.helpers import resource_path
 from gfgmd.utils.install_choices import apply_install_choices
 from gfgmd.utils.logging import write_log
@@ -90,6 +94,7 @@ class _Startup:
             from gfgmd.controllers.subscriptions_ctrl import SubscriptionsController
             from gfgmd.controllers.tools_ctrl import ToolsController
             from gfgmd.controllers.update_ctrl import UpdateController
+            from gfgmd.controllers.vault_ctrl import VaultController
             from gfgmd.services.context import AppContext
             from gfgmd.services.notifier import Notifier
             from gfgmd.services.thumbnails import ThumbnailCache
@@ -105,11 +110,12 @@ class _Startup:
             player_ctrl = PlayerController(context)
             queue_ctrl = QueueController(context, manager, notifier, lyrics_fetch=fetch_json,
                                          release_player=player_ctrl.release_files, quick_fetch=oembed_fetch)
-            analyze_ctrl = AnalyzeController(context, queue_ctrl, quick_fetch=oembed_fetch)
+            analyze_ctrl = AnalyzeController(context, queue_ctrl, quick_fetch=oembed_fetch, youtube_fetch=youtube_fetch)
             search_ctrl = SearchController(context, quick_fetch=oembed_fetch)
             library_ctrl = LibraryController(context, release_files=queue_ctrl.release_files)
             subs_ctrl = SubscriptionsController(context, queue_ctrl, notifier)
             signins_ctrl = SignInsController(context)
+            vault_ctrl = VaultController()
             update_ctrl = UpdateController(_update_config())
             update_ctrl.set_busy_sources([queue_ctrl])
             thumbnails = ThumbnailCache(context.thumbnails_dir)
@@ -130,9 +136,21 @@ class _Startup:
             tools_ctrl.toolsReady.connect(queue_ctrl.refresh_settings)
             tools_ctrl.toolsReady.connect(queue_ctrl.retry_after_tools)
             app_ctrl.closedToTray.connect(notifier.tell_once_in_tray)
-            for source in (queue_ctrl, analyze_ctrl, library_ctrl, subs_ctrl, signins_ctrl, tools_ctrl, player_ctrl):
+            vault_ctrl.changed.connect(prefs_ctrl.reload)  # the chosen vault is a Preferences > Downloads value
+            for source in (queue_ctrl, analyze_ctrl, library_ctrl, subs_ctrl, signins_ctrl, tools_ctrl, player_ctrl,
+                           vault_ctrl):
                 source.notice.connect(app_ctrl.notice)
+            # The lookups that start programs (yt-dlp, FFmpeg, and Deno for their versions; gfgLock's
+            # command line) start now, off this thread, while the splash still shows, so the window
+            # opens with them under way and the tabs that show them are ready sooner.
+            tools_ctrl.refresh()
+            vault_ctrl.refresh()
 
+            # Windows' own frame and Mica for every AppWindow; Mica shows through a window whose
+            # surface has an alpha channel, which Qt Quick sets up only when asked before any window.
+            chrome = WindowChrome()
+            if mica_available():
+                QQuickWindow.setDefaultAlphaBuffer(True)
             engine = QQmlApplicationEngine()
             ctx = engine.rootContext()
             controllers = {
@@ -140,7 +158,8 @@ class _Startup:
                 "analyzeController": analyze_ctrl, "searchController": search_ctrl, "libraryController": library_ctrl,
                 "subscriptionsController": subs_ctrl, "signInsController": signins_ctrl,
                 "toolsController": tools_ctrl, "updateController": update_ctrl, "thumbnails": thumbnails,
-                "playerController": player_ctrl,
+                "playerController": player_ctrl, "vaultController": vault_ctrl, "notifier": notifier,
+                "windowChrome": chrome,
             }
             for name, controller in controllers.items():
                 ctx.setContextProperty(name, controller)
@@ -162,7 +181,7 @@ class _Startup:
             self._instance.activationRequested.connect(self._show_window)
             self._instance.filesReceived.connect(self._on_launch_request)
             self._instance.noticeReceived.connect(app_ctrl.notice)
-            self._build_tray(notifier)
+            self._build_tray()
             self._apply_preferences()
             QGuiApplication.clipboard().dataChanged.connect(self._on_clipboard)
 
@@ -176,21 +195,18 @@ class _Startup:
                 queue_ctrl.receiveLinks("\n".join(self._links), _switch_kind(settings))
             self._instance.attach()
             update_ctrl.start()
-            tools_ctrl.refresh()
             self._splash.close()
         except Exception:  # the start-up boundary: anything here would leave no window
             self._on_failed(f"The window couldn't be built:\n{traceback.format_exc().rstrip()}")
 
-    def _build_tray(self, notifier: Any) -> None:
+    def _build_tray(self) -> None:
         """Create the tray icon and its menu, when a tray is available."""
         if not QSystemTrayIcon.isSystemTrayAvailable():
-            notifier.attach(None)
             return
         queue = self._controllers["queueController"]
         subs = self._controllers["subscriptionsController"]
         player = self._controllers["playerController"]
         tray = QSystemTrayIcon(_load_icon(), self._app)
-        tray.setToolTip(f"{AppInfo.APP_NAME} {AppInfo.APP_VERSION}")
         menu = QMenu()
         entries = [
             (f"Show {AppInfo.APP_NAME}", self._show_window),
@@ -215,14 +231,15 @@ class _Startup:
         tray.show()
         self._tray = tray
         self._tray_menu = menu
-        notifier.attach(tray)
+        self._update_tray_tip()
         queue.changed.connect(self._update_tray_tip)
 
     def _update_tray_tip(self) -> None:
+        """The tray tooltip: the app's name and version, then what is downloading."""
         if self._tray is None:
             return
         queue = self._controllers["queueController"]
-        tip = f"{AppInfo.APP_NAME}"
+        tip = f"{AppInfo.APP_NAME} {AppInfo.APP_VERSION}"
         if queue.runningCount:
             tip += f"\n{queue.runningCount} downloading" + (f", {queue.speedText}" if queue.speedText else "")
         self._tray.setToolTip(tip)
@@ -301,6 +318,7 @@ class _Startup:
         }
         previous = self._applied
         web.use_proxy(str(settings.get("network", {}).get("proxy", "")))
+        set_responsive(bool(settings.get("downloads", {}).get("keep_responsive", True)))
         app_ctrl = self._controllers.get("appController")
         if current["start_with_windows"] != previous.get("start_with_windows") and autostart.available():
             if current["start_with_windows"] != autostart.is_enabled():

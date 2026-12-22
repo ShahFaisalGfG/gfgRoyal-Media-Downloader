@@ -6,7 +6,7 @@ import pytest
 
 from gfgmd.core.command import Auth
 from gfgmd.core.errors import CATEGORIES, Failure
-from gfgmd.core.gallery import (GalleryExecutor, GallerySpec, gallery_command, has_photos_pass, merge_results,
+from gfgmd.core.gallery import (GalleryExecutor, GallerySpec, gallery_command, has_photos_pass, kind_for, merge_results,
                                 photos_only, pictures_follow, post_folder)
 from gfgmd.core.jobs import JobResult
 from gfgmd.core.options import DownloadOptions
@@ -65,6 +65,18 @@ def test_which_links_save_pictures():
     assert not has_photos_pass(youtube, video)
     # A profile's pictures could run to thousands; only posts get the pass.
     assert not has_photos_pass(source_from_url("https://x.com/someone"), video)
+
+
+@pytest.mark.parametrize(("url", "kind"), [
+    ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "video"),
+    ("https://music.youtube.com/watch?v=dQw4w9WgXcQ", "audio"),
+    ("https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC", "audio"),
+    ("https://imgur.com/a/album1", "photo"),
+    ("https://site.test/p.JPG", "photo"),
+    ("https://vimeo.com/76979871", "video"),
+])
+def test_save_as_auto_picks_the_kind_from_the_link(url, kind):
+    assert kind_for(source_from_url(url), url) == kind
 
 
 def test_post_folders_are_named_after_the_site_and_the_post():
@@ -147,4 +159,9 @@ def test_a_posts_results_merge():
 def test_download_again_leaves_the_archive_out(tmp_path):
     spec = spec_for("https://imgur.com/a/album1", tmp_path,
                     options=DownloadOptions(kind="photo", ignore_archive=True))
+    assert "--download-archive" not in gallery_command(spec, TOOLS, "@@m:")
+
+
+def test_a_vault_download_keeps_no_archive_of_its_pictures(tmp_path):
+    spec = spec_for("https://imgur.com/a/album1", tmp_path, options=DownloadOptions(kind="photo", vault="a1"))
     assert "--download-archive" not in gallery_command(spec, TOOLS, "@@m:")

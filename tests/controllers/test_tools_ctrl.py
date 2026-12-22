@@ -133,6 +133,23 @@ def test_an_update_check_names_the_programs(qapp, make):
     assert controller.stage == "New versions are available: yt-dlp, FFmpeg. Click Update tools."
 
 
+def test_one_button_checks_then_updates_only_what_is_newer(qapp, make):
+    """Preferences > Tools: Download tools while anything is missing, Check for updates otherwise, and
+    Update tools once a check found newer versions, which installs only those."""
+    missing, _ = make(FakeManager(extras=("spotdl",)))
+    assert (missing.actionText, missing.actionPrimary) == ("Download tools", True)
+    manager = FakeManager()
+    controller, _ = make(manager)
+    assert (controller.actionText, controller.actionIcon, controller.actionPrimary) == ("Check for updates", "sync", False)
+    controller.act()
+    assert (controller.actionText, controller.actionEnabled) == ("Checking...", False)
+    settle(qapp, controller)
+    assert (controller.actionText, controller.actionPrimary) == ("Update tools", True) and manager.checks == 1
+    controller.act()
+    settle(qapp, controller)
+    assert manager.asked == [["yt-dlp", "ffmpeg"]] and controller.actionText == "Check for updates"
+
+
 def test_partly_missing_tools_are_told_apart_from_a_first_run(qapp, make):
     first_run, _ = make(FakeManager(missing=("yt-dlp", "ffmpeg", "ffprobe", "deno")))
     assert not first_run.ready and not first_run.partlyMissing
@@ -148,7 +165,7 @@ def test_a_first_run_gets_the_extras_too_and_a_failed_extra_leaves_the_app_ready
     controller.installMissing()
     settle(qapp, controller)
     assert manager.asked == [["yt-dlp", "deno", "gallery-dl", "spotdl"]]
-    failed = "spotDL (reading long Spotify playlists) couldn't be installed. Click Update tools in Preferences > Tools to try again."
+    failed = "spotDL (reading long Spotify playlists) couldn't be installed. Click Download tools to try again."
     assert controller.stage == "The download tools are ready. " + failed and notices == [failed]
     assert controller.ready and controller.extrasNote.startswith("spotDL (reading long Spotify playlists) is not installed")
 

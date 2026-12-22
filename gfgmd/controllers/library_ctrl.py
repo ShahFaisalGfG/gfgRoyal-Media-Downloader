@@ -15,6 +15,7 @@ from typing import Any
 
 from PySide6.QtCore import Property, QModelIndex, QObject, QPersistentModelIndex, QTimer, Signal, Slot
 
+from gfgmd.controllers.queue_rows import record_facts
 from gfgmd.core.naming import format_label, group_of
 from gfgmd.core.sources import source_from_url
 from gfgmd.models.list_model import DictListModel
@@ -29,15 +30,18 @@ PAGE = 100
 PLAYLIST_LIMIT = 500
 ROLES = ("rowKey", "rowType", "historyId", "groupKey", "title", "uploader", "site", "kind", "path", "fileName",
          "sizeText", "dateText", "durationText", "qualityText", "url", "missing", "thumbnail", "format", "number",
-         "countText", "fileCount", "expanded", "inGroup")
+         "countText", "fileCount", "expanded", "inGroup", "facts")
 _BLANK: dict[str, Any] = {
     "rowKey": "", "rowType": "file", "historyId": 0, "groupKey": "", "title": "", "uploader": "", "site": "",
     "kind": "video", "path": "", "fileName": "", "sizeText": "", "dateText": "", "durationText": "",
     "qualityText": "", "url": "", "missing": False, "thumbnail": "", "format": "", "number": 0, "countText": "",
-    "fileCount": 0, "expanded": False, "inGroup": False,
+    "fileCount": 0, "expanded": False, "inGroup": False, "facts": [],
 }
 
 _Index = QModelIndex | QPersistentModelIndex
+# The Library's categories, as tabs above its list: (label, kind filter, icon); All is the default.
+_CATEGORIES = (("All", "", "library"), ("Videos", "video", "video"), ("Audio", "audio", "audio"),
+               ("Pictures", "photo", "photo"))
 
 
 def _date(timestamp: float) -> str:
@@ -65,6 +69,8 @@ def _row(record: dict[str, Any], site_label: str, group_key: str = "", number: i
         "qualityText": f"{record['height']}p" if record["height"] else "",
         "url": record["url"], "missing": not os.path.exists(path), "thumbnail": _thumbnail(record),
         "format": format_label(path), "number": number, "inGroup": bool(group_key),
+        # Kind and format, length, size, CC, lyrics, each with its icon (as Downloads shows them).
+        "facts": record_facts(record),
     }
 
 
@@ -195,7 +201,10 @@ class LibraryController(QObject):
         self._reload_timer.setSingleShot(True)
         self._reload_timer.setInterval(800)
         self._reload_timer.timeout.connect(self.reload)
+        # How many files each category holds with today's search and site.
+        self._counts: dict[str, int] = {}
         self._model.reload()
+        self._count_kinds()
 
     def _fill_groups(self) -> None:
         """Work out the playlist or channel folder of files saved before the Library grouped them.
@@ -226,6 +235,17 @@ class LibraryController(QObject):
         return self._model.total
 
     @Property(list, notify=changed)
+    def categories(self) -> list[dict[str, Any]]:
+        """The categories as tabs ({label, code, icon}), each label with how many files the search
+        and site match ("Videos 29")."""
+        return [{"label": f"{label} {self._counts.get(code, 0)}", "code": code, "icon": icon}
+                for label, code, icon in _CATEGORIES]
+
+    def _count_kinds(self) -> None:
+        store = self._context.store
+        self._counts = {code: store.history_count(self._query, code, self._site) for _label, code, _icon in _CATEGORIES}
+
+    @Property(list, notify=changed)
     def siteOptions(self) -> list[dict[str, str]]:
         options = [{"label": "All sites", "code": ""}]
         for site in self._context.store.history_sites():
@@ -237,12 +257,14 @@ class LibraryController(QObject):
         """Show files matching the search text, type (video, audio), and site."""
         self._query, self._kind, self._site = query.strip(), kind, site
         self._model.set_filters(self._query, self._kind, self._site)
+        self._count_kinds()
         self.changed.emit()
 
     @Slot()
     def reload(self) -> None:
         self._fill_groups()
         self._model.reload()
+        self._count_kinds()
         self.changed.emit()
 
     def file_saved(self, _history_id: int, _path: str) -> None:

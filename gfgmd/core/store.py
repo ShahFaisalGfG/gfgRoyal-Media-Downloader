@@ -96,7 +96,9 @@ CREATE TABLE IF NOT EXISTS history (
     group_key TEXT,
     group_title TEXT,
     position INTEGER NOT NULL DEFAULT 0,
-    output_root TEXT NOT NULL DEFAULT ''
+    output_root TEXT NOT NULL DEFAULT '',
+    subtitles INTEGER NOT NULL DEFAULT 0,
+    lyrics INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS history_by_time ON history (finished DESC);
 CREATE TABLE IF NOT EXISTS subscriptions (
@@ -219,8 +221,10 @@ class Store:
             # The playlist or channel folder a file belongs to (NULL until worked out; '' for none), its
             # name, and the file's place in it; and the download folder it was saved under ('' when
             # saved before it was recorded), which deleting the file's playlist folder never removes.
+            # Whether the file came with subtitles (beside or inside it) and a song with lyrics (v1.0.1).
             "history": ("group_key TEXT", "group_title TEXT", "position INTEGER NOT NULL DEFAULT 0",
-                        "output_root TEXT NOT NULL DEFAULT ''"),
+                        "output_root TEXT NOT NULL DEFAULT ''", "subtitles INTEGER NOT NULL DEFAULT 0",
+                        "lyrics INTEGER NOT NULL DEFAULT 0"),
             # An upload a subscription found and keeps for Download new: its own link and title.
             "subscription_seen": ("url TEXT NOT NULL DEFAULT ''", "title TEXT NOT NULL DEFAULT ''"),
         }
@@ -311,15 +315,14 @@ class Store:
         with self._transaction() as db:
             db.execute(f"UPDATE jobs SET {columns} WHERE id = ?", (*fields.values(), job_id))
 
-    def move_job(self, job_id: int, steps: int) -> None:
-        """Move a job up (negative) or down (positive) among the queue's jobs."""
+    def place_job(self, job_id: int, anchor_id: int, after: bool = False) -> None:
+        """Put a job just before (or `after`) another one in the queue's order."""
         with self._transaction() as db:
             order = [row[0] for row in db.execute("SELECT id FROM jobs ORDER BY position")]
-            if job_id not in order:
+            if job_id not in order or anchor_id not in order or job_id == anchor_id:
                 return
-            index = order.index(job_id)
-            target = max(0, min(len(order) - 1, index + steps))
-            order.insert(target, order.pop(index))
+            order.remove(job_id)
+            order.insert(order.index(anchor_id) + (1 if after else 0), job_id)
             db.executemany("UPDATE jobs SET position = ? WHERE id = ?", [(i + 1, jid) for i, jid in enumerate(order)])
 
     def delete_jobs(self, job_ids: Iterable[int]) -> None:
@@ -389,6 +392,19 @@ class Store:
         with self._transaction() as db:
             db.execute("UPDATE job_items SET title = ? WHERE job_id = ? AND item_id = ? AND title != ?",
                        (title, job_id, item_id, title))
+
+    def describe_items(self, job_id: int, details: Iterable[tuple[str, str, float, str]]) -> None:
+        """Fill in listed videos' titles, lengths, and thumbnails, (item id, title, duration, thumbnail),
+        where their list left them blank; a video no longer listed is left out."""
+        rows = [(title, duration, thumbnail, job_id, item_id) for item_id, title, duration, thumbnail in details]
+        if not rows:
+            return
+        with self._transaction() as db:
+            db.executemany(
+                "UPDATE job_items SET title = CASE WHEN title = '' THEN ? ELSE title END,"
+                " duration = CASE WHEN duration = 0 THEN ? ELSE duration END,"
+                " thumbnail = CASE WHEN thumbnail = '' THEN ? ELSE thumbnail END"
+                " WHERE job_id = ? AND item_id = ?", rows)
 
     def drop_item(self, job_id: int, item_id: str) -> None:
         """Remove a listed entry that turned out to be a list of its own (its videos are listed instead)."""
@@ -469,7 +485,7 @@ class Store:
     def add_history(self, filepath: str, **fields: Any) -> int:
         """Record a finished file (replacing an older record of the same path)."""
         allowed = {"job_id", "video_id", "site", "kind", "title", "uploader", "url", "height", "duration", "size",
-                   "thumbnail", "group_key", "group_title", "position", "output_root"}
+                   "thumbnail", "group_key", "group_title", "position", "output_root", "subtitles", "lyrics"}
         values = {key: value for key, value in fields.items() if key in allowed and value is not None}
         values["filepath"] = filepath
         values["finished"] = fields.get("finished") or time.time()

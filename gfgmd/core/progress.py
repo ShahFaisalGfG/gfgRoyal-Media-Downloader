@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from gfgmd.core.runner import TURN_STREAM, TURN_WAIT
+
 MARKER = "@@gfgr:"
 _BARE_NA = re.compile(r"(?<=[:\[,])\s*NA\s*(?=[,}\]])")
 _ITEM_PREFIX = re.compile(r"^\[(?P<extractor>[^\]]+)\] (?P<id>[^:\s]{1,128}): ")
@@ -54,6 +56,8 @@ _PP_STAGES = {
     "ModifyChapters": "Handling sponsor parts",
 }
 FINISHING = "Finishing up"
+# A finishing step held while another download's runs (Keep the PC responsive).
+WAITING_TURN = "Waiting for another download to finish"
 # Snapshot phases: what the current video is doing, which decides how its progress reads.
 PHASE_DOWNLOAD, PHASE_POST, PHASE_WAIT = "download", "post", "wait"
 
@@ -87,8 +91,11 @@ def _loads(payload: str) -> Any:
 
 
 def parse_line(stream: str, line: str, marker: str = MARKER) -> Event:
-    """Classify one output line; only lines starting with this run's `marker` are the app's own."""
+    """Classify one output line; only lines starting with this run's `marker` are the app's own, and
+    the runner's notes on its own stream say whether a finishing step waits its turn ("turn")."""
     text = line.strip()
+    if stream == TURN_STREAM:
+        return Event("turn", {"waiting": text == TURN_WAIT}, "", stream)
     if text.startswith(marker):
         kind, _, payload = text[len(marker):].partition(" ")
         value = _loads(payload)
@@ -148,11 +155,13 @@ def _number(value: Any) -> float | None:
 
 
 def pick_thumbnail(info: dict[str, Any]) -> str:
-    """A medium-size thumbnail URL (about 320 pixels wide when the site lists sizes)."""
+    """A medium-size thumbnail URL: about 320 pixels wide, or 180 high when the site lists only heights
+    (Dailymotion), so a row's picture isn't a full-size image."""
     thumbs = [thumb for thumb in info.get("thumbnails") or [] if isinstance(thumb, dict) and thumb.get("url")]
-    sized = [thumb for thumb in thumbs if isinstance(thumb.get("width"), int)]
-    if sized:
-        return str(min(sized, key=lambda thumb: abs(int(thumb["width"]) - 320))["url"])
+    for side, target in (("width", 320), ("height", 180)):
+        sized = [thumb for thumb in thumbs if isinstance(thumb.get(side), int)]
+        if sized:
+            return str(min(sized, key=lambda thumb: abs(int(thumb[side]) - target))["url"])
     if thumbs:
         return str(thumbs[-1]["url"])
     return str(info.get("thumbnail") or "")
@@ -170,8 +179,8 @@ def title_from_url(url: str) -> str:
     if last.lower() in _PATH_WORDS:
         return ""
     words = re.sub(r"[-_+.]+", " ", unquote(last)).strip()
-    if not re.search(r"[^\W\d_]{3}", words) or (" " not in words and len(words) >= 10 and re.search(r"\d", words)):
-        return ""  # an ID such as "dQw4w9WgXcQ" or "75206121"
+    if not re.search(r"[^\W\d_]{3}", words) or (" " not in words and re.search(r"\d", words)):
+        return ""  # an ID such as "dQw4w9WgXcQ", "x96zaza", or "75206121"
     return words[:1].upper() + words[1:]
 
 
@@ -211,6 +220,9 @@ def listed_entries(info: dict[str, Any], offset: int = 0) -> list[dict[str, Any]
 
 # Totals under this are yt-dlp's guess from the first small part of a download ("1.0 KB of 1.0 KB").
 FIRST_GUESS_BYTES = 64 * 1024
+# An estimate within this share of the size held for a part leaves it alone, so the total steps instead of
+# wandering with every piece of a stream.
+ESTIMATE_SLACK = 0.10
 
 
 @dataclass
@@ -246,6 +258,11 @@ class Snapshot:
     phase: str = ""
     # While waiting to try again: what went wrong ("The connection dropped").
     reason: str = ""
+    # True while the total is an estimate (a part's size is a bitrate guess or yt-dlp's running one): "~606 MB".
+    size_approx: bool = False
+    # A list downloading several videos at once (core/lanes.py): each run's own snapshot; the fields
+    # above are the leading run's, with the speeds added up.
+    lanes: list[Snapshot] = field(default_factory=list)
 
     @property
     def size_guessed(self) -> bool:
@@ -253,8 +270,8 @@ class Snapshot:
         return 0 < self.total < FIRST_GUESS_BYTES
 
     def as_dict(self) -> dict[str, Any]:
-        """The snapshot as a dict (for the database and QML)."""
-        return dict(self.__dict__)
+        """The snapshot as a dict (for the database and QML), without its runs' own snapshots."""
+        return {key: value for key, value in self.__dict__.items() if key != "lanes"}
 
 
 class ProgressTracker:
@@ -274,6 +291,10 @@ class ProgressTracker:
         # The audio format a conversion makes ("MP3"), for "Converting to MP3".
         self._convert_label = convert_label
         self._parts: dict[str, int] = {}  # format_id -> expected bytes for the current item
+        # The parts whose size is exact (from the format list or yt-dlp's download), which an estimate
+        # mustn't replace, and the parts whose size is still a guess.
+        self._listed: set[str] = set()
+        self._guessed: set[str] = set()
         self._done_parts: dict[str, int] = {}  # format_id -> bytes of parts already finished
         self._seen_items: set[str] = set()
         self.files: list[dict[str, Any]] = []
@@ -293,6 +314,8 @@ class ProgressTracker:
         # A playlist file yt-dlp announced, and the same once its next line shows the file is written.
         self._pending_list = ""
         self._list_file = ""
+        # The stage a finishing step showed before it was held for another download's.
+        self._stage_before_turn = ""
         self._updates: list[tuple[str, Any]] = []
         # The stream of an "ERROR:" line yt-dlp ended with a carriage return; its text is the next line.
         self._blank_error = ""
@@ -366,7 +389,13 @@ class ProgressTracker:
     def _apply(self, event: Event) -> None:
         snap = self._snap
         data = event.data
-        if event.kind == "item":
+        if event.kind == "turn":
+            if data["waiting"]:
+                self._stage_before_turn = snap.stage
+                snap.stage = WAITING_TURN
+            elif snap.stage == WAITING_TURN:
+                snap.stage = self._stage_before_turn
+        elif event.kind == "item":
             item_id = str(data.get("id") or "")
             if item_id and item_id not in self._seen_items:
                 self._seen_items.add(item_id)
@@ -389,16 +418,25 @@ class ProgressTracker:
             snap.downloaded = 0
             snap.total = 0
             snap.speed, snap.eta, snap.fragment = 0.0, -1, ""
+            snap.size_approx = False
             self._parts = {}
+            self._listed = set()
+            self._guessed = set()
             self._done_parts = {}
             self._last_bytes = (-1, -1)
             self._moved()
         elif event.kind == "parts":
             self._parts = {}
+            self._listed = set()
+            self._guessed = set()
             for part in data.get("parts", []):
                 if isinstance(part, dict):
-                    size = _number(part.get("filesize")) or _number(part.get("filesize_approx")) or 0
-                    self._parts[str(part.get("format_id"))] = int(size)
+                    exact = _number(part.get("filesize"))
+                    size = exact or _number(part.get("filesize_approx")) or 0
+                    format_id = str(part.get("format_id"))
+                    self._parts[format_id] = int(size)
+                    # A listed exact size holds; filesize_approx is a guess from the bitrate, often far off.
+                    (self._listed if exact else self._guessed).add(format_id)
         elif event.kind == "dl":
             self._apply_download(data)
         elif event.kind == "pp":
@@ -458,7 +496,8 @@ class ProgressTracker:
                 self.partials.add(progress[key])
         format_id = str(info.get("format_id") or "")
         downloaded = int(_number(progress.get("downloaded_bytes")) or 0)
-        total = int(_number(progress.get("total_bytes")) or _number(progress.get("total_bytes_estimate")) or 0)
+        exact = int(_number(progress.get("total_bytes")) or 0)
+        total = exact or int(_number(progress.get("total_bytes_estimate")) or 0)
         snap.is_live = bool(info.get("is_live")) or snap.is_live
         snap.phase = PHASE_DOWNLOAD
         index, count = progress.get("fragment_index"), progress.get("fragment_count")
@@ -477,10 +516,21 @@ class ProgressTracker:
         # Kept for the share of a download whose size the site doesn't give; never shown as "part 3/9".
         snap.fragment = f"{index}/{count}" if isinstance(index, int) and isinstance(count, int) else ""
         snap.stage = "Recording" if snap.is_live else "Downloading"
+        # An exact size (live or listed) holds; a part kept at 0 made the bar read full from the start.
+        # yt-dlp's running estimate for a stream that comes in pieces replaces only a guess (the list's
+        # bitrate-based size, or none), and only once it moves by more than ESTIMATE_SLACK, since it
+        # changes with every piece; while any part is still a guess the card marks the total with "~".
         if format_id and total:
-            # The live size (exact, or yt-dlp's running estimate for fragments) beats the format list's,
-            # which a site often leaves out: a part kept at 0 made the bar read full from the start.
-            self._parts[format_id] = total
+            if exact:
+                self._parts[format_id] = exact
+                self._listed.add(format_id)
+                self._guessed.discard(format_id)
+            elif format_id not in self._listed:
+                held = self._parts.get(format_id, 0)
+                if not held or abs(total - held) > held * ESTIMATE_SLACK:
+                    self._parts[format_id] = total
+                self._guessed.add(format_id)
+        snap.size_approx = bool(self._guessed) or (not format_id and not exact)
         done_bytes = sum(self._done_parts.values())
         expected = sum(self._parts.values()) or total
         snap.downloaded = done_bytes + downloaded

@@ -209,6 +209,16 @@ def _listed_video(parts: list[str], query: dict[str, list[str]], host: str) -> s
     return candidates[0] if len(candidates) == 1 and VIDEO_ID.fullmatch(candidates[0]) else ""
 
 
+# How many of a YouTube mix's videos are read and downloaded: YouTube goes on making more without end.
+MIX_LIMIT = 50
+
+
+def is_mix(source: Source) -> bool:
+    """True for a mix YouTube makes up from a video or song; "RDCLAK" lists are YouTube Music's own, which end."""
+    return (source.site == "youtube" and source.kind == "playlist" and source.source_id.startswith("RD")
+            and not source.source_id.startswith("RDCLAK"))
+
+
 def single_video(source: Source) -> Source:
     """The video a playlist link was opened on, as a link to that video alone."""
     if not source.video_id:

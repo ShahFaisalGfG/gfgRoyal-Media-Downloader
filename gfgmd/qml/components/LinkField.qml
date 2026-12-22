@@ -1,17 +1,21 @@
 // qmllint disable unqualified
 import QtQuick
 
-// The link box, which also searches. A paste button sits inside it while it is empty, the Download
-// button once it holds a link (by its form: nothing is fetched to decide), and Search while it holds
-// words. A link keeps only characters a link can hold: spaces, tabs, line breaks, invisible characters,
+// The search box, which also takes links: a round box with a search icon, the Download button inside
+// it once it holds a link (by its form: nothing is fetched to decide), and Search while it holds
+// words. The page's Paste link button sits beside it. A link keeps only characters a link can hold: spaces, tabs, line breaks, invisible characters,
 // and " < > \ ^ ` { | } are dropped as they are typed or pasted, and the caret stays where it was.
 // Pasted text keeps only its links: the first in the box and the rest beside it as "+N more" (`links`
 // hands over all of them); pasted text with no link in it becomes search words and searches at once.
 // Words keep their spaces and lose only control and invisible characters. A bare
 // "youtube.com/watch?v=..." gets its https:// in front. `linkReady` says a link has settled in the box,
-// so it can be read ahead.
+// so it can be read ahead. While Download and Search can't run, `downloadNote` says why beside them,
+// since a disabled button shows no tooltip.
 StyledTextField {
     id: field
+
+    pill: true
+    leadingIcon: "search"
 
     // Search for the words in the box (the Search button, or words pasted).
     signal searchRequested()
@@ -21,7 +25,7 @@ StyledTextField {
     signal linkReady(string url)
 
     property bool downloadEnabled: true
-    property string downloadToolTip: ""
+    property string downloadNote: ""
     // The box holds a link by its form.
     readonly property bool valid: field.links.length > 0 && appController.validLink(field.links[0])
     // The box holds words to search for rather than a link.
@@ -58,6 +62,10 @@ StyledTextField {
         if (/^https?:\/\//i.test(word)) return word
         if (/^[a-z0-9-]+(\.[a-z0-9-]+)+\/\S/i.test(word)) return "https://" + word
         return ""
+    }
+    // True when text holds a link (Paste link downloads it; text without one is left alone).
+    function hasLink(text) {
+        return field._linkLike(String(text))
     }
     function pasteClipboard() {
         field.setLinks(appController.clipboardText())
@@ -129,32 +137,36 @@ StyledTextField {
 
     trailing: [
         AppButton {
-            visible: field.text.length === 0
-            kind: "ghost"
-            compact: true
-            iconName: "paste"
-            toolTipText: "Paste the copied link (Ctrl+V)"
-            onClicked: field.pasteClipboard()
-        },
-        AppButton {
             visible: field.extraLinks.length > 0
             kind: "ghost"
             compact: true
             text: "+" + field.extraLinks.length + " more"
+            // The first five links, then how many more.
             toolTipText: field.extraLinks.length + " more link" + (field.extraLinks.length === 1 ? "" : "s")
-                + " pasted, downloaded along with this one. Click to leave "
-                + (field.extraLinks.length === 1 ? "it" : "them") + " out.\n" + field.extraLinks.slice(0, 5).join("\n")
-                + (field.extraLinks.length > 5 ? "\n..." : "")
+                + " pasted, downloaded along with this one; click to leave "
+                + (field.extraLinks.length === 1 ? "it" : "them") + " out\n"
+                + field.extraLinks.slice(0, 5).join("\n")
+                + (field.extraLinks.length > 5 ? "\nand " + (field.extraLinks.length - 5) + " more" : "")
             onClicked: field.extraLinks = []
+        },
+        Text {
+            textFormat: Text.PlainText
+            anchors.verticalCenter: parent.verticalCenter
+            visible: (field.valid || field.searching) && !field.downloadEnabled && field.downloadNote.length > 0
+            rightPadding: Theme.spaceXs
+            text: field.downloadNote
+            font.family: Theme.fontFamilySmall
+            font.pixelSize: Theme.fontCaption
+            color: Theme.textMuted
         },
         AppButton {
             visible: field.valid
             enabled: field.downloadEnabled
             kind: "primary"
             compact: true
+            round: true
             text: "Download"
             iconName: "download"
-            toolTipText: field.downloadToolTip
             onClicked: field.downloadRequested()
         },
         AppButton {
@@ -162,9 +174,9 @@ StyledTextField {
             enabled: field.downloadEnabled
             kind: "primary"
             compact: true
+            round: true
             text: "Search"
             iconName: "search"
-            toolTipText: field.downloadToolTip
             onClicked: field.searchRequested()
         }
     ]

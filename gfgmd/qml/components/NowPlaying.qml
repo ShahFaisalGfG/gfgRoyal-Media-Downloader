@@ -62,7 +62,7 @@ Rectangle {
                 wrapMode: Text.WordWrap
                 maximumLineCount: 3
                 elide: Text.ElideRight
-                font.family: Theme.fontFamily
+                font.family: Theme.fontFamilyDisplay
                 font.pixelSize: Theme.fontTitle
                 font.weight: Font.DemiBold
                 color: Theme.text
@@ -104,7 +104,7 @@ Rectangle {
                 spacing: Theme.spaceXs
                 boundsBehavior: Flickable.StopAtBounds
                 highlightMoveDuration: Theme.motion ? 300 : 0
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                ScrollBar.vertical: AppScrollBar {}
                 // One Tab stop that lands on the line being sung: Up and Down move between lines,
                 // and Enter or Space plays from the current one.
                 activeFocusOnTab: true
@@ -120,7 +120,8 @@ Rectangle {
                     id: lyric
                     required property string modelData
                     required property int index
-                    width: lyricList.width
+                    // Lines wrap, so they keep the lane even while the bar is hidden.
+                    width: lyricList.width - Theme.scrollLane
                     focusPolicy: Qt.NoFocus
                     Accessible.name: lyric.modelData
                     // A click plays from this line (Enter from the keyboard).
@@ -136,8 +137,11 @@ Rectangle {
                         color: lyric.index === view.line ? Theme.accent : lyric.index < view.line ? Theme.textMuted : Theme.text
                         Behavior on font.pixelSize { NumberAnimation { duration: Theme.motionMedium } }
                     }
-                    background: Item {}
-                    FocusRing { anchors.fill: parent; visible: lyric.ListView.isCurrentItem && lyricList.activeFocus }
+                    // A line under the pointer is tinted, showing a click plays from it.
+                    background: RowBackground {
+                        hovered: lyric.hovered
+                        focused: lyric.ListView.isCurrentItem && lyricList.activeFocus
+                    }
                 }
             }
             EmptyState {
@@ -175,7 +179,7 @@ Rectangle {
                 clip: true
                 model: playerController.queue
                 boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                ScrollBar.vertical: AppScrollBar { id: queueBar }
                 // One Tab stop that lands on the song playing: Up and Down move, Enter or Space plays.
                 activeFocusOnTab: true
                 Accessible.role: Accessible.List
@@ -192,9 +196,13 @@ Rectangle {
                     required property string title
                     required property string artist
                     required property bool current
-                    width: queueList.width
+                    width: queueList.width - queueBar.lane
                     highlighted: song.current
                     focusPolicy: Qt.NoFocus
+                    background: RowBackground {
+                        hovered: song.hovered
+                        focused: song.ListView.isCurrentItem && queueList.activeFocus
+                    }
                     Accessible.name: song.title + (song.artist ? ", " + song.artist : "")
                     onClicked: playerController.jumpTo(song.index)
                     contentItem: ColumnLayout {
@@ -215,22 +223,14 @@ Rectangle {
                             visible: text.length > 0
                             text: song.artist
                             elide: Text.ElideRight
-                            font.family: Theme.fontFamily
+                            font.family: Theme.fontFamilySmall
                             font.pixelSize: Theme.fontCaption
                             color: Theme.textMuted
                         }
                     }
-                    FocusRing { anchors.fill: parent; visible: song.ListView.isCurrentItem && queueList.activeFocus }
                 }
             }
         }
     }
 
-    // The ring on a focused list's current row, as the Downloads and Library rows draw it.
-    component FocusRing: Rectangle {
-        radius: Theme.radius
-        color: "transparent"
-        border.width: 2
-        border.color: Theme.focusRing
-    }
 }

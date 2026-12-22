@@ -38,3 +38,12 @@ def test_each_video_file_type_keeps_its_own_archive() -> None:
     assert DownloadOptions(container="mkv").extension == "mkv"
     assert DownloadOptions(kind="audio", audio_format="vorbis").extension == "ogg"
     assert DownloadOptions(kind="audio", audio_format="best").extension == ""
+
+
+def test_videos_at_once_is_one_to_four_and_saved_with_the_download() -> None:
+    assert DownloadOptions(videos_at_once=4).validate().videos_at_once == 4
+    for wrong in (0, 5):
+        with pytest.raises(ValueError, match="Videos at once must be from 1 to 4"):
+            DownloadOptions(videos_at_once=wrong).validate()
+    assert DownloadOptions.from_dict(DownloadOptions(videos_at_once=2).to_dict()).videos_at_once == 2
+    assert DownloadOptions.from_dict({}).videos_at_once == 1  # a download saved before Videos at once

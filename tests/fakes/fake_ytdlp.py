@@ -46,6 +46,38 @@ def render(template: str, info: dict) -> str:
     return _FIELD.sub(field, template).replace("%%", "%")
 
 
+def untitled_entries(ids: list[str]) -> list[dict]:
+    """A list's videos named by link only, as yt-dlp lists Dailymotion's playlists: no title, length,
+    or thumbnail; each link is read for its details as https://fake.test/clip/<id>."""
+    return [{"_type": "url", "ie_key": "Fake", "id": video_id, "url": f"https://fake.test/clip/{video_id}"}
+            for video_id in ids]
+
+
+# The "untitled" list's videos. "gone4" can't be read; "alias7" names itself differently when read.
+UNTITLED = ["x96zaza", "x96wx3i", "gone4", "alias7"]
+# The "lanes" list's videos, downloaded several at once in tests of Videos at once.
+LANES = [(f"lanevideo{number:02d}", f"Lane {number}") for number in range(1, 9)]
+
+
+def requested(args: list[str], count: int) -> list[int]:
+    """The places (from 1) --playlist-items picks from a list of `count`, as yt-dlp reads it: "1:3,7",
+    "2::4" (every fourth from the second), "1:10:3"."""
+    spec = (option(args, "--playlist-items") or [""])[0]
+    if not spec:
+        return list(range(1, count + 1))
+    picked: list[int] = []
+    for part in spec.split(","):
+        bits = part.split(":")
+        if len(bits) == 1:
+            picked.append(int(bits[0]))
+            continue
+        start = int(bits[0] or 1)
+        stop = int(bits[1]) if bits[1] else count
+        step = int(bits[2]) if len(bits) > 2 and bits[2] else 1
+        picked.extend(range(start, min(stop, count) + 1, step))
+    return [place for place in dict.fromkeys(picked) if 1 <= place <= count]
+
+
 def out(line: str) -> None:
     print(line, flush=True)
 
@@ -140,8 +172,12 @@ class Fake:
                 handle.write(line + "\n")
         out(MARKER + "file " + line)
 
-    def write_list(self, title: str, videos: list[tuple[str, str]]) -> None:
-        """Write the playlist file the way yt-dlp does with --write-info-json, and announce it."""
+    def write_list(self, title: str, videos: list[tuple[str, str]], by_link: bool = False,
+                   places: list[int] | None = None) -> None:
+        """Write the playlist file the way yt-dlp does with --write-info-json, and announce it. With
+        `by_link`, the list names its videos by link only, as Dailymotion's do (see untitled_entries);
+        with `places` (from 1), only those videos are listed, under "requested_entries" as with
+        --playlist-items."""
         template = next((value[len("pl_infojson:"):] for value in option(self.args, "--output")
                          if value.startswith("pl_infojson:")), "")
         if not template:
@@ -149,12 +185,16 @@ class Fake:
         path = Path(render(template, {"id": "PLfake", "title": title, "ext": "info.json"}))
         path.parent.mkdir(parents=True, exist_ok=True)
         out(f"[info] Writing playlist metadata as JSON to: {path}")
-        entries = [{"_type": "url", "ie_key": "Youtube", "id": video_id, "title": name, "duration": 60,
-                    "url": f"https://www.youtube.com/watch?v={video_id}",
-                    "thumbnails": [{"url": f"https://i.ytimg.com/vi/{video_id}/hq.jpg", "width": 480}]}
-                   for video_id, name in videos]
-        path.write_text(json.dumps({"_type": "playlist", "id": "PLfake", "title": title, "entries": entries}),
-                        encoding="utf-8")
+        chosen = [videos[place - 1] for place in places] if places is not None else videos
+        entries = untitled_entries([video_id for video_id, _name in chosen]) if by_link else [
+            {"_type": "url", "ie_key": "Youtube", "id": video_id, "title": name, "duration": 60,
+             "url": f"https://www.youtube.com/watch?v={video_id}",
+             "thumbnails": [{"url": f"https://i.ytimg.com/vi/{video_id}/hq.jpg", "width": 480}]}
+            for video_id, name in chosen]
+        info = {"_type": "playlist", "id": "PLfake", "title": title, "entries": entries}
+        if places is not None:
+            info["requested_entries"] = places
+        path.write_text(json.dumps(info), encoding="utf-8")
 
     def stall(self, video_id: str, title: str) -> None:
         """Start a video and then hang without a byte more, as a download whose server stopped answering.
@@ -206,7 +246,7 @@ def main() -> int:
     elif url.startswith("ytsearch") or url.startswith("https://music.youtube.com/search"):
         scenario = "search" if "fail" not in url else "search-fail"
     # Reading a link and checking a subscription are recognized by their options, whatever the link.
-    elif "--dump-single-json" in args and scenario not in ("private", "auth", "pictures"):
+    elif "--dump-single-json" in args and scenario not in ("private", "auth", "pictures", "untitled"):
         scenario = "video-details" if "--no-playlist" in args else "dump"
     elif "--lazy-playlist" in args:
         # A subscription check keeps an archive; reading a list's videos for Download options doesn't.
@@ -318,6 +358,53 @@ def main() -> int:
             out(f"[download] Downloading item {number} of 3")
             fake.video(video_id, title, {"n_entries": 3, "playlist_index": number})
         return 0
+    if scenario == "untitled":
+        # A list that names its videos by link only (yt-dlp's Dailymotion playlists): read for
+        # Download options, or downloaded after a pause long enough for the app to read their details.
+        if "--dump-single-json" in args:
+            out(json.dumps({"_type": "playlist", "id": "x7ze26", "extractor_key": "FakePlaylist",
+                            "webpage_url": url, "entries": untitled_entries(UNTITLED)}))
+            return 0
+        fake.write_list("", [(video_id, "") for video_id in UNTITLED], by_link=True)
+        out(f"[download] Downloading item 1 of {len(UNTITLED)}")  # the app reads the list on the next line
+        time.sleep(4)
+        for number, video_id in enumerate(UNTITLED, start=1):
+            if video_id != "gone4":
+                fake.video(video_id, f"Episode {video_id}", {"n_entries": len(UNTITLED), "playlist_index": number})
+        return 0
+    if scenario == "lanes":
+        # A list of eight that downloads the videos --playlist-items picks, slowly enough that runs
+        # side by side overlap; each run notes when it started and ended, and what it took.
+        started = time.time()
+        places = requested(args, len(LANES))
+        fake.write_list("Lane List", LANES, places=places)
+        out(f"[download] Downloading item 1 of {len(places)}")
+        for place in places:
+            time.sleep(0.4)
+            video_id, title = LANES[place - 1]
+            fake.video(video_id, title, {"n_entries": len(LANES), "playlist_index": place})
+        with (state / "lane-runs.jsonl").open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"start": started, "end": time.time(), "places": places}) + "\n")
+        return 0
+    if scenario == "clip":
+        # Videos read one by one by their own links, as a list that names its videos by link only
+        # gets their details (core.describe). "gone4" can't be read, and yt-dlp goes on to the next;
+        # "alias7" calls itself "real7" on its own page.
+        if "--ignore-errors" not in args or "--simulate" not in args:
+            err("ERROR: fake yt-dlp: videos' details are read without downloading, past ones that fail")
+            return 3
+        links = args[args.index("--") + 1:]
+        for number, link in enumerate(links, start=1):
+            video_id = link.rstrip("/").rsplit("/", 1)[-1]
+            if video_id == "gone4":
+                err(f"ERROR: [fake] {video_id}: This video is unavailable")
+                continue
+            out(MARKER + "entry " + json.dumps({
+                "id": "real7" if video_id == "alias7" else video_id, "title": f"Episode {video_id}",
+                "duration": 1800 + number, "uploader": "Fake TV", "original_url": link, "webpage_url": link,
+                "thumbnails": [{"url": f"https://img.fake.test/{video_id}/x1080", "width": 1920},
+                               {"url": f"https://img.fake.test/{video_id}/x240", "width": 320}]}))
+        return 1 if any(link.endswith("/gone4") for link in links) else 0
     if scenario == "stall":
         # The second video's server never answers until it is left for last and tried again.
         videos = [("aaaaaaaaaaa", "First"), ("bbbbbbbbbbb", "Second"), ("ccccccccccc", "Third")]

@@ -39,7 +39,7 @@ Item {
                 kind: "ghost"
                 text: "Import"
                 iconName: "import"
-                toolTipText: "Subscribe from a YouTube subscriptions export (Google Takeout) or a file saved by this app"
+                toolTipText: "From Google Takeout, or a file this app exported"
                 onClicked: importDialog.open()
             }
             AppButton {
@@ -61,7 +61,7 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             keyNavigationEnabled: true
             activeFocusOnTab: true
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: AppScrollBar {}
             Accessible.role: Accessible.List
             Accessible.name: "Subscriptions"
             // Space turns watching on or off, Enter checks now, and the Menu key or Shift+F10 (a context-menu
@@ -99,15 +99,17 @@ Item {
                 required property int newCount
                 required property bool checking
 
-                width: view.width
+                width: view.width - Theme.scrollLane
                 height: 72
-                radius: Theme.radius
-                color: subHover.hovered || ListView.isCurrentItem ? Theme.surfaceHover : "transparent"
-                border.width: ListView.isCurrentItem && view.activeFocus ? 2 : 0
-                border.color: Theme.focusRing
+                color: "transparent"
                 Accessible.role: Accessible.ListItem
                 Accessible.name: sub.title + ", " + sub.resultText
                 HoverHandler { id: subHover }
+                RowBackground {
+                    anchors.fill: parent
+                    hovered: subHover.hovered
+                    focused: sub.ListView.isCurrentItem && view.activeFocus
+                }
 
                 RowLayout {
                     anchors.fill: parent
@@ -142,7 +144,7 @@ Item {
                                    sub.nextText === "Off" ? "not checking"
                                        : sub.nextText === "Never" ? "next check soon" : "next check " + sub.nextText,
                                    sub.checking ? "Checking..." : sub.resultText].filter(p => p.length > 0).join("  ·  ")
-                            font.family: Theme.fontFamily
+                            font.family: Theme.fontFamilySmall
                             font.pixelSize: Theme.fontCaption
                             color: sub.failed
                                 ? Theme.danger : Theme.textMuted
@@ -155,7 +157,7 @@ Item {
                         iconName: "download"
                         onClicked: subscriptionsController.downloadNew(sub.subId)
                     }
-                    BusyIndicator { visible: sub.checking; running: visible; implicitWidth: 24; implicitHeight: 24 }
+                    Spinner { running: sub.checking }
                     AppButton {
                         kind: "ghost"
                         compact: true
@@ -179,8 +181,7 @@ Item {
                 visible: view.count === 0
                 iconName: "bell"
                 title: "No subscriptions yet"
-                text: "Subscribe to a channel or playlist and its new uploads download on their own while the app "
-                    + "runs. Turn on Start with Windows in Preferences to keep checking after a restart."
+                text: "New uploads of a channel or playlist download on their own."
             }
         }
     }

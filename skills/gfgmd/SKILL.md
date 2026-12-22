@@ -4,7 +4,7 @@ description: Download videos, music, playlists, channels, Shorts, Reels, TikToks
 license: MIT
 compatibility: Windows 10 or 11 with gfgRoyal Media Downloader installed (or its portable 7z); elsewhere from source with Python 3.12 and yt-dlp, FFmpeg, and Deno on PATH.
 metadata:
-  version: "1.2.0"
+  version: "1.0.1"
   homepage: https://github.com/ShahFaisalGfG/gfgRoyal-Media-Downloader
 ---
 
@@ -34,6 +34,7 @@ gfgmd "https://youtu.be/VIDEO_ID" -r 0 --container mkv --json
 gfgmd "https://youtu.be/VIDEO_ID" --audio --json
 gfgmd "https://youtu.be/VIDEO_ID" --audio flac --output-dir "D:\Music" --json
 gfgmd "https://www.youtube.com/playlist?list=PLAYLIST_ID" --items 1:5 --json
+gfgmd "https://www.youtube.com/playlist?list=PLAYLIST_ID" --videos-at-once 3 --json
 gfgmd "https://www.youtube.com/@CHANNEL/videos" --items 1:3 --json
 gfgmd "https://youtu.be/VIDEO_ID" --subs "en.*" --embed-subs --json
 gfgmd "https://www.tiktok.com/@USER/video/VIDEO_ID" --json

@@ -15,7 +15,7 @@
   #define MyFileName "gfgRoyal-Media-Downloader"
 #endif
 #ifndef MyAppVersion
-  #define MyAppVersion "1.2.0"
+  #define MyAppVersion "1.0.1"
 #endif
 #ifndef MyAppPublisher
   #define MyAppPublisher "gfgRoyal"
@@ -103,7 +103,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "addtopath"; Description: "Add the gfgmd command to PATH (download from any terminal)"; GroupDescription: "Command line:"; Flags: unchecked
+Name: "addtopath"; Description: "Add the gfgmd command to PATH (download from any terminal)"; GroupDescription: "Command line:"
 Name: "companion"; Description: "Connect the companion browser extension (Chrome, Edge, Brave, Opera, Vivaldi)"; GroupDescription: "Browser:"
 ; Clearing one turns that connection off at the app's next start; Preferences turns it back on.
 Name: "updatecheck"; Description: "Check GitHub for app updates once a day"; GroupDescription: "Connections the app makes on its own (see the privacy policy):"
@@ -116,12 +116,13 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Source: "{#IconsDir}\{#IconName}"; DestDir: "{app}\icons"; Flags: ignoreversion
 ; The companion native-messaging host registration script (the host exe ships inside the bundle above).
 Source: "..\scripts\register-companion-host.ps1"; DestDir: "{app}\companion"; Flags: ignoreversion
-; Documentation and the licence texts of every bundled component
-Source: "..\README.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+; Documentation and the licence texts of every bundled component. readme.html is the README as an
+; offline page with its images embedded, beside a page for each docs page it links to, made by
+; scripts\make_readme_html.py (Invoke-Iscc).
+Source: "..\build\docs\*.html"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\PRIVACY.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}\docs"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}\docs"; Flags: ignoreversion
-Source: "{#IconsDir}\Square150x150Logo.scale-100.png"; DestDir: "{app}\docs\icons"; Flags: ignoreversion
 
 [InstallDelete]
 ; Remove the previous version's bundled runtime before copying the new one. Files a newer build no

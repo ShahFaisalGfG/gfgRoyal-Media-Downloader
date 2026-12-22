@@ -82,7 +82,7 @@ AppDialog {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
                         text: item.modelData.what
-                        font.family: Theme.fontFamily
+                        font.family: Theme.fontFamilySmall
                         font.pixelSize: Theme.fontCaption
                         color: Theme.textMuted
                     }
@@ -103,7 +103,7 @@ AppDialog {
                         Layout.fillWidth: true
                         visible: text.length > 0
                         text: item.modelData.details.uploader || ""
-                        font.family: Theme.fontFamily
+                        font.family: Theme.fontFamilySmall
                         font.pixelSize: Theme.fontCaption
                         color: Theme.textMuted
                         elide: Text.ElideRight
@@ -114,7 +114,7 @@ AppDialog {
         AppCheckBox {
             id: remember
             text: "Don't ask again"
-            toolTipText: "Links like this then download the way you choose now. Change it in Preferences > Downloads."
+            toolTipText: "Change it later in Preferences > Downloads"
         }
     }
 }

@@ -1,12 +1,16 @@
 // qmllint disable unqualified
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import QtMultimedia
 
+import "PlayerKeys.js" as PlayerKeys
+
 // The audio player along the bottom of the main window: cover, title and artist, previous, play,
 // next, shuffle and repeat, the position, volume, and speed. "Lyrics and up next" expands it into the
-// Now playing view (synced lyrics and the play order). Media keys work while the app has focus.
+// Now playing view (synced lyrics and the play order). Media keys work while the app has focus. A
+// click anywhere on the bar, or Tab, gives it the keyboard, and the video player's shortcuts work on
+// it (PlayerKeys.js), with S for shuffle and R for repeat; Esc closes the Now playing view. Its
+// buttons take the keyboard by Tab only, so after a click on one, Space still plays and pauses.
 // Playback resumes where a song stopped last time, unless it was near the start or the end.
 Rectangle {
     id: bar
@@ -39,10 +43,68 @@ Rectangle {
         if (audio.position > 4000 || playerController.audioIndex === 0) bar.seekTo(0)
         else playerController.stepAudio(-1)
     }
+    function next() {
+        if (playerController.audioIndex + 1 < playerController.audioCount || playerController.repeat === "all")
+            playerController.stepAudio(1)
+    }
 
     visible: playerController.hasAudio
-    implicitHeight: visible ? 76 : 0
+    implicitHeight: visible ? 80 : 0
     color: Theme.surface
+    activeFocusOnTab: true
+    Accessible.role: Accessible.Grouping
+    Accessible.name: "Audio player: " + bar.title + (bar.artist ? ", " + bar.artist : "")
+        + (bar.playing ? ", playing" : ", paused")
+
+    Keys.onPressed: function (event) {
+        var handled = true
+        var action = PlayerKeys.action(event.key)
+        switch (action) {
+        case "toggle": bar.toggle(); break
+        case "back10": case "forward10": case "back5": case "forward5":
+            bar.seekTo(audio.position + PlayerKeys.seekStep(action)); break
+        case "louder": playerController.nudgeVolume(0.05); break
+        case "quieter": playerController.nudgeVolume(-0.05); break
+        case "mute": playerController.setMuted(!playerController.muted); break
+        case "slower": playerController.stepSpeed(-1); break
+        case "faster": playerController.stepSpeed(1); break
+        case "next": bar.next(); break
+        case "previous": bar.previous(); break
+        case "start": bar.seekTo(0); break
+        case "end": bar.seekTo(audio.duration - 1000); break
+        case "shuffle": playerController.setShuffle(!playerController.shuffle); break
+        case "repeat": playerController.cycleRepeat(); break
+        default:
+            handled = event.key === Qt.Key_Escape && bar.expanded
+            if (handled) bar.expanded = false
+        }
+        event.accepted = handled
+    }
+
+    // A click on any part of the bar gives it the keyboard; the click still reaches what is under it.
+    MouseArea {
+        anchors.fill: parent
+        z: 2
+        onPressed: function (mouse) {
+            bar.forceActiveFocus(Qt.MouseFocusReason)
+            mouse.accepted = false
+        }
+    }
+    // The app's focus ring while the bar has the keyboard, drawn inside it.
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: Theme.focusRingGap
+        z: 3
+        visible: bar.activeFocus
+        color: "transparent"
+        radius: Theme.radius
+        border.width: Theme.focusRingWidth
+        border.color: Theme.focusRing
+    }
+    // The song's details on the left and the volume and view controls on the right take the same
+    // width, so the play controls sit in the middle of the bar whatever the title's length.
+    readonly property real _side: Math.max(sideControls.implicitWidth,
+                                           Math.min(320, (bar.width - 2 * Theme.spaceXl) * 0.3))
 
     Connections {
         target: playerController
@@ -100,83 +162,97 @@ Rectangle {
     Shortcut { sequence: "Media Previous"; enabled: bar.visible; onActivated: bar.previous() }
     Shortcut { sequence: "Media Stop"; enabled: bar.visible; onActivated: audio.stop() }
 
-    Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: Theme.border }
-
     RowLayout {
         anchors.fill: parent
-        anchors.leftMargin: Theme.spaceLg
-        anchors.rightMargin: Theme.spaceLg
-        spacing: Theme.spaceMd
+        anchors.leftMargin: Theme.spaceXl
+        anchors.rightMargin: Theme.spaceXl
+        anchors.topMargin: Theme.spaceSm
+        anchors.bottomMargin: Theme.spaceSm
+        spacing: Theme.spaceLg
 
-        Cover {
-            Layout.preferredWidth: 52
-            Layout.preferredHeight: 52
+        RowLayout {
+            Layout.preferredWidth: bar._side
+            Layout.maximumWidth: bar._side
+            Layout.alignment: Qt.AlignVCenter
+            spacing: Theme.spaceMd
+
+            Cover {
+                Layout.preferredWidth: 52
+                Layout.preferredHeight: 52
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 2
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    text: bar.title
+                    elide: Text.ElideRight
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontBody
+                    font.weight: Font.DemiBold
+                    color: Theme.text
+                }
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    text: bar.artist
+                    elide: Text.ElideRight
+                    font.family: Theme.fontFamilySmall
+                    font.pixelSize: Theme.fontCaption
+                    color: Theme.textMuted
+                }
+            }
         }
 
         ColumnLayout {
-            Layout.preferredWidth: 200
-            Layout.maximumWidth: 260
             Layout.fillWidth: true
+            Layout.alignment: Qt.AlignVCenter
             spacing: 2
-            Text {
-                textFormat: Text.PlainText
-                Layout.fillWidth: true
-                text: bar.title
-                elide: Text.ElideRight
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontBody
-                font.weight: Font.DemiBold
-                color: Theme.text
-            }
-            Text {
-                textFormat: Text.PlainText
-                Layout.fillWidth: true
-                visible: text.length > 0
-                text: bar.artist
-                elide: Text.ElideRight
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontCaption
-                color: Theme.textMuted
-            }
-        }
-
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 0
             RowLayout {
                 Layout.alignment: Qt.AlignHCenter
-                spacing: Theme.spaceXs
+                spacing: Theme.spaceSm
                 AppButton {
+                    focusPolicy: Qt.TabFocus
                     kind: "ghost"; compact: true; iconName: "shuffle"
-                    toolTipText: playerController.shuffle ? "Shuffle is on" : "Shuffle"
+                    toolTipText: playerController.shuffle ? "Shuffle is on (S)" : "Shuffle (S)"
                     checkable: true
                     checked: playerController.shuffle
                     onClicked: playerController.setShuffle(!playerController.shuffle)
                 }
-                AppButton { kind: "ghost"; compact: true; iconName: "previous"; toolTipText: "Previous song"; onClicked: bar.previous() }
+                AppButton { focusPolicy: Qt.TabFocus; kind: "ghost"; compact: true; iconName: "previous"; toolTipText: "Previous song (P)"; onClicked: bar.previous() }
                 AppButton {
-                    kind: "primary"; compact: true
+                    focusPolicy: Qt.TabFocus
+                    kind: "primary"
+                    round: true
+                    implicitHeight: 32
                     iconName: bar.playing ? "pause" : "play"
-                    toolTipText: bar.playing ? "Pause" : "Play"
+                    toolTipText: bar.playing ? "Pause (Space)" : "Play (Space)"
                     onClicked: bar.toggle()
                 }
                 AppButton {
-                    kind: "ghost"; compact: true; iconName: "next"; toolTipText: "Next song"
+                    focusPolicy: Qt.TabFocus
+                    kind: "ghost"; compact: true; iconName: "next"; toolTipText: "Next song (N)"
                     enabled: playerController.audioIndex + 1 < playerController.audioCount || playerController.repeat === "all"
-                    onClicked: playerController.stepAudio(1)
+                    onClicked: bar.next()
                 }
                 AppButton {
+                    focusPolicy: Qt.TabFocus
                     kind: "ghost"; compact: true
                     iconName: playerController.repeat === "one" ? "repeatOne" : "repeatAll"
                     checkable: true
                     checked: playerController.repeat !== "off"
-                    toolTipText: playerController.repeat === "one" ? "Repeating this song"
-                        : playerController.repeat === "all" ? "Repeating the list" : "Repeat"
+                    toolTipText: (playerController.repeat === "one" ? "Repeating this song"
+                        : playerController.repeat === "all" ? "Repeating the list" : "Repeat") + " (R)"
                     onClicked: playerController.cycleRepeat()
                 }
             }
             SeekBar {
                 Layout.fillWidth: true
+                Layout.maximumWidth: 640
+                Layout.alignment: Qt.AlignHCenter
                 position: audio.position
                 duration: audio.duration
                 seekable: audio.seekable
@@ -184,42 +260,60 @@ Rectangle {
             }
         }
 
-        AppButton {
-            kind: "ghost"; compact: true
-            iconName: playerController.muted || playerController.volume === 0 ? "mute" : "volume"
-            toolTipText: playerController.muted ? "Unmute" : "Mute"
-            onClicked: playerController.setMuted(!playerController.muted)
-        }
-        Slider {
-            Layout.preferredWidth: 90
-            from: 0
-            to: 1
-            value: playerController.muted ? 0 : playerController.volume
-            focusPolicy: Qt.TabFocus
-            Accessible.name: "Volume"
-            onMoved: {
-                playerController.setVolume(value)
-                if (playerController.muted && value > 0) playerController.setMuted(false)
+        Item {
+            Layout.preferredWidth: bar._side
+            Layout.fillHeight: true
+
+            RowLayout {
+                id: sideControls
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.spaceXs
+                AppButton {
+                    focusPolicy: Qt.TabFocus
+                    kind: "ghost"; compact: true
+                    iconName: playerController.muted || playerController.volume === 0 ? "mute" : "volume"
+                    toolTipText: playerController.muted ? "Unmute (M)" : "Mute (M)"
+                    onClicked: playerController.setMuted(!playerController.muted)
+                }
+                AppSlider {
+                    Layout.preferredWidth: 90
+                    from: 0
+                    to: 1
+                    value: playerController.muted ? 0 : playerController.volume
+                    focusPolicy: Qt.TabFocus
+                    Accessible.name: "Volume"
+                    onMoved: {
+                        playerController.setVolume(value)
+                        if (playerController.muted && value > 0) playerController.setMuted(false)
+                    }
+                }
+                AppButton {
+                    focusPolicy: Qt.TabFocus
+                    id: speedButton
+                    kind: "ghost"; compact: true
+                    text: playerController.speed + "×"
+                    toolTipText: "Speed ([ slower, ] faster)"
+                    onClicked: speedMenu.openAbove(speedButton)
+                }
+                AppButton {
+                    focusPolicy: Qt.TabFocus
+                    kind: "ghost"; compact: true
+                    iconName: bar.expanded ? "chevronDown" : "lyrics"
+                    toolTipText: bar.expanded ? "Back to the app" : "Lyrics and up next"
+                    onClicked: bar.expanded = !bar.expanded
+                }
+                AppButton {
+                    focusPolicy: Qt.TabFocus
+                    kind: "ghost"; compact: true; iconName: "close"; toolTipText: "Stop and close the player"
+                    onClicked: { bar.savePosition(); playerController.stopAudio() }
+                }
             }
         }
-        AppButton {
-            id: speedButton
-            kind: "ghost"; compact: true
-            text: playerController.speed + "×"
-            toolTipText: "Playback speed"
-            onClicked: speedMenu.openAbove(speedButton)
-        }
-        AppButton {
-            kind: "ghost"; compact: true
-            iconName: bar.expanded ? "chevronDown" : "lyrics"
-            toolTipText: bar.expanded ? "Back to the app" : "Lyrics and up next"
-            onClicked: bar.expanded = !bar.expanded
-        }
-        AppButton {
-            kind: "ghost"; compact: true; iconName: "close"; toolTipText: "Stop and close the player"
-            onClicked: { bar.savePosition(); playerController.stopAudio() }
-        }
     }
+
+    // The bar's top edge, over its content.
+    Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: Theme.border }
 
     ChoiceMenu {
         id: speedMenu

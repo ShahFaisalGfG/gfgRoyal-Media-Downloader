@@ -2,7 +2,8 @@
 
 import pytest
 
-from gfgmd.utils.format import about_time, count_media, format_bytes, format_duration, format_time_left, format_wait, media_noun
+from gfgmd.utils.format import (about_time, count_media, file_facts, format_bytes, format_duration, format_size,
+                                format_time_left, format_wait, media_noun)
 
 
 def test_sizes_and_durations() -> None:
@@ -25,6 +26,19 @@ def test_rough_lengths_in_words(seconds: float, words: str) -> None:
 
 
 def test_time_left_and_waits() -> None:
-    assert format_time_left(200) == "about 3 minutes left"
+    assert format_time_left(200) == "About 3 minutes left" and format_time_left(3) == "A few seconds left"
     assert format_wait(20) == "in 20 seconds" and format_wait(1) == "in 1 second"
     assert format_wait(130) == "in 2 minutes" and format_wait(5400) == "in about 1 hour 30 minutes"
+
+
+def test_saved_sizes_line_up_without_a_needless_decimal() -> None:
+    assert [format_size(size) for size in (512, 8.4 * 1024 ** 2, 312 * 1024 ** 2, 1.42 * 1024 ** 3)] ==         ["512 B", "8.4 MB", "312 MB", "1.4 GB"]
+
+
+def test_a_saved_files_facts_name_what_is_known_with_their_icons() -> None:
+    video = file_facts("video", "MP4", 720, 1887.0, int(1.4 * 1024 ** 3), subtitles=True, lyrics=True)
+    assert [(fact["icon"], fact["text"]) for fact in video] == [
+        ("video", "MP4 720p"), ("clock", "31:27"), ("", "1.4 GB"), ("subtitles", "")]  # lyrics are a song's
+    song = file_facts("audio", "MP3", 0, 564.0, 22_700_000, subtitles=True, lyrics=True)
+    assert [fact["text"] for fact in song] == ["MP3", "9:24", "22 MB", "Lyrics"]  # no CC on a song
+    assert file_facts("photo", "", 0, 0, 0) == [] and all(fact["tip"] for fact in video + song)

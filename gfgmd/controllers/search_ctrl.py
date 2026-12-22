@@ -31,7 +31,7 @@ ROLES = ("resultId", "title", "url", "thumbnail", "detail", "checked", "live")
 KEEP_SECONDS = 600
 KEEP_SEARCHES = 20
 _ARTIST_NOISE = re.compile(ARTIST_SUFFIX)
-_NO_TOOLS = "The download tools aren't installed yet. Click Update tools."
+_NO_TOOLS = "The download tools aren't installed yet. Click Download tools."
 _FAILED = "The search couldn't be run. Check your internet connection and try again."
 
 

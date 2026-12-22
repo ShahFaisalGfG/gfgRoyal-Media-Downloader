@@ -26,7 +26,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Sequence
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -40,7 +39,7 @@ from gfgmd.core.lyrics import Fetch, add_lyrics, fetch_json
 from gfgmd.core.naming import unique_target
 from gfgmd.core.options import DownloadOptions
 from gfgmd.core.progress import Event, Snapshot, parse_line
-from gfgmd.core.runner import Runner, run_to_completion
+from gfgmd.core.runner import Runner, run_batches, run_to_completion
 from gfgmd.core.tags import retag
 from gfgmd.core.tools import ToolSet
 
@@ -408,15 +407,12 @@ def match_songs(songs: Sequence[SpotifySong], tools: ToolSet, cache_dir: Path, o
                 on_progress: Callable[[int], None] | None = None) -> dict[str, Candidate]:
     """Each song's YouTube match, by Spotify ID (a song without a good match is left out)."""
     stop = stop or threading.Event()
-    batches = [list(songs[start:start + BATCH]) for start in range(0, len(songs), BATCH)]
     matched: dict[str, Candidate] = {}
     done = 0
     lock = threading.Lock()
 
     def run(batch: list[SpotifySong]) -> None:
         nonlocal done
-        if stop.is_set():
-            return
         results = _search(batch, tools, cache_dir, options, runner, stop)
         with lock:
             for song in batch:
@@ -427,8 +423,7 @@ def match_songs(songs: Sequence[SpotifySong], tools: ToolSet, cache_dir: Path, o
             if on_progress is not None:
                 on_progress(done)
 
-    with ThreadPoolExecutor(max_workers=RUNS, thread_name_prefix="gfgmd-spotify") as pool:
-        list(pool.map(run, batches))
+    run_batches(songs, BATCH, RUNS, run, stop, name="gfgmd-spotify")
     return matched
 
 

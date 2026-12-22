@@ -10,7 +10,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from gfgmd.core.platform import hidden_window_flags
 
@@ -80,7 +80,7 @@ def managed_tools(tools_root: Path | None) -> dict[str, str]:
     return found
 
 
-def path_tools() -> dict[str, str]:
+def path_tools(names: Iterable[str] = TOOL_NAMES) -> dict[str, str]:
     """The programs found on PATH, by tool name.
 
     Programs only (.exe on Windows), and never from the current folder: Windows looks there first
@@ -89,14 +89,21 @@ def path_tools() -> dict[str, str]:
     if os.name == "nt":
         os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
     # Only folders named in full: an empty or relative PATH entry would mean the current folder.
-    search = os.pathsep.join(entry for entry in os.environ.get("PATH", "").split(os.pathsep)
-                             if entry and os.path.isabs(entry))
-    found: dict[str, str] = {}
-    for name in TOOL_NAMES:
-        location = shutil.which(f"{name}.exe" if os.name == "nt" else name, path=search)
-        if location:
-            found[name] = os.path.abspath(location)
-    return found
+    folders = list(dict.fromkeys(entry for entry in os.environ.get("PATH", "").split(os.pathsep)
+                                 if entry and os.path.isabs(entry)))
+    located = {name: _program_in(folders, name) for name in names}
+    return {name: os.path.abspath(location) for name, location in located.items() if location}
+
+
+def _program_in(folders: list[str], name: str) -> str | None:
+    """The program's file in the first folder holding it.
+
+    Windows' is looked for as .exe alone: shutil.which tries every PATHEXT ending in each folder,
+    which takes seconds on a long PATH, and a link's reading starts with this search.
+    """
+    if os.name != "nt":
+        return shutil.which(name, path=os.pathsep.join(folders))
+    return next((path for folder in folders if os.path.isfile(path := os.path.join(folder, f"{name}.exe"))), None)
 
 
 def resolve_tools(source: str = "managed", tools_root: Path | None = None,
@@ -125,24 +132,34 @@ def find_tools(source: str = "managed", tools_root: Path | None = None,
                 chosen[name] = os.path.abspath(path)
     elif source == "managed":
         chosen.update(managed_tools(tools_root))
-    on_path = path_tools()
-    for name in TOOL_NAMES:
-        if name not in chosen and name in on_path:
-            chosen[name] = on_path[name]
-    return chosen
+    return chosen | path_tools([name for name in TOOL_NAMES if name not in chosen])
 
 
 def tool_version(name: str, path: str, timeout: float = 30) -> str:
     """The version a program reports, or "" when it doesn't run."""
+    return version_check(name, path, timeout)[0]
+
+
+def version_check(name: str, path: str, timeout: float = 30) -> tuple[str, str]:
+    """(the version a program reports, "") or ("", why it didn't report one), for the log."""
     try:
         result = subprocess.run([path, *_VERSION_ARGS[name]], capture_output=True, text=True, check=False,
                                 timeout=timeout, creationflags=hidden_window_flags(),
                                 encoding="utf-8", errors="replace")
-    except (OSError, subprocess.SubprocessError):
-        return ""
+    except subprocess.TimeoutExpired:
+        return "", f"it didn't answer within {timeout:.0f} s"
+    except (OSError, subprocess.SubprocessError) as error:
+        return "", f"it didn't start ({error})"
     if result.returncode != 0:
-        return ""
+        return "", f"it exited with code {result.returncode}: {result.stderr.strip()[-200:]}"
     first = (result.stdout.strip().splitlines() or [""])[0]
+    if not first:
+        return "", "it printed no version"
+    return _version_of(name, first), ""
+
+
+def _version_of(name: str, first: str) -> str:
+    """The version in a program's first line of --version output."""
     if name in ("ffmpeg", "ffprobe"):
         # "ffmpeg version n7.1-20-g... Copyright ..." -> "n7.1-20-g..."
         parts = first.split()

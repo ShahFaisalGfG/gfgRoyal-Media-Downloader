@@ -18,6 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from gfgmd.core.analyze import Analysis, AnalyzeError, Entry
 from gfgmd.core.command import Auth, folder_name, run_marker
@@ -47,6 +48,16 @@ def photos_only(source: Source, url: str) -> bool:
     """True for a link gallery-dl saves on its own: a picture site's, or a direct link to a picture."""
     site = site_by_key(source.site)
     return (site is not None and site.gallery_only) or is_image_link(url)
+
+
+def kind_for(source: Source, url: str) -> str:
+    """What "Save as: Auto" saves from a link: pictures from a picture site or a picture's own link,
+    audio from Spotify and YouTube Music, and video from anything else."""
+    if photos_only(source, url):
+        return "photo"
+    if source.site == "spotify" or (urlsplit(url).hostname or "").lower() == "music.youtube.com":
+        return "audio"
+    return "video"
 
 
 def has_photos_pass(source: Source, options: DownloadOptions) -> bool:
@@ -139,7 +150,9 @@ def gallery_command(spec: GallerySpec, tools: ToolSet, marker: str) -> list[str]
     """The gallery-dl command for one link: the app's folder, archive, and speed limit, and a marked
     line for each picture saved or skipped."""
     command = [tools.gallery_dl, *_reading_args(spec), "-D", str(spec.folder)]
-    if not spec.options.ignore_archive:  # Download again saves them whether or not they were saved before
+    # Download again saves them whether or not they were saved before; a vault download keeps no
+    # lasting record of what went into the vault.
+    if not spec.options.ignore_archive and not spec.options.vault:
         command += ["--download-archive", str(spec.archive)]
     command += ["-o", "output.shorten=false",
                "--Print", f"after:{marker}saved {{_path}}",
@@ -244,7 +257,8 @@ class GalleryExecutor:
             return JobResult("failed", attempts=0, kind="photo", failure=Failure(CATEGORIES["gallery_missing"], ""))
         spec = self._spec
         spec.folder.mkdir(parents=True, exist_ok=True)
-        spec.archive.parent.mkdir(parents=True, exist_ok=True)
+        if not spec.options.vault:
+            spec.archive.parent.mkdir(parents=True, exist_ok=True)
         spec.job_dir.mkdir(parents=True, exist_ok=True)
         code, killed = self._runner(gallery_command(spec, tools, self._marker), self._feed, self._stop)
         with self._lock:

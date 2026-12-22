@@ -142,6 +142,14 @@ Button {
         margins: Theme.spaceSm
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        // Fades and grows in a touch, as the app's menus do (still while motion is off).
+        enter: Transition {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motionFast; easing.type: Theme.easeOut }
+            NumberAnimation { property: "scale"; from: 0.96; to: 1; duration: Theme.motionMedium; easing.type: Theme.easeOut }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; to: 0; duration: Theme.motionFast; easing.type: Theme.easeOut }
+        }
 
         onAboutToShow: {
             picker._filter = ""
@@ -154,7 +162,7 @@ Button {
         onClosed: picker.forceActiveFocus()
 
         background: Rectangle {
-            radius: Theme.radius
+            radius: Theme.radiusLarge
             color: Theme.surface
             border.width: 1
             border.color: Theme.borderStrong
@@ -185,7 +193,7 @@ Button {
                 keyNavigationEnabled: true
                 boundsBehavior: Flickable.StopAtBounds
                 highlightMoveDuration: 0
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                ScrollBar.vertical: AppScrollBar { id: languageBar }
                 Accessible.role: Accessible.List
                 Accessible.name: picker.accessibleName
 
@@ -204,7 +212,7 @@ Button {
                     readonly property bool isLanguage: row.modelData.type === "language"
                     readonly property bool ticked: row.isLanguage && picker.codes.indexOf(row.modelData.code) >= 0
 
-                    width: view.width
+                    width: view.width - languageBar.lane
                     height: row.modelData.type === "header" ? 26 : 32
                     focusPolicy: Qt.NoFocus
                     highlighted: view.currentIndex === row.index && view.activeFocus
@@ -263,9 +271,9 @@ Button {
                         }
                     }
                     background: Rectangle {
-                        color: row.highlighted || (row.hovered && row.enabled) ? Theme.accentSoft : "transparent"
+                        color: row.highlighted || (row.hovered && row.enabled) ? Theme.surfaceHover : Qt.alpha(Theme.surfaceHover, 0)
                         radius: Theme.radius
-                        Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+                        Behavior on color { ColorAnimation { duration: Theme.motionFast; easing.type: Theme.easeOut } }
                     }
                 }
             }

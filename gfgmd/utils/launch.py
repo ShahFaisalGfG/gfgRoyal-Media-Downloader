@@ -70,6 +70,8 @@ if sys.platform == "win32":
     _LocalFree = _api(_kernel32, "LocalFree", wintypes.HLOCAL, wintypes.HLOCAL)
     _GetNamedPipeServerProcessId = _api(_kernel32, "GetNamedPipeServerProcessId", wintypes.BOOL,
                                         wintypes.HANDLE, ctypes.POINTER(wintypes.ULONG))
+    _PeekNamedPipe = _api(_kernel32, "PeekNamedPipe", wintypes.BOOL, wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
+                          wintypes.LPVOID, wintypes.LPVOID, wintypes.LPVOID)
     _OpenProcessToken = _api(_advapi32, "OpenProcessToken", wintypes.BOOL,
                              wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE))
     _GetTokenInformation = _api(_advapi32, "GetTokenInformation", wintypes.BOOL, wintypes.HANDLE, ctypes.c_int,
@@ -127,6 +129,10 @@ if sys.platform == "win32":
             return ""
         finally:
             _CloseHandle(process)
+
+    def pipe_connected(handle: int) -> bool:
+        """True while the other end of a pipe, whose data has all been read, is still open."""
+        return bool(_PeekNamedPipe(handle, None, 0, None, None, None))
 else:
     def session_id() -> int:
         """Sessions are a Windows idea; other systems use 0."""
@@ -139,6 +145,10 @@ else:
     def pipe_server_sid(handle: int) -> str:
         """Not checked off Windows (no named pipes)."""
         return ""
+
+    def pipe_connected(handle: int) -> bool:
+        """Not checked off Windows (no named pipes)."""
+        return True
 
 
 def pipe_name(prefix: str = APP_PREFIX) -> str:

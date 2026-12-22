@@ -1,12 +1,13 @@
 // qmllint disable unqualified
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 
 import "MediaKind.js" as MediaKind
 
-// One file in the Library: cover, title, details, and Play (View for a picture), Show in folder, and
-// More. Inside an open playlist, channel, or post group it is indented under the group and numbered
-// by its place in the list.
+// One file in the Library: cover, title, details, Show in folder, and More. It plays (a picture
+// opens) on a double-click, Enter, or its thumbnail's Play. Inside an open playlist, channel, or post
+// group it is indented under the group and numbered by its place in the list.
 Rectangle {
     id: record
 
@@ -32,6 +33,7 @@ Rectangle {
     required property bool missing
     required property string thumbnail
     required property string format
+    required property var facts
     required property int number
     required property bool inGroup
     property bool current: false
@@ -41,12 +43,8 @@ Rectangle {
     // The keyboard's current row in a list that has focus.
     readonly property bool _focused: record.current && !!record.ListView.view && record.ListView.view.activeFocus
 
-    implicitHeight: record.inGroup ? 58 : 68
-    radius: Theme.radius
-    color: record.selected ? Theme.accentSoft
-        : rowHover.hovered || record.current ? Theme.surfaceHover : "transparent"
-    border.width: record._focused ? 2 : 0
-    border.color: Theme.focusRing
+    implicitHeight: Math.max(record.inGroup ? Theme.rowEntry : Theme.rowLibrary, texts.implicitHeight + 2 * Theme.spaceSm)
+    color: "transparent"
     Accessible.role: Accessible.ListItem
     Accessible.name: (record.inGroup ? record.number + ", " : "") + record.title
         + ", " + MediaKind.noun(record.kind) + (record.missing ? ", file moved or deleted" : "")
@@ -54,10 +52,19 @@ Rectangle {
     Accessible.selected: record.selected
     HoverHandler { id: rowHover }
 
+    RowBackground {
+        anchors.fill: parent
+        z: -2
+        hovered: rowHover.hovered
+        focused: record._focused
+        selected: record.selected
+        card: true
+    }
+
     RowLayout {
         anchors.fill: parent
         // Inside a group, the files sit under the group's cover, numbered.
-        anchors.leftMargin: record.inGroup ? Theme.spaceSm + 40 : Theme.spaceSm
+        anchors.leftMargin: record.inGroup ? Theme.spaceSm + Theme.indent : Theme.spaceSm
         anchors.rightMargin: Theme.spaceSm
         spacing: Theme.spaceMd
 
@@ -67,18 +74,21 @@ Rectangle {
             Layout.preferredWidth: 28
             text: record.number
             horizontalAlignment: Text.AlignRight
-            font.family: Theme.fontFamily
+            font.family: Theme.fontFamilySmall
             font.pixelSize: Theme.fontCaption
             color: Theme.textMuted
             Accessible.ignored: true
         }
         Thumb {
-            Layout.preferredWidth: record.inGroup ? 72 : 88
-            Layout.preferredHeight: record.inGroup ? 40 : 50
+            Layout.preferredWidth: record.inGroup ? Theme.thumbSmallWidth : Theme.thumbLargeWidth
+            Layout.preferredHeight: record.inGroup ? Theme.thumbSmallHeight : Theme.thumbLargeHeight
             source: record.thumbnail
             kind: record.kind
-            label: record.format
-            opacity: record.missing ? 0.5 : 1
+            duration: record.durationText
+            playable: !record.missing && record.kind !== "photo"
+            onPlayRequested: record.playRequested(record.path, record.groupKey)
+            // Faded, though not so far that the white length chip on it drops below 4.5:1.
+            opacity: record.missing ? 0.75 : 1
 
             SelectMark {
                 checked: record.selected
@@ -88,7 +98,9 @@ Rectangle {
             }
         }
         ColumnLayout {
+            id: texts
             Layout.fillWidth: true
+            Layout.alignment: Qt.AlignVCenter
             spacing: 3
             Text {
                 textFormat: Text.PlainText
@@ -98,29 +110,38 @@ Rectangle {
                 font.pixelSize: Theme.fontBody
                 font.weight: record.inGroup ? Font.Normal : Font.DemiBold
                 color: record.missing ? Theme.textMuted : Theme.text
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
                 elide: Text.ElideRight
+                ToolTip.visible: titleHover.hovered && truncated
+                ToolTip.text: record.title
+                ToolTip.delay: 700
+                HoverHandler { id: titleHover }
             }
-            Text {
-                textFormat: Text.PlainText
+            RowLayout {
                 Layout.fillWidth: true
-                text: record.missing ? "Moved or deleted: " + record.fileName
-                    : [record.inGroup ? "" : record.uploader, record.inGroup ? "" : record.site, record.qualityText,
-                       record.durationText, record.sizeText, record.inGroup ? "" : record.dateText]
-                      .filter(part => part.length > 0).join("  ·  ")
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontCaption
-                color: record.missing ? Theme.warning : Theme.textMuted
-                elide: Text.ElideRight
+                spacing: Theme.spaceSm
+                // The file's facts with their icons (format, length, size, CC, lyrics), then who and when.
+                FactsRow {
+                    visible: !record.missing && record.facts.length > 0
+                    facts: record.facts
+                }
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    text: record.missing ? "Moved or deleted: " + record.fileName
+                        : [record.facts.length > 0 ? "" : record.sizeText,
+                           record.inGroup ? "" : record.uploader, record.inGroup ? "" : record.site,
+                           record.inGroup ? "" : record.dateText]
+                          .filter(part => part.length > 0).join("  ·  ")
+                    font.family: Theme.fontFamilySmall
+                    font.pixelSize: Theme.fontCaption
+                    color: record.missing ? Theme.warning : Theme.textMuted
+                    elide: Text.ElideRight
+                    leftPadding: !record.missing && record.facts.length > 0 ? Theme.spaceXs : 0
+                }
             }
-        }
-        AppButton {
-            visible: !record.missing
-            kind: "ghost"
-            compact: true
-            iconName: record.kind === "photo" ? "photo" : "play"
-            toolTipText: record.kind === "photo" ? "View (Enter)"
-                : record.inGroup ? "Play from here (Enter)" : "Play here (Enter)"
-            onClicked: record.playRequested(record.path, record.groupKey)
         }
         AppButton {
             visible: !record.missing

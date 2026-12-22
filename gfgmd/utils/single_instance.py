@@ -25,7 +25,7 @@ from typing import Any
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
-from gfgmd.utils.launch import APP_PREFIX, LaunchRequest, own_sid, pipe_name, pipe_server_sid
+from gfgmd.utils.launch import APP_PREFIX, LaunchRequest, own_sid, pipe_connected, pipe_name, pipe_server_sid
 from gfgmd.utils.logging import write_log
 
 # Inno Setup's AppMutex waits while either exists, so the installers never replace a running copy.
@@ -163,6 +163,10 @@ class SingleInstance(QObject):
         """Stop listening for later launches (on exit)."""
         if self._server is not None:
             self._server.close()
+            # A sender still connected is hung up on now: its socket would otherwise report that
+            # while it is being destroyed with the window, which can crash the process.
+            for sock in self._server.findChildren(QLocalSocket):
+                sock.abort()
             self._server = None
 
     # ── Sending (a later launch) ─────────────────────────────────────────────
@@ -225,10 +229,13 @@ class SingleInstance(QObject):
             write_log(f"Could not read a message from another launch of the app: {error}", "critical")
             sock.disconnectFromServer()
             return
-        sock.write(_ACK)
-        if not sock.waitForBytesWritten(_ACK_WRITE_MS):
+        # Asked before answering: a sender hangs up as soon as it has the answer, and the wait below
+        # then fails just as it does for one that had stopped waiting, whose request must be dropped.
+        if not pipe_connected(int(sock.socketDescriptor())):
             write_log("A later launch of the app stopped waiting and opened its own window", "general")
             return
+        sock.write(_ACK)
+        sock.waitForBytesWritten(_ACK_WRITE_MS)
         if self._attached:
             self._deliver(request)
         else:

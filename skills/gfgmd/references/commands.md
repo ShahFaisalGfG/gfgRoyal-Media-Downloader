@@ -17,6 +17,7 @@ gfgmd skill {install,uninstall,path,show} [options]
 | `--max-attempts N` | `0` | Attempts before giving up on temporary failures; `0` keeps trying |
 | `--retry-delay SECONDS` | `10` | First wait between attempts; it doubles up to five minutes |
 | `-c`, `--concurrent-fragments N` | `8` | Parts of a video downloaded at once, 1 to 16 |
+| `--full-speed` | | Use every processor thread, and let videos downloading side by side (`--videos-at-once`) join and convert their files at the same time. By default one thread stays free for Windows and the files are finished one at a time, to keep the PC responsive |
 | `--cookies FILE` | | A `cookies.txt` sign-in file exported from a browser |
 | `--cookies-from-browser BROWSER[:PROFILE]` | | Read the sign-in from a browser, such as `firefox` |
 | `-v`, `--verbose` | | Also report the download tools' warnings and their own error text |
@@ -60,8 +61,9 @@ gfgmd skill {install,uninstall,path,show} [options]
 |---|---|
 | `--whole-playlist` | For a link to a video inside a playlist (`watch?v=...&list=...`), download the whole playlist; without it only that video downloads |
 | `--items SPEC` | Which playlist or channel videos, by number, such as `1:5,8`; with a link to a video inside a playlist it means the playlist |
+| `--videos-at-once N` | For a playlist or channel, how many of its videos download side by side, 1 to 4 (default 1, one after another); each run takes every Nth video |
 | `--section START-END` | Only this part of the video, such as `1:30-4:05`; `2:00-` runs to the end. The file name carries the times |
-| `--exact-cut` | Cut `--section` at the exact times, converting the part again (slower); without it the part starts at the nearest keyframe |
+| `--exact-cut` | Cut `--section` at the exact times, converting the part again (slower; a video converts on an NVIDIA, AMD, or Intel graphics card when one works, else on the processor); without it the part starts at the nearest keyframe |
 | `--live-from-start` | Record a live stream from its beginning |
 | `--wait-for-video` | Wait for a scheduled stream or premiere to begin |
 | `--strict` | Exit with status 1 when any video couldn't be downloaded (private, removed, ...) |

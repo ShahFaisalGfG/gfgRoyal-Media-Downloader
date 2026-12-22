@@ -14,6 +14,7 @@ from gfgmd.core.command import (
     download_command,
     escape_template,
     format_selector,
+    list_command,
     print_arg,
 )
 from gfgmd.core.options import DownloadOptions
@@ -321,3 +322,9 @@ def test_songs_leave_out_what_the_title_says_about_the_video(title: str, song: s
                                                                               Path("C:/D/j"), Path("C:/D/c")))
     at = command.index("--extract-audio")
     assert command[at:at + 7][3:6] == ["--replace-in-metadata", "title", MUSIC_TITLE_NOISE]
+
+
+def test_a_list_is_read_up_to_a_limit(tmp_path: Path) -> None:
+    command = list_command(URL, TOOLS, tmp_path, limit=50)
+    assert command[command.index("--playlist-items") + 1] == "1:50" and command[-2:] == ["--", URL]
+    assert "--playlist-items" not in list_command(URL, TOOLS, tmp_path)

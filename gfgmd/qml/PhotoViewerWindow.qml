@@ -135,7 +135,7 @@ AppWindow {
         z: 200
         focus: true
 
-        Rectangle { anchors.fill: parent; color: "#000000" }
+        Rectangle { anchors.fill: parent; color: Theme.videoBackdrop }
 
         // The picture, centred and moved by `pan` when zoomed past the stage.
         Item {
@@ -214,10 +214,11 @@ AppWindow {
             }
         }
 
-        BusyIndicator {
+        Spinner {
             anchors.centerIn: parent
             running: viewer.picture.status === Image.Loading
-            visible: running
+            size: 32
+            color: "white"
         }
 
         ColumnLayout {
@@ -262,9 +263,9 @@ AppWindow {
             visible: viewer.controlsShown || opacity > 0
             Behavior on opacity { NumberAnimation { duration: Theme.motionMedium } }
             gradient: Gradient {
-                GradientStop { position: 0.0; color: "#00000000" }
-                GradientStop { position: 0.35; color: "#99000000" }
-                GradientStop { position: 1.0; color: "#cc000000" }
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 0.35; color: Theme.scrimTop }
+                GradientStop { position: 1.0; color: Theme.scrimBottom }
             }
             HoverHandler { id: controlsHover }
 
@@ -305,10 +306,14 @@ AppWindow {
                         focusPolicy: Qt.NoFocus
                         Accessible.role: Accessible.Button
                         Accessible.name: "Picture " + (tile.index + 1) + " of " + playerController.photoCount
+                        ToolTip.visible: tile.hovered
+                        ToolTip.text: tile.shown ? "Picture " + (tile.index + 1) + " of " + playerController.photoCount
+                            : "Show picture " + (tile.index + 1) + " of " + playerController.photoCount
+                        ToolTip.delay: 600
                         onClicked: { playerController.showPhoto(tile.index); viewer.showControls() }
                         background: Rectangle {
                             radius: Theme.radius
-                            color: "#33ffffff"
+                            color: Theme.overlayChecked
                             border.width: tile.shown ? 2 : tile.hovered ? 1 : 0
                             border.color: tile.shown ? Theme.overlayAccent : Theme.overlayText
                             Behavior on border.width { NumberAnimation { duration: Theme.motionFast } }
@@ -343,7 +348,7 @@ AppWindow {
                         textFormat: Text.PlainText
                         visible: viewer.many
                         text: (playerController.photoIndex + 1) + " of " + playerController.photoCount
-                        font.family: Theme.fontFamily
+                        font.family: Theme.fontFamilySmall
                         font.pixelSize: Theme.fontCaption
                         color: Theme.overlayText
                         leftPadding: Theme.spaceSm
@@ -354,7 +359,7 @@ AppWindow {
                         Layout.fillWidth: true
                         text: viewer.full ? viewer.title : ""
                         elide: Text.ElideRight
-                        font.family: Theme.fontFamily
+                        font.family: Theme.fontFamilySmall
                         font.pixelSize: Theme.fontCaption
                         color: Theme.overlayText
                     }

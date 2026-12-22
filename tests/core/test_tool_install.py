@@ -82,8 +82,10 @@ def sha(data: bytes) -> str:
 
 @pytest.fixture(autouse=True)
 def runs_anywhere(monkeypatch):
-    """Treat every unpacked program as working (the test zips hold placeholder bytes, not programs)."""
-    monkeypatch.setattr(tool_install, "tool_version", lambda name, path: "9.9.9")
+    """Treat every unpacked program as working (the test zips hold placeholder bytes, not programs), and
+    leave no pause between a slow first start's tries."""
+    monkeypatch.setattr(tool_install, "version_check", lambda name, path, timeout: ("9.9.9", ""))
+    monkeypatch.setattr(tool_install, "FIRST_START_PAUSE_S", 0)
 
 
 def package() -> Package:
@@ -293,20 +295,49 @@ def test_cancel_stops_the_download(tmp_path: Path) -> None:
         download(BASE + "pkg.zip", tmp_path / "pkg.zip", sha(b"x"), cancel=stop, opener=Server({"pkg.zip": b"x"}))
 
 
-def test_a_program_that_doesnt_run_names_its_package(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr(tool_install, "tool_version", lambda name, path: "")
+def test_a_program_that_doesnt_run_names_its_package_and_why(tmp_path: Path, monkeypatch) -> None:
+    tries: list[float] = []
+    monkeypatch.setattr(tool_install, "version_check",
+                        lambda name, path, timeout: tries.append(timeout) or ("", "it didn't answer within 120 s"))
     bundle = make_zip({"deno.exe": b"blocked"})
     server = Server({"SUMS": f"{sha(bundle)}  deno-win.zip\n".encode(), "deno-win.zip": bundle})
     with pytest.raises(ToolStartError) as raised:
         install(package(), tmp_path / "tools", opener=server)
-    assert raised.value.label == "Deno"
+    assert raised.value.label == "Deno" and "didn't answer within 120 s" in str(raised.value)
+    assert tries == [tool_install.FIRST_START_TIMEOUT_S] * tool_install.FIRST_START_TRIES
+
+
+def test_a_slow_or_busy_first_start_gets_more_tries(tmp_path: Path, monkeypatch) -> None:
+    """A program just written can be held by the antivirus, or take long to unpack the first time
+    (spotDL on a slower PC): it gets a long wait and a few tries before the install gives up."""
+    answers = [("", "it didn't start ([WinError 32] the file is in use)"), ("", "it didn't answer within 120 s"),
+               ("4.6.0", "")]
+    monkeypatch.setattr(tool_install, "version_check", lambda name, path, timeout: answers.pop(0))
+    bundle = make_zip({"deno.exe": b"slow"})
+    server = Server({"SUMS": f"{sha(bundle)}  deno-win.zip\n".encode(), "deno-win.zip": bundle})
+    assert install(package(), tmp_path / "tools", opener=server)["deno"]["version"] == "4.6.0"
+    assert answers == []
+
+
+def test_a_version_check_says_why_it_failed(monkeypatch) -> None:
+    import subprocess
+    import sys
+    from gfgmd.core import tools
+    assert tools.version_check("yt-dlp", sys.executable)[0].startswith("Python")  # any program's --version
+    assert tools.version_check("yt-dlp", str(Path(sys.executable).with_name("none.exe")))[1].startswith("it didn't start")
+
+    def too_slow(*_args, **kwargs):
+        raise subprocess.TimeoutExpired("spotdl.exe", kwargs["timeout"])
+
+    monkeypatch.setattr(tools.subprocess, "run", too_slow)
+    assert tools.version_check("spotdl", "spotdl.exe", 120) == ("", "it didn't answer within 120 s")
 
 
 def test_install_starts_each_program_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The check that a program works also reads its version for the manifest (gallery-dl and spotDL
     unpack themselves on every start, so each extra start costs seconds)."""
     started: list[str] = []
-    monkeypatch.setattr(tool_install, "tool_version", lambda name, path: started.append(path) or "2.9.8")
+    monkeypatch.setattr(tool_install, "version_check", lambda name, path, timeout: (started.append(path) or "2.9.8", ""))
     bundle = make_zip({"deno.exe": b"one"})
     server = Server({"SUMS": f"{sha(bundle)}  deno-win.zip\n".encode(), "deno-win.zip": bundle})
     entries = install(package(), tmp_path / "tools", opener=server)
@@ -321,6 +352,22 @@ def test_install_reports_its_steps_in_plain_words(tmp_path: Path) -> None:
     install(package(), tmp_path / "tools", progress=lambda stage, done, total: stages.append(stage), opener=server)
     assert list(dict.fromkeys(stages)) == ["Looking for the newest version", "Downloading", "Unpacking",
                                            "Checking that it works", "Done"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="looks for .exe files")
+def test_path_is_searched_once_per_program_in_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first folder with a program wins, and only the programs asked for are looked for, as .exe."""
+    first, second = tmp_path / "first", tmp_path / "second"
+    for folder, files in ((first, ["deno.exe", "ffmpeg.bat"]), (second, ["deno.exe", "ffmpeg.exe", "yt-dlp.exe"])):
+        folder.mkdir()
+        for file in files:
+            (folder / file).write_bytes(b"")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(first), str(second), str(first)]))
+    assert path_tools(["deno", "ffmpeg"]) == {"deno": str(first / "deno.exe"), "ffmpeg": str(second / "ffmpeg.exe")}
+    looked: list[str] = []
+    monkeypatch.setattr(os.path, "isfile", lambda path: bool(looked.append(path)))
+    path_tools(["ffprobe"])
+    assert len(looked) == 2  # a folder listed twice is searched once, and no other ending is tried
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows looks in the current folder for programs")

@@ -93,12 +93,7 @@ Rectangle {
             Layout.fillWidth: true
             visible: results._empty
             spacing: Theme.spaceSm
-            BusyIndicator {
-                visible: searchController.busy
-                running: visible
-                implicitWidth: 24
-                implicitHeight: 24
-            }
+            Spinner { running: searchController.busy }
             Text {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
@@ -127,7 +122,7 @@ Rectangle {
             activeFocusOnTab: true
             currentIndex: 0
             highlightMoveDuration: 0
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: AppScrollBar {}
             Accessible.role: Accessible.List
             Accessible.name: searchController.music ? "Songs found" : "Videos found"
 
@@ -152,16 +147,20 @@ Rectangle {
                 required property bool checked
                 required property bool live
 
-                width: ListView.view.width - Theme.spaceSm
+                width: ListView.view.width - Theme.scrollLane
                 height: 66
-                radius: Theme.radius
-                color: rowHover.hovered || row.ListView.isCurrentItem && list.activeFocus ? Theme.surfaceHover : "transparent"
-                Behavior on color { ColorAnimation { duration: Theme.motionFast } }
+                color: "transparent"
                 Accessible.role: Accessible.ListItem
                 Accessible.name: row.title + (row.detail ? ", " + row.detail : "") + (row.checked ? ", ticked" : "")
                 Accessible.selected: row.checked
 
                 HoverHandler { id: rowHover }
+                RowBackground {
+                    anchors.fill: parent
+                    hovered: rowHover.hovered
+                    focused: row.ListView.isCurrentItem && list.activeFocus
+                    selected: row.checked
+                }
                 TapHandler {
                     onTapped: list.currentIndex = row.index
                     onDoubleTapped: results.downloadRequested([row.url])
@@ -206,7 +205,7 @@ Rectangle {
                             Layout.fillWidth: true
                             visible: text.length > 0
                             text: row.detail
-                            font.family: Theme.fontFamily
+                            font.family: Theme.fontFamilySmall
                             font.pixelSize: Theme.fontCaption
                             color: Theme.textMuted
                             elide: Text.ElideRight
@@ -234,12 +233,9 @@ Rectangle {
                     text: "More results"
                     onClicked: searchController.more()
                 }
-                BusyIndicator {
+                Spinner {
                     anchors.centerIn: parent
-                    visible: searchController.busy && !results._empty
-                    running: visible
-                    implicitWidth: 24
-                    implicitHeight: 24
+                    running: searchController.busy && !results._empty
                 }
             }
         }

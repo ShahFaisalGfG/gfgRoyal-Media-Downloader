@@ -15,9 +15,10 @@ Rectangle {
     // Only the extras are missing: the app is ready, so the card offers them and can be put off.
     readonly property bool extrasOnly: toolsController.ready
 
+    // An InfoBar, as Windows 11 draws an offer: a quiet card with its icon on an accent circle.
     implicitHeight: column.implicitHeight + 2 * Theme.spaceLg
     radius: Theme.radiusLarge
-    color: Theme.accentSoft
+    color: Theme.surface
     border.width: 1
     border.color: Theme.border
 
@@ -29,14 +30,14 @@ Rectangle {
 
         RowLayout {
             spacing: Theme.spaceSm
-            Icon { name: "download"; size: Theme.iconLg; color: Theme.accent }
+            SeverityIcon { name: "download" }
             Text {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: toolsController.busy ? "Getting the download tools..."
                     : card.extrasOnly ? toolsController.extrasTitle : "Get the download tools"
                 font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSubtitle
+                font.pixelSize: Theme.fontBody
                 font.weight: Font.DemiBold
                 color: Theme.text
             }
@@ -45,9 +46,8 @@ Rectangle {
             textFormat: Text.PlainText
             Layout.fillWidth: true
             text: card.extrasOnly ? toolsController.extrasOffer
-                : "The app needs a few free download tools (" + toolsController.downloadSize + "). They come "
-                  + "from their official sources, are checked for safety, and stay up to date on their own."
-                  + (toolsController.partlyMissing ? " Some of them are missing or damaged." : "")
+                : (toolsController.partlyMissing ? "Some are missing or damaged. " : "")
+                  + "Free programs from their official sources, " + toolsController.downloadSize + "."
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontBody
             color: Theme.textMuted
@@ -67,7 +67,7 @@ Rectangle {
             Layout.fillWidth: true
             visible: text.length > 0
             text: toolsController.stage
-            font.family: Theme.fontFamily
+            font.family: Theme.fontFamilySmall
             font.pixelSize: Theme.fontCaption
             color: Theme.textMuted
             elide: Text.ElideRight
@@ -105,7 +105,7 @@ Rectangle {
                 visible: card.extrasOnly && !toolsController.busy
                 kind: "ghost"
                 text: "Not now"
-                toolTipText: "Preferences > Tools can get them later"
+                toolTipText: "Later, in Preferences > Tools"
                 onClicked: toolsController.extrasLater()
             }
         }

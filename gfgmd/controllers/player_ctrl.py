@@ -255,6 +255,20 @@ class PlayerController(QObject):
     def speeds(self) -> list[float]:
         return list(SPEEDS)
 
+    @Slot(float)
+    def nudgeVolume(self, step: float) -> None:
+        """Turn the volume up or down by `step` (both players' Up and Down keys); turning it up unmutes."""
+        self.setVolume(float(self.property("volume")) + step)
+        if step > 0 and self.property("muted"):
+            self.setMuted(False)
+
+    @Slot(int)
+    def stepSpeed(self, steps: int) -> None:
+        """Move the speed to the next choice up or down (both players' [ and ] keys)."""
+        speed = float(self.property("speed"))
+        place = SPEEDS.index(speed) if speed in SPEEDS else SPEEDS.index(1.0)
+        self.setSpeed(SPEEDS[max(0, min(len(SPEEDS) - 1, place + steps))])
+
     @Property(str, notify=prefsChanged)
     def repeat(self) -> str:
         mode = str(self._pref("repeat", "off"))

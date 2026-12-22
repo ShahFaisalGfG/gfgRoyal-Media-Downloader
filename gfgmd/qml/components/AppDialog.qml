@@ -9,7 +9,9 @@ import QtQuick.Templates as T
 // AppWindow's; this one dims the window with Theme.scrim in both themes, and a border keeps the
 // dialog's edge visible against the dimmed dark theme. `defaultButton` (a standard button such
 // as Dialog.Close) is drawn as the primary button, takes focus on open, and is pressed by
-// Return or Enter unless another button has focus; leave it unset where no choice is safe.
+// Return or Enter unless another button has focus; leave it unset where no choice is safe. As
+// Windows 11's ContentDialog, its standard buttons sit on a band of the window's background along
+// its foot.
 Dialog {
     id: dialog
 
@@ -20,6 +22,14 @@ Dialog {
     modal: true
     focus: true
     anchors.centerIn: parent
+    // Fades in rising to its size, and fades out (still while motion is off).
+    enter: Transition {
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motionMedium; easing.type: Theme.easeOut }
+        NumberAnimation { property: "scale"; from: 0.97; to: 1; duration: Theme.motionMedium; easing.type: Theme.easeOut }
+    }
+    exit: Transition {
+        NumberAnimation { property: "opacity"; to: 0; duration: Theme.motionFast; easing.type: Theme.easeOut }
+    }
 
     onOpened: if (dialog._defaultItem) dialog._defaultItem.forceActiveFocus()
 
@@ -48,8 +58,8 @@ Dialog {
         leftPadding: Theme.spaceXl
         rightPadding: Theme.spaceXl
         topPadding: Theme.spaceXl
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.fontSubtitle
+        font.family: Theme.fontFamilyDisplay
+        font.pixelSize: Theme.fontTitle
         font.weight: Font.DemiBold
         color: Theme.text
         elide: Text.ElideRight
@@ -65,9 +75,14 @@ Dialog {
         spacing: Theme.spaceSm
         leftPadding: Theme.spaceXl
         rightPadding: Theme.spaceXl
-        topPadding: 0
+        topPadding: Theme.spaceXl
         bottomPadding: Theme.spaceXl
-        background: null
+        background: Rectangle {
+            color: Theme.background
+            bottomLeftRadius: Theme.radiusLarge
+            bottomRightRadius: Theme.radiusLarge
+            Rectangle { width: parent.width; height: 1; color: Theme.border }
+        }
         delegate: AppButton {
             id: footerButton
             kind: footerButton === dialog._defaultItem ? "primary" : "secondary"

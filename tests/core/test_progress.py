@@ -97,6 +97,43 @@ def test_a_part_without_a_listed_size_uses_the_running_estimate() -> None:
     assert bare.snapshot().item_fraction == 0.25
 
 
+def test_the_total_steps_instead_of_wandering_while_a_pieced_stream_is_estimated() -> None:
+    """yt-dlp's running estimate for a stream that comes in pieces changes with each piece. An exact size
+    holds; a bitrate guess (filesize_approx) gives way to the estimate only once it is more than 10% off,
+    and the total is marked as approximate until every part's size is exact."""
+    tracker = ProgressTracker()
+    tracker.feed("out", '@@gfgr:item {"id":"aaaaaaaaaaa","title":"Film"}')
+    tracker.feed("out", '@@gfgr:parts [{"format_id":"401","filesize_approx":1000000},{"format_id":"251","filesize":200000}]')
+
+    def piece(done: int, estimate: int) -> int:
+        tracker.feed("out", "@@gfgr:dl " + json.dumps({
+            "p": {"status": "downloading", "downloaded_bytes": done, "total_bytes_estimate": estimate,
+                  "fragment_index": 3, "fragment_count": 40},
+            "i": {"format_id": "401"}}))
+        return tracker.snapshot().total
+
+    assert piece(100000, 1050000) == 1200000  # within 10% of the listed guess: it holds
+    assert tracker.snapshot().size_approx
+    assert piece(200000, 1400000) == 1600000  # far off: the estimate takes over
+    assert piece(300000, 1450000) == 1600000  # and holds while it moves a little
+    tracker.feed("out", '@@gfgr:dl {"p":{"status":"downloading","downloaded_bytes":500000,"total_bytes":1100000},'
+                        '"i":{"format_id":"401"}}')
+    snap = tracker.snapshot()
+    assert snap.total == 1300000 and not snap.size_approx  # an exact size replaces any guess
+    assert piece(600000, 2000000) == 1300000  # and no estimate replaces it
+
+
+def test_an_exact_listed_size_holds_against_estimates() -> None:
+    """A part the format list gives an exact size for keeps it, whatever yt-dlp estimates."""
+    tracker = ProgressTracker()
+    tracker.feed("out", '@@gfgr:item {"id":"v","title":"Clip"}')
+    tracker.feed("out", '@@gfgr:parts [{"format_id":"18","filesize":500000}]')
+    tracker.feed("out", '@@gfgr:dl {"p":{"status":"downloading","downloaded_bytes":1000,"total_bytes_estimate":900000},'
+                        '"i":{"format_id":"18"}}')
+    snap = tracker.snapshot()
+    assert snap.total == 500000 and not snap.size_approx
+
+
 def test_playlist_position_and_archive_skips() -> None:
     """Count items from yt-dlp's position lines, including ones the archive skips."""
     tracker = ProgressTracker()

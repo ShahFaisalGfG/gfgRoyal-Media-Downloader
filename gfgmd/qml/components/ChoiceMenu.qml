@@ -34,6 +34,14 @@ Popup {
     modal: false
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    // Fades and grows in a touch, as AppMenu does (still while motion is off).
+    enter: Transition {
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motionFast; easing.type: Theme.easeOut }
+        NumberAnimation { property: "scale"; from: 0.96; to: 1; duration: Theme.motionMedium; easing.type: Theme.easeOut }
+    }
+    exit: Transition {
+        NumberAnimation { property: "opacity"; to: 0; duration: Theme.motionFast; easing.type: Theme.easeOut }
+    }
 
     background: Rectangle {
         radius: Theme.radiusLarge
@@ -51,7 +59,7 @@ Popup {
             Layout.margins: Theme.spaceSm
             visible: menu.title.length > 0
             text: menu.title
-            font.family: Theme.fontFamily
+            font.family: Theme.fontFamilySmall
             font.pixelSize: Theme.fontCaption
             font.weight: Font.DemiBold
             color: Theme.textMuted
@@ -60,22 +68,32 @@ Popup {
         ListView {
             id: list
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(menu.choices.length * 36, 320)
+            Layout.preferredHeight: Math.min(menu.choices.length * (Theme.controlHeight - 2), 320)
             clip: true
             model: menu.choices
             currentIndex: menu.current
             keyNavigationEnabled: true
             focus: true
             boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: AppScrollBar { id: choiceBar }
 
+            // Rows as AppMenuItem draws them: one height, radius, and hover across the app's menus.
             delegate: ItemDelegate {
                 id: choice
                 required property var modelData
                 required property int index
-                width: list.width
-                height: 36
+                width: list.width - choiceBar.lane
+                height: Theme.controlHeight - 2
                 highlighted: ListView.isCurrentItem
+                leftPadding: Theme.spaceSm
+                rightPadding: Theme.spaceSm
+                topPadding: 0
+                bottomPadding: 0
+                background: Rectangle {
+                    radius: Theme.radius
+                    color: choice.hovered || choice.highlighted ? Theme.surfaceHover : Qt.alpha(Theme.surfaceHover, 0)
+                    Behavior on color { ColorAnimation { duration: Theme.motionFast; easing.type: Theme.easeOut } }
+                }
                 Accessible.role: Accessible.RadioButton
                 Accessible.name: String(choice.modelData)
                 Accessible.checked: choice.index === menu.current

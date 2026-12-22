@@ -2,7 +2,7 @@
 #
 # Google and other sites refuse sign-ins inside embedded browser frameworks, and browsers protect
 # their everyday profile's cookies from other programs. So the app opens one of the user's installed
-# browsers (their Windows default when it can) on a dedicated profile kept in the app's data folder,
+# browsers (Google Chrome, else their Windows default) on a dedicated profile kept in the app's data folder,
 # with no remote control attached while the user signs in: to the site it is a normal browser.
 # Chromium browsers (Edge, Chrome, Brave, Vivaldi) open as a plain app window with no tabs or address
 # bar. When the user clicks Done in the app (or closes the window), the app closes the browser
@@ -38,12 +38,17 @@ if sys.platform == "win32":
 
 # (key, label, exe, folders under Program Files or LocalAppData, engine, Windows ProgId prefixes)
 _BROWSERS = (
-    ("edge", "Microsoft Edge", "msedge.exe", (r"Microsoft\Edge\Application",), "chromium", ("MSEdgeHTM",)),
     ("chrome", "Google Chrome", "chrome.exe", (r"Google\Chrome\Application",), "chromium", ("ChromeHTML",)),
+    ("edge", "Microsoft Edge", "msedge.exe", (r"Microsoft\Edge\Application",), "chromium", ("MSEdgeHTM",)),
     ("brave", "Brave", "brave.exe", (r"BraveSoftware\Brave-Browser\Application",), "chromium", ("BraveHTML",)),
     ("vivaldi", "Vivaldi", "vivaldi.exe", (r"Vivaldi\Application",), "chromium", ("VivaldiHTM",)),
     ("firefox", "Mozilla Firefox", "firefox.exe", (r"Mozilla Firefox",), "firefox", ("FirefoxURL", "FirefoxHTML")),
 )
+# Offered first whenever it is installed: its sign-ins save reliably, while on some PCs a sign-in made
+# in Edge wasn't there when the app read the profile.
+FIRST_CHOICE = "chrome"
+# Seconds a sign-in browser gets to close and save its cookies before it is ended.
+CLOSE_TIMEOUT_S = 15.0
 _COMMON_FLAGS = ("--no-first-run", "--no-default-browser-check", "--disable-sync")
 # A sign-in page fits comfortably in this window.
 _WINDOW_SIZE = "--window-size=520,760"
@@ -74,14 +79,14 @@ class Browser:
 
 
 def find_browsers() -> list[Browser]:
-    """Installed browsers that support a separate profile: the Windows default first, then Edge first."""
+    """Installed browsers that support a separate profile: Chrome first, then the Windows default, then the rest."""
     found: list[Browser] = []
     for key, label, exe, folders, engine, _prog_ids in _BROWSERS:
         path = _app_path(exe) or _known_path(folders, exe)
         if path:
             found.append(Browser(key, label, path, engine))
     default = default_browser_key()
-    return sorted(found, key=lambda browser: browser.key != default)
+    return sorted(found, key=lambda browser: (browser.key != FIRST_CHOICE, browser.key != default))
 
 
 def default_browser_key() -> str:
@@ -157,19 +162,24 @@ def window_open(process: subprocess.Popen[bytes], browser: Browser, profile: Pat
     return browser.engine == "chromium" and (profile / "lockfile").exists()
 
 
-def close_window(process: subprocess.Popen[bytes], browser: Browser, profile: Path, timeout: float = 15.0) -> None:
+def close_window(process: subprocess.Popen[bytes], browser: Browser, profile: Path,
+                 timeout: float = CLOSE_TIMEOUT_S) -> bool:
     """Ask the sign-in browser to close its windows, as clicking X would, so it saves its cookies.
 
-    A browser still running after `timeout` seconds is ended; its newest cookies may then be missing.
+    Returns False when the browser was still running after `timeout` seconds and had to be ended;
+    its newest cookies may then be missing.
     """
     if process.poll() is None:
         _post_close(process.pid)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline and window_open(process, browser, profile):
         time.sleep(0.2)
+    if not window_open(process, browser, profile):
+        return True
     if process.poll() is None:
         process.kill()
         process.wait(timeout=5)
+    return False
 
 
 def _post_close(pid: int) -> None:

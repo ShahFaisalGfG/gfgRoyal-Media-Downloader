@@ -2,7 +2,8 @@
 #
 # Each link read is a _Read: YouTube's quick title and thumbnail (oEmbed, about a second), then
 # yt-dlp's details (several seconds), or gallery-dl's list of pictures for a picture link and for a
-# post with pictures only. A playlist's or channel's videos arrive page by page. Reading
+# post with pictures only. A playlist's or channel's videos arrive page by page, and the details of
+# videos a list names by link only follow in the background (core.describe). Reading
 # starts when a link is pasted (prefetch), and finished reads are kept for a while, so opening
 # Download options is often instant. The panel shows one read at a time; a read that finishes after
 # another link was opened only fills the cache.
@@ -12,6 +13,8 @@ from __future__ import annotations
 import re
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -23,6 +26,7 @@ from gfgmd.config.defaults import FormatDefaults
 from gfgmd.core.analyze import Analysis, AnalyzeError, Entry, analyze, analyze_list, entry_from, items_spec
 from gfgmd.core.archive import archive_path, read_archive_ids
 from gfgmd.core.command import Auth
+from gfgmd.core.describe import Details, describe, shared_uploader, unnamed, with_details
 from gfgmd.core.errors import Failure
 from gfgmd.core.gallery import LIST_LIMIT, GallerySpec, list_pictures, photos_only
 from gfgmd.core.options import DownloadOptions
@@ -32,7 +36,8 @@ from gfgmd.core.schedule import live_launch_time
 from gfgmd.core.secret_store import SecretError
 from gfgmd.core.sites import site_by_key
 from gfgmd.core.spotify import EMBED_LIMIT, SpotifyError, read_page, to_analysis
-from gfgmd.core.sources import Source, canonical_url, single_video, source_from_url, video_link
+from gfgmd.core.sources import MIX_LIMIT, Source, canonical_url, is_mix, single_video, source_from_url, video_link
+from gfgmd.core.youtube import Fetch as YouTubeFetch, page_video_id, read_list, read_video
 from gfgmd.controllers.queue_ctrl import QueueController, base_options, with_network
 from gfgmd.models.entry_model import EntryModel
 from gfgmd.services.context import VAULT_METHODS, AppContext
@@ -45,7 +50,7 @@ from gfgmd.utils.settings import load_settings
 
 # What reading a link says when it failed for a reason the app doesn't recognize.
 _UNREADABLE = "This link couldn't be read. Check that it opens in your browser, then try again."
-_NO_TOOLS = "The download tools aren't installed yet. Click Update tools."
+_NO_TOOLS = "The download tools aren't installed yet. Click Download tools."
 # Sites whose lists are songs, not videos (for "19 songs").
 _MUSIC_SITES = ("soundcloud.com", "bandcamp.com", "mixcloud.com", "audiomack.com", "jiosaavn.com", "deezer.com")
 _PAGE = re.compile(r"Downloading (?:API JSON )?page (\d+)", re.IGNORECASE)
@@ -65,6 +70,8 @@ class _Read:
     stop: threading.Event = field(default_factory=threading.Event)
     finished_at: float = 0.0
     quick: QuickInfo | None = None
+    # A YouTube video's qualities and sizes from its page, shown until yt-dlp's read is in.
+    preview: Analysis | None = None
     result: Analysis | None = None
     archived: set[str] = field(default_factory=set)
     error: str = ""
@@ -73,6 +80,11 @@ class _Read:
     # Videos read so far (the worker adds them; the GUI shows them), and whether one is itself a list.
     entries: list[Entry] = field(default_factory=list)
     containers: bool = False
+    # The details of videos the list named by link only (see core.describe): found on the pool and not
+    # shown yet, every one found so far, and whether more are being read.
+    found: list[Details] = field(default_factory=list)
+    described: dict[str, Details] = field(default_factory=dict)
+    describing: bool = False
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     @property
@@ -89,15 +101,19 @@ class AnalyzeController(QObject):
     notice = Signal(str)
 
     def __init__(self, context: AppContext, queue: QueueController, parent: QObject | None = None,
-                 quick_fetch: Any = None) -> None:
+                 quick_fetch: Any = None, youtube_fetch: YouTubeFetch | None = None) -> None:
         super().__init__(parent)
         self._context = context
         self._queue = queue
-        # Reads in one pool and the quick titles in another, so a title never waits for a read.
+        # Reads in one pool and the quick titles in another, so a title never waits for a read; the
+        # details of lists' unnamed videos one list at a time (each runs several yt-dlp runs itself).
         self._runner = TaskRunner(2, self)
         self._quick_runner = TaskRunner(2, self)
+        self._describe_runner = TaskRunner(1, self)
         # The app reads YouTube's oEmbed page; tests pass a fake (None skips the quick title).
         self._quick_fetch = quick_fetch
+        # The same for YouTube's pages, which list a video's qualities and a playlist's videos at once.
+        self._youtube_fetch = youtube_fetch
         self._entries = EntryModel(self)
         self._reads: dict[tuple[str, int], _Read] = {}
         self._current: _Read | None = None
@@ -118,7 +134,9 @@ class AnalyzeController(QObject):
 
     @property
     def _result(self) -> Analysis | None:
-        return self._current.result if self._current else None
+        """What is known of the link: yt-dlp's read, or what a video's page says until it is in."""
+        current = self._current
+        return (current.result or current.preview) if current else None
 
     @Property(QObject, constant=True)
     def entries(self) -> EntryModel:
@@ -126,12 +144,13 @@ class AnalyzeController(QObject):
 
     @Property(bool, notify=busyChanged)
     def busy(self) -> bool:
-        return self._current is not None and not self._current.done
+        """True while the link is read and its qualities aren't known yet."""
+        return self._current is not None and not self._current.done and self._current.preview is None
 
     @Property(str, notify=statusChanged)
     def status(self) -> str:
         """What reading the link is doing, in plain words, while busy."""
-        return self._current.status if self._current is not None and not self._current.done else ""
+        return self._current.status if self._current is not None and self.busy else ""
 
     @Property(bool, notify=changed)
     def hasResult(self) -> bool:
@@ -140,12 +159,18 @@ class AnalyzeController(QObject):
         if self._links:
             return True
         current = self._current
-        return current is not None and not current.error and (current.result is not None or current.streams)
+        return current is not None and not current.error and (self._result is not None or current.streams)
 
     @Property(bool, notify=changed)
     def ready(self) -> bool:
         """True when Download can queue: everything is read (or several links are shown)."""
         return bool(self._links) or self._result is not None
+
+    @Property(bool, notify=changed)
+    def complete(self) -> bool:
+        """True once everything about the link is read: until then a YouTube video shows its qualities,
+        and its subtitles, dubbed tracks, and chapters are still to come."""
+        return bool(self._links) or (self._current is not None and self._current.result is not None)
 
     @Property(int, notify=changed)
     def linkCount(self) -> int:
@@ -195,8 +220,8 @@ class AnalyzeController(QObject):
         current = self._current
         if current is None:
             return ""
-        if current.result is not None:
-            return current.result.title
+        if self._result is not None:
+            return self._result.title
         return current.quick.title if current.quick else ""
 
     @Property(str, notify=changed)
@@ -204,8 +229,11 @@ class AnalyzeController(QObject):
         current = self._current
         if current is None:
             return ""
-        if current.result is not None and current.result.uploader:
-            return current.result.uploader
+        if self._result is not None and self._result.uploader:
+            return self._result.uploader
+        shared = shared_uploader(current.described.values())  # a list that names no uploader: its videos'
+        if shared:
+            return shared
         return current.quick.uploader if current.quick else ""
 
     @Property(str, notify=changed)
@@ -213,8 +241,10 @@ class AnalyzeController(QObject):
         current = self._current
         if current is None:
             return ""
-        if current.result is not None and current.result.thumbnail:
-            return current.result.thumbnail
+        if self._result is not None:
+            cover = _cover(self._result)
+            if cover:
+                return cover
         return current.quick.thumbnail if current.quick else ""
 
     @Property(bool, notify=changed)
@@ -287,7 +317,7 @@ class AnalyzeController(QObject):
         current = self._current
         if current is None:
             return ""
-        result = current.result
+        result = self._result
         if result is None:
             return f"{count_media(self._shown, self._media_kind())} so far" if current.streams and self._shown else ""
         parts = []
@@ -299,9 +329,9 @@ class AnalyzeController(QObject):
         elif result.duration:
             parts.append(format_duration(result.duration))
         if result.heights:
-            parts.append(f"up to {result.heights[0]}p")
+            parts.append(f"Up to {result.heights[0]}p")
         if result.size_estimate:
-            parts.append(f"about {format_bytes(result.size_estimate)}")
+            parts.append(f"About {format_bytes(result.size_estimate)}")
         return "  ·  ".join(parts)
 
     def _media_kind(self) -> str:
@@ -312,10 +342,21 @@ class AnalyzeController(QObject):
         music = host.startswith("music.") or any(host == site or host.endswith("." + site) for site in _MUSIC_SITES)
         return "audio" if music else "video"
 
-    @Property(list, constant=True)
+    @Property(list, notify=changed)
     def heightOptions(self) -> list[dict[str, Any]]:
-        """The resolution limits (a limit above what a video offers still gets its best quality)."""
-        return [{"label": label, "code": code} for label, code in FormatDefaults.HEIGHT_OPTIONS]
+        """The resolution limits; for one video, the qualities it offers with about how big each is."""
+        result = self._result
+        if result is None or not result.heights:
+            return [{"label": label, "code": code} for label, code in FormatDefaults.HEIGHT_OPTIONS]
+        rows, seen = [], set()
+        for _label, limit in FormatDefaults.HEIGHT_OPTIONS:
+            height = next((height for height in result.heights if not limit or height <= limit), 0)
+            if height and height not in seen:
+                seen.add(height)
+                size = result.height_sizes.get(height, 0)
+                rows.append({"label": (f"Best ({height}p)" if not limit else f"{height}p")
+                             + (f"  ·  {format_bytes(size)}" if size else ""), "code": limit})
+        return rows
 
     @Property(list, notify=changed)
     def subtitleTracks(self) -> list[dict[str, Any]]:
@@ -431,17 +472,27 @@ class AnalyzeController(QObject):
         streams = source.site == "youtube" and source.kind in ("playlist", "channel")
         read = _Read(key[0], source, key, streams)
         self._reads[key] = read
-        settings = load_settings()
-        kind = "audio" if settings.get("downloads", {}).get("kind") == "audio" else "video"
-        options = with_network(base_options(settings, kind), settings)
-        self._runner.start(self._work, read, tools, options,
+        self._runner.start(self._work, read, tools, _read_options(),
                            on_done=lambda outcome, r=read: self._finished(r, outcome),
                            on_error=lambda _message, r=read: self._finished(r, (None, None)))
         if self._quick_fetch is not None:
             self._quick_runner.start(quick_info, source, read.url, self._quick_fetch,
                                      on_done=lambda info, r=read: self._quick_done(r, info),
                                      on_error=lambda _message: None)
+        if self._youtube_fetch is not None and page_video_id(source):
+            self._quick_runner.start(read_video, source, _read_options(), self._youtube_fetch,
+                                     on_done=lambda preview, r=read: self._previewed(r, preview),
+                                     on_error=lambda _message: None)
         return read
+
+    def _previewed(self, read: _Read, preview: Analysis | None) -> None:
+        if preview is None or read.done:
+            return
+        read.preview = preview
+        if read is self._current:
+            self.changed.emit()
+            self.busyChanged.emit()
+            self.statusChanged.emit()
 
     def _forget_old(self) -> None:
         """Drop finished reads past their time, and the oldest beyond the limit (never the one shown)."""
@@ -460,47 +511,66 @@ class AnalyzeController(QObject):
         (Sign in, Update yt-dlp) rather than only its message.
         """
         context = self._context
-        account = context.account_for(read.source.site)
+        with self._signed_in(read.source.site, "analyze") as auth:
+            read.archived = read_archive_ids(archive_path(context.download_root(options.kind), read.source,
+                                                          options.profile))
+            pictures = GallerySpec(read.url, read.source, context.download_root("photo"),
+                                   context.cache_dir / "gallery-dl", auth, options)
+            try:
+                if read.source.site == "spotify":
+                    try:
+                        result = to_analysis(read_page(read.url))
+                    except SpotifyError as error:
+                        return None, error.failure
+                elif photos_only(read.source, read.url):
+                    result = list_pictures(pictures, tools, stop=read.stop)
+                elif (listed := self._quick_list(read, options)) is not None:
+                    result = listed
+                elif read.streams:
+                    result = analyze_list(read.url, tools, context.cache_dir, auth, options, stop=read.stop,
+                                          on_entry=lambda data: self._listed(read, data),
+                                          on_line=lambda line: self._progress_line(read, line),
+                                          limit=MIX_LIMIT if is_mix(read.source) else 0)
+                else:
+                    result = analyze(read.url, tools, context.cache_dir, auth, options,
+                                     single=not read.source.is_collection, stop=read.stop,
+                                     on_line=lambda line: self._progress_line(read, line))
+            except AnalyzeError as error:
+                site = site_by_key(read.source.site)
+                if error.failure.category.key != "no_video" or site is None or not site.photos:
+                    return None, error.failure
+                try:
+                    result = list_pictures(pictures, tools, stop=read.stop)  # a post with pictures only
+                except AnalyzeError as again:
+                    return None, again.failure
+        return result, None
+
+    def _quick_list(self, read: _Read, options: DownloadOptions) -> Analysis | None:
+        """On the pool: a YouTube playlist's videos straight from YouTube; None leaves the link to yt-dlp."""
+        if self._youtube_fetch is None:
+            return None
+        return read_list(read.source, options, self._youtube_fetch, read.stop)
+
+    @contextmanager
+    def _signed_in(self, site: str, label: str) -> Iterator[Auth | None]:
+        """The sign-in reading this site uses: the browser's, or the app's saved cookies, handed out
+        for the read and taken back after it (`label` names the hand-out's folder)."""
+        context = self._context
+        account = context.account_for(site)
         auth: Auth | None = context.browser_auth(account)
         checkout = None
         if account is not None and account["method"] in VAULT_METHODS and context.vault.exists(account["id"]):
             try:
-                checkout = context.vault.checkout(account["id"], context.site(read.source.site),
-                                                  context.run_root / f"analyze-{int(time.time() * 1000)}")
+                checkout = context.vault.checkout(account["id"], context.site(site),
+                                                  context.run_root / f"{label}-{int(time.time() * 1000)}")
                 auth = Auth(cookies_file=str(checkout.path))
             except (SecretError, OSError, TimeoutError):
                 checkout = None
-        read.archived = read_archive_ids(archive_path(context.download_root(options.kind), read.source, options.profile))
-        pictures = GallerySpec(read.url, read.source, context.download_root("photo"), context.cache_dir / "gallery-dl",
-                               auth, options)
         try:
-            if read.source.site == "spotify":
-                try:
-                    result = to_analysis(read_page(read.url))
-                except SpotifyError as error:
-                    return None, error.failure
-            elif photos_only(read.source, read.url):
-                result = list_pictures(pictures, tools, stop=read.stop)
-            elif read.streams:
-                result = analyze_list(read.url, tools, context.cache_dir, auth, options, stop=read.stop,
-                                      on_entry=lambda data: self._listed(read, data),
-                                      on_line=lambda line: self._progress_line(read, line))
-            else:
-                result = analyze(read.url, tools, context.cache_dir, auth, options,
-                                 single=not read.source.is_collection, stop=read.stop,
-                                 on_line=lambda line: self._progress_line(read, line))
-        except AnalyzeError as error:
-            site = site_by_key(read.source.site)
-            if error.failure.category.key != "no_video" or site is None or not site.photos:
-                return None, error.failure
-            try:
-                result = list_pictures(pictures, tools, stop=read.stop)  # a post with pictures only
-            except AnalyzeError as again:
-                return None, again.failure
+            yield auth
         finally:
             if checkout is not None and account is not None:
                 context.vault.checkin(account["id"], checkout)
-        return result, None
 
     @staticmethod
     def _listed(read: _Read, data: dict[str, Any]) -> None:
@@ -537,8 +607,63 @@ class AnalyzeController(QObject):
             read.action = failure.category.action if failure is not None else ""
         else:
             read.result = result
+            self._describe(read)
         if read is self._current:
             self._show(read)
+
+    # ── Videos a list names by link only ──────────────────────────────────
+
+    def _describe(self, read: _Read) -> None:
+        """Read the details of the list's videos it named by link only, a few at a time; the rows fill
+        in as they arrive (see core.describe)."""
+        result = read.result
+        if result is None or result.kind != "playlist" or read.source.site == "spotify":
+            return
+        videos = unnamed(result.entries)
+        if not videos:
+            return
+        try:
+            tools = self._context.tools()
+        except RuntimeError as error:
+            write_log(f"The list's video details can't be read: {error}", "critical")
+            return
+        read.describing = True
+        self._describe_runner.start(self._describe_work, read, videos, tools, _read_options(),
+                                    on_done=lambda _none, r=read: self._described(r),
+                                    on_error=lambda _message, r=read: self._described(r))
+
+    def _describe_work(self, read: _Read, videos: list[tuple[str, str]], tools: Any,
+                       options: DownloadOptions) -> None:
+        """On the pool: read the videos' details with the site's sign-in."""
+        with self._signed_in(read.source.site, "describe") as auth:
+            describe(videos, tools, self._context.cache_dir, lambda details: self._found(read, details), auth,
+                     options, read.stop)
+
+    @staticmethod
+    def _found(read: _Read, details: Details) -> None:
+        # On the pool: one video's details arrived; the GUI shows them at its next tick.
+        with read.lock:
+            read.found.append(details)
+
+    def _described(self, read: _Read) -> None:
+        read.describing = False
+        if self._apply_details(read) and read is self._current:
+            self.changed.emit()
+
+    def _apply_details(self, read: _Read) -> bool:
+        """Give the read's entries the details found since the last look (on the GUI thread); True when any."""
+        with read.lock:
+            found, read.found = read.found, []
+        result = read.result
+        if not found or result is None:
+            return False
+        fresh = {details.id: details for details in found}
+        read.described.update(fresh)
+        result.entries = [with_details(entry, fresh[entry.id]) if entry.id in fresh else entry
+                          for entry in result.entries]
+        if read is self._current:
+            self._entries.refresh(entry for entry in result.entries if entry.id in fresh)
+        return True
 
     # ── Showing ───────────────────────────────────────────────────────────
 
@@ -547,6 +672,7 @@ class AnalyzeController(QObject):
         fresh = read is not self._current
         self._current = read
         self._error = self._action = ""
+        self._apply_details(read)
         if read.result is not None and not read.streams:
             self._entries.load(read.result.entries, read.archived)
             self._shown = len(read.result.entries)
@@ -555,7 +681,7 @@ class AnalyzeController(QObject):
                 self._entries.start(read.archived)
                 self._shown = 0
             self._show_entries(read.result.entries if read.result is not None else None)
-        if read.done:
+        if read.done and not read.describing:
             self._tick.stop()
         else:
             self._tick.start()
@@ -575,8 +701,16 @@ class AnalyzeController(QObject):
             self._entries.extend(arrived)
 
     def _show_progress(self) -> None:
-        if self._current is None or self._current.done:
+        current = self._current
+        if current is None:
             self._tick.stop()
+            return
+        if current.done:
+            # Read: only the details of videos the list named by link only are still arriving.
+            if self._apply_details(current):
+                self.changed.emit()
+            if not current.describing:
+                self._tick.stop()
             return
         before = self._shown
         self._show_entries()
@@ -650,9 +784,10 @@ class AnalyzeController(QObject):
                 self.clear()
             return queued
         current = self._current
-        if current is None or current.result is None:
+        result = self._result
+        if current is None or result is None:
             return False
-        result = current.result
+        self._apply_details(current)
         chosen = dict(options)
         if result.kind == "photo":
             chosen["kind"] = "photo"  # every picture the link holds; the list showed the first ones
@@ -664,8 +799,9 @@ class AnalyzeController(QObject):
                 return False
             if not self._entries.all_selected():
                 chosen["items"] = items_spec(entry.index for entry in selected)
-            items = [{"id": e.id, "title": e.title, "index": e.index, "duration": e.duration, "url": e.url,
-                      "thumbnail": e.thumbnail} for e in selected]
+            # A video still named by its link goes without a title, which the queue reads for it.
+            items = [{"id": e.id, "title": e.title if e.named else "", "index": e.index, "duration": e.duration,
+                      "url": e.url, "thumbnail": e.thumbnail} for e in selected]
         if current.source.site == "spotify":
             # The songs are listed as each is found on YouTube; the picked ones travel as their positions.
             chosen["kind"] = "audio"
@@ -675,7 +811,7 @@ class AnalyzeController(QObject):
             chosen["wait_for_video"] = True
             if result.release_timestamp:
                 not_before = live_launch_time(result.release_timestamp, time.time())
-        queued = self._queue.addJob(current.url, chosen, items, result.title, result.thumbnail, not_before)
+        queued = self._queue.addJob(current.url, chosen, items, result.title, _cover(result), not_before)
         if queued:
             self.clear()
         return queued
@@ -685,3 +821,16 @@ class AnalyzeController(QObject):
             read.stop.set()
         self._runner.shutdown(3000)
         self._quick_runner.shutdown(3000)
+        self._describe_runner.shutdown(3000)
+
+
+def _read_options() -> DownloadOptions:
+    """The options a link is read with: today's download kind and network settings."""
+    settings = load_settings()
+    kind = "audio" if settings.get("downloads", {}).get("kind") == "audio" else "video"
+    return with_network(base_options(settings, kind), settings)
+
+
+def _cover(result: Analysis) -> str:
+    """The list's or video's picture; a list without one shows its first video's."""
+    return result.thumbnail or next((entry.thumbnail for entry in result.entries if entry.thumbnail), "")

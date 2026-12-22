@@ -18,12 +18,25 @@ def qapp():
     """
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
+    # Python collects reference cycles on whichever thread allocates. A worker thread that freed an
+    # earlier test's controller would crash the event loop, so free_qt_objects collects them instead.
+    # The app keeps its controllers until it quits, so it leaves none to collect.
+    gc.disable()
     yield app
+    gc.enable()
     # Let queued deletions and finished worker signals run, and free Qt objects while the
     # application still exists, so nothing is torn down during interpreter shutdown.
     app.processEvents()
     gc.collect()
     app.processEvents()
+
+
+@pytest.fixture(autouse=True)
+def free_qt_objects():
+    """Free what a test leaves behind on the main thread, once qapp has turned automatic collection off."""
+    yield
+    if not gc.isenabled():
+        gc.collect()
 
 
 @pytest.fixture(autouse=True)
@@ -39,6 +52,8 @@ def isolated_data(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(paths, "_local_dir", str(local))
     monkeypatch.setattr(settings, "_cache", None, raising=False)
     monkeypatch.setattr(settings, "_read_error", False, raising=False)
+    # Keep the PC responsive is process-wide; the command line's --full-speed turns it off.
+    monkeypatch.setattr("gfgmd.core.platform._responsive", True)
     yield data
 
 

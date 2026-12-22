@@ -37,6 +37,10 @@ class DownloadOptions:
     """How one download is saved. The defaults reproduce the original script's command-line behavior."""
 
     kind: Kind = "video"
+    # A gfgLock vault the finished files are sealed into (its id) and its pinned key fingerprint;
+    # "" keeps them in the download folders. Nothing else about the download changes.
+    vault: str = ""
+    vault_pin: str = ""
     # The highest resolution on the shorter side of the video; 0 means no limit.
     max_height: int = 1080
     container: str = "mp4"
@@ -84,6 +88,8 @@ class DownloadOptions:
     split_chapters: bool = False
     # A video download of a post on a picture site saves the post's pictures too (core/gallery.py).
     save_photos: bool = True
+    # How many of a list's videos download side by side (core/lanes.py); set for one download only.
+    videos_at_once: int = 1
 
     def validate(self) -> DownloadOptions:
         """Return self, or raise ValueError naming the first value that can't be used."""
@@ -131,6 +137,8 @@ class DownloadOptions:
             raise ValueError(_gone("file name style"))
         if not 1 <= self.fragments <= DownloadDefaults.MAX_FRAGMENTS:
             raise ValueError(f"Parts at once must be from 1 to {DownloadDefaults.MAX_FRAGMENTS}.")
+        if not 1 <= self.videos_at_once <= DownloadDefaults.MAX_VIDEOS_AT_ONCE:
+            raise ValueError(f"Videos at once must be from 1 to {DownloadDefaults.MAX_VIDEOS_AT_ONCE}.")
         if self.limit_rate < 0:
             raise ValueError("The speed limit can't be below zero.")
         if self.proxy:

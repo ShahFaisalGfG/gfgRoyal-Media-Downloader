@@ -6,13 +6,14 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 
 import "../components"
+import "../components/ListMenu.js" as ListMenu
 
 // Sign in to sites so their private, members-only, and age-restricted videos (and Instagram or
 // Facebook posts) can download. Sign-ins stay encrypted on this PC; each download receives only
 // its own site's sign-in, and only for as long as it runs.
 //
-// Sign in opens the site in the user's default browser (in a window of its own, on a profile of its
-// own); Done closes that window and saves the sign-in. Other ways to sign in are under "Other ways".
+// Sign in opens the site in Google Chrome, or the user's default browser (in a window of its own, on a
+// profile of its own); Done closes that window and saves the sign-in. The rest are under "Other ways to sign in".
 Item {
     id: page
 
@@ -22,7 +23,7 @@ Item {
     function otherWays(siteKey, label) {
         methodDialog.siteKey = siteKey
         methodDialog.siteLabel = label
-        methodDialog.title = "Sign in to " + label
+        methodDialog.title = "Other ways to sign in to " + label
         methodDialog.open()
     }
 
@@ -34,9 +35,7 @@ Item {
         Text {
             textFormat: Text.PlainText
             Layout.fillWidth: true
-            text: "Signing in lets the app download what a site shows only to your account. Your sign-in is "
-                + "saved encrypted for your Windows account on this PC, never sent anywhere else, and each "
-                + "download gets only the sign-in for its own site. Sign out here at any time."
+            text: "For private and members-only videos. Sign-ins stay encrypted on this PC."
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontBody
             color: Theme.textMuted
@@ -49,7 +48,7 @@ Item {
             StyledTextField {
                 id: otherSite
                 Layout.fillWidth: true
-                placeholderText: "Another site: paste a link or type its address (example.com)"
+                placeholderText: "Another site, such as example.com"
                 accessibleName: "Another site's link or address"
                 onAccepted: addButton.clicked()
             }
@@ -74,9 +73,17 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             keyNavigationEnabled: true
             activeFocusOnTab: true
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: AppScrollBar {}
             Accessible.role: Accessible.List
             Accessible.name: "Sites"
+            // The Menu key and Shift+F10 (a context-menu request on Windows) open the current row's menu.
+            ContextMenu.onRequested: function (position) {
+                var index = ListMenu.rowFor(view, position)
+                if (index < 0) return
+                view.currentIndex = index
+                var row = signInsController.model.get(index)
+                if (row.siteKey !== undefined && !row.busy && !row.windowOpen) siteMenu.openFor(row, view.currentItem)
+            }
             // Enter signs the current site in (again), as its main button does.
             Keys.onReturnPressed: {
                 var row = signInsController.model.get(view.currentIndex)
@@ -98,15 +105,17 @@ Item {
                 required property bool windowOpen
                 required property var library
 
-                width: view.width
+                width: view.width - Theme.scrollLane
                 height: siteColumn.implicitHeight + 2 * Theme.spaceSm
-                radius: Theme.radius
-                color: siteHover.hovered || ListView.isCurrentItem ? Theme.surfaceHover : "transparent"
-                border.width: ListView.isCurrentItem && view.activeFocus ? 2 : 0
-                border.color: Theme.focusRing
+                color: "transparent"
                 Accessible.role: Accessible.ListItem
                 Accessible.name: site.label + ", " + site.statusText
                 HoverHandler { id: siteHover }
+                RowBackground {
+                    anchors.fill: parent
+                    hovered: siteHover.hovered
+                    focused: site.ListView.isCurrentItem && view.activeFocus
+                }
 
                 ColumnLayout {
                     id: siteColumn
@@ -142,28 +151,13 @@ Item {
                                 textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 text: [site.statusText, site.methodText, site.detail].filter(p => p.length > 0).join("  ·  ")
-                                font.family: Theme.fontFamily
+                                font.family: Theme.fontFamilySmall
                                 font.pixelSize: Theme.fontCaption
                                 color: site.status === "expired" ? Theme.warning : Theme.textMuted
                                 elide: Text.ElideRight
                             }
                         }
-                        BusyIndicator { visible: site.busy; running: visible; implicitWidth: 24; implicitHeight: 24 }
-                        AppButton {
-                            visible: site.canRefresh && !site.busy
-                            kind: "ghost"
-                            text: "Refresh"
-                            iconName: "refresh"
-                            toolTipText: "Pick up the sign-in again from that browser (no window opens)"
-                            onClicked: signInsController.refresh(site.siteKey)
-                        }
-                        AppButton {
-                            visible: site.status !== "none" && !site.busy && !site.windowOpen
-                            kind: "ghost"
-                            text: "Sign out"
-                            iconName: "close"
-                            onClicked: signInsController.signOut(site.siteKey)
-                        }
+                        Spinner { running: site.busy }
                         AppButton {
                             visible: site.windowOpen
                             kind: "ghost"
@@ -177,25 +171,31 @@ Item {
                             iconName: "check"
                             onClicked: signInsController.finishBrowserWindow(site.siteKey)
                         }
-                        AppButton {
-                            visible: !site.busy && !site.windowOpen
-                            kind: "ghost"
-                            compact: true
-                            iconName: "more"
-                            toolTipText: "Other ways to sign in (another browser, the browser extension, Firefox, or a file saved from your browser)"
-                            onClicked: page.otherWays(site.siteKey, site.label)
+                        // A disabled button shows no tooltip, so the reason sits beside it.
+                        Text {
+                            textFormat: Text.PlainText
+                            visible: !site.busy && !site.windowOpen && signInsController.browsers.length === 0
+                            text: "No supported browser found"
+                            font.family: Theme.fontFamilySmall
+                            font.pixelSize: Theme.fontCaption
+                            color: Theme.textMuted
                         }
                         AppButton {
                             visible: !site.busy && !site.windowOpen
-                            kind: site.status === "ok" ? "secondary" : "primary"
+                            kind: site.status === "expired" ? "primary" : "secondary"
                             text: site.status === "ok" ? "Sign in again" : "Sign in"
                             iconName: "key"
                             enabled: signInsController.browsers.length > 0
                             toolTipText: signInsController.browsers.length > 0
-                                ? "Opens " + site.label + " in " + signInsController.browsers[0].label.replace(" (your default)", "")
-                                  + ". Sign in there, then click Done here."
-                                : "No supported browser was found; use Other ways"
+                                ? "In " + signInsController.browsers[0].label.replace(" (your default)", "") : ""
                             onClicked: signInsController.openBrowserWindow(site.siteKey, "")
+                        }
+                        AppButton {
+                            visible: !site.busy && !site.windowOpen
+                            kind: "ghost"
+                            iconName: "more"
+                            toolTipText: "More actions"
+                            onClicked: siteMenu.openFor(site)
                         }
                     }
 
@@ -220,6 +220,32 @@ Item {
                     }
                 }
             }
+        }
+    }
+
+    AppMenu {
+        id: siteMenu
+        property string siteKey: ""
+        property string label: ""
+        property bool signedIn: false
+        property bool canRefresh: false
+        function openFor(row, at) {
+            siteMenu.siteKey = row.siteKey
+            siteMenu.label = row.label
+            siteMenu.signedIn = row.status !== "none"
+            siteMenu.canRefresh = row.canRefresh
+            siteMenu.openAt(at || null)
+        }
+        AppMenuItem { text: "Other ways to sign in"; onTriggered: page.otherWays(siteMenu.siteKey, siteMenu.label) }
+        AppMenuItem {
+            text: "Refresh from the browser"
+            visible: siteMenu.canRefresh
+            onTriggered: signInsController.refresh(siteMenu.siteKey)
+        }
+        AppMenuItem {
+            text: "Sign out"
+            visible: siteMenu.signedIn
+            onTriggered: signInsController.signOut(siteMenu.siteKey)
         }
     }
 
@@ -264,8 +290,8 @@ Item {
                 Text {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
-                    text: "A separate window opens on the site's sign-in page. Sign in, then click Done here."
-                    font.family: Theme.fontFamily
+                    text: "Sign in there, then click Done here."
+                    font.family: Theme.fontFamilySmall
                     font.pixelSize: Theme.fontCaption
                     color: Theme.textMuted
                     wrapMode: Text.WordWrap
@@ -273,7 +299,7 @@ Item {
             }
             AppRadioButton {
                 checked: methodDialog.method === "extension"
-                text: "From your browser, with the app's browser extension"
+                text: "From your browser, with the app's extension"
                 onClicked: methodDialog.method = "extension"
             }
             Text {
@@ -281,10 +307,9 @@ Item {
                 Layout.leftMargin: Theme.spaceXl
                 Layout.fillWidth: true
                 visible: methodDialog.method === "extension"
-                text: "Open the site in your browser while signed in, click the extension's button, and choose "
-                    + "Sign " + methodDialog.siteLabel + " in to the app. Works in Chrome, Edge, Opera, Brave, and Vivaldi; "
-                    + "for YouTube, sign in from a private window so browsing YouTube later doesn't end the app's sign-in."
-                font.family: Theme.fontFamily
+                text: "While signed in there, click the extension's button and choose Sign " + methodDialog.siteLabel
+                    + " in to the app." + (methodDialog.siteKey === "youtube" ? " Use a private window, or YouTube ends the sign-in." : "")
+                font.family: Theme.fontFamilySmall
                 font.pixelSize: Theme.fontCaption
                 color: Theme.textMuted
                 wrapMode: Text.WordWrap
@@ -299,7 +324,7 @@ Item {
                 Layout.leftMargin: Theme.spaceXl
                 Layout.fillWidth: true
                 visible: methodDialog.method === "firefox"
-                placeholderText: "Firefox profile name (leave empty for the default)"
+                placeholderText: "Firefox profile (empty for the default)"
             }
             AppRadioButton {
                 checked: methodDialog.method === "file"
@@ -311,9 +336,8 @@ Item {
                 Layout.leftMargin: Theme.spaceXl
                 Layout.fillWidth: true
                 visible: methodDialog.method === "file"
-                text: "A cookies.txt file saved by a browser extension. Only this site's sign-in is kept, "
-                    + "protected on this PC; the app then offers to move the original file to the Recycle Bin."
-                font.family: Theme.fontFamily
+                text: "A cookies.txt file saved by a browser extension."
+                font.family: Theme.fontFamilySmall
                 font.pixelSize: Theme.fontCaption
                 color: Theme.textMuted
                 wrapMode: Text.WordWrap
@@ -351,7 +375,7 @@ Item {
         Text {
             textFormat: Text.PlainText
             width: parent.width
-            text: "The app keeps its own protected copy. Anyone who opens the original file can use your account."
+            text: "The app keeps an encrypted copy. Anyone with the original can use your account."
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontBody
             color: Theme.text
