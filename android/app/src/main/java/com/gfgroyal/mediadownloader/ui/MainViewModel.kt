@@ -21,7 +21,6 @@ import com.gfgroyal.mediadownloader.core.MIX_LIMIT
 import com.gfgroyal.mediadownloader.core.MORE_RESULTS
 import com.gfgroyal.mediadownloader.core.QuickInfo
 import com.gfgroyal.mediadownloader.core.Site
-import com.gfgroyal.mediadownloader.core.importCookies
 import com.gfgroyal.mediadownloader.core.SearchResult
 import com.gfgroyal.mediadownloader.core.cleanQuery
 import com.gfgroyal.mediadownloader.core.isMix
@@ -37,6 +36,9 @@ import com.gfgroyal.mediadownloader.data.sidecarFiles
 import com.gfgroyal.mediadownloader.data.Job
 import com.gfgroyal.mediadownloader.data.LibraryItem
 import com.gfgroyal.mediadownloader.data.Preferences
+import com.gfgroyal.mediadownloader.core.resolveSite
+import com.gfgroyal.mediadownloader.core.siteByKey
+import com.gfgroyal.mediadownloader.core.urlSplit
 import com.gfgroyal.mediadownloader.engine.AnalyzeError
 import com.gfgroyal.mediadownloader.engine.PairedVault
 import com.gfgroyal.mediadownloader.engine.UpdateCheck
@@ -81,12 +83,15 @@ sealed interface LinkState {
         val analysis: Analysis? = null,
         val list: Analysis? = null,
         val listError: String = "",
+        /** The next videos of a mix are being read. */
+        val loadingMore: Boolean = false,
     ) : LinkState {
         /** The link is a video opened inside a playlist, so either may be meant. */
         val inList: Boolean get() = source.videoId.isNotEmpty()
     }
 
-    data class Failed(val url: String, val message: String) : LinkState
+    /** [signIn] is the site to sign in to, when an account there is what the link needs. */
+    data class Failed(val url: String, val message: String, val signIn: Site? = null) : LinkState
 }
 
 /** A search and the results found so far; [music] searches YouTube Music's songs. */
@@ -99,9 +104,9 @@ data class SearchState(
     val error: String = "",
 )
 
-/** What the user picked in the link sheet; [vault] saves into the paired gfgLock vault. */
+/** What the user picked in the link sheet: [urls] are the ticked videos' own links; [vault] saves into the paired gfgLock vault. */
 data class Choice(val kind: String, val maxHeight: Int, val audioFormat: String, val items: String, val videoOnly: Boolean,
-                  val vault: Boolean)
+                  val vault: Boolean, val urls: List<String> = emptyList())
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val graph = application.app
@@ -133,11 +138,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Links read or being read, so opening one again is instant.
     private val reads = LinkedHashMap<String, Deferred<Analysis>>()
 
+    // The failed downloads whose Sign in was tapped, by the site they wait for.
+    private val awaitingSignIn = mutableMapOf<Long, String>()
+
     init {
         viewModelScope.launch { graph.queue.recover() }
+        viewModelScope.launch { graph.signIns.saved.collect(::goOnAfterSignIn) }
         graph.updateToolsIfDue()
         // The app's own update check, once a day, as the desktop's: Settings shows what it found.
         if (System.currentTimeMillis() - prefs.value.appCheckedAt > MediaDownloaderApp.DAY_MILLIS) checkAppUpdate(quiet = true)
+    }
+
+    /** A download's Sign in was tapped: it is tried again once its site is signed in. */
+    fun awaitSignIn(id: Long, site: Site) {
+        awaitingSignIn[id] = site.key
+    }
+
+    /** The site [key] was signed in to: read again the link that needed it, and run the downloads waiting for it. */
+    private suspend fun goOnAfterSignIn(key: String) {
+        (link.value as? LinkState.Failed)?.takeIf { it.signIn?.key == key }?.let { readLink(it.url) }
+        val ready = awaitingSignIn.filterValues { it == key }.keys.toList()
+        ready.forEach { id ->
+            awaitingSignIn.remove(id)
+            graph.queue.resume(id)
+        }
     }
 
     private fun say(message: String) = graph.say(message)
@@ -228,7 +252,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val (analysis, problem) = read(target)
             quick.cancel()
-            if (analysis != null) updateOpen(url) { it.copy(analysis = analysis) } else link.value = LinkState.Failed(url, problem)
+            if (analysis != null) updateOpen(url) { it.copy(analysis = analysis) }
+            else link.value = LinkState.Failed(url, problem.message, problem.signIn)
         }
     }
 
@@ -239,7 +264,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateOpen(state.url) { it.copy(listError = "") }
         listing = viewModelScope.launch {
             val (list, problem) = read(state.url)
-            updateOpen(state.url) { it.copy(list = list, listError = problem) }
+            updateOpen(state.url) { it.copy(list = list, listError = problem.message) }
+        }
+    }
+
+    /** Read the next videos of the mix in the sheet; a playlist with an end is read whole to begin with. */
+    fun loadMore() {
+        val state = link.value as? LinkState.Open ?: return
+        if (state.loadingMore) return
+        updateOpen(state.url) { it.copy(loadingMore = true) }
+        listing = viewModelScope.launch {
+            val more = try {
+                graph.analyzer.moreOfMix(state.url, prefs.value.options(kindFor(state.url)))
+            } catch (error: AnalyzeError) {
+                say("No more videos found")
+                null
+            }
+            updateOpen(state.url) { open ->
+                val now = open.copy(loadingMore = false)
+                if (more == null) now else if (open.inList) now.copy(list = more) else now.copy(analysis = more)
+            }
         }
     }
 
@@ -249,18 +293,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** What the sheet reads first: the link, or for a video opened inside a playlist, that video alone. */
     private fun readTarget(source: Source, url: String): String = if (source.videoId.isEmpty()) url else videoLink(source, url)
 
-    /** A link's details, or null and the message to show when it can't be read. */
-    private suspend fun read(url: String): Pair<Analysis?, String> = try {
-        readAsync(url).await() to ""
+    /** Why a link couldn't be read, and the site to sign in to when that is what it needs. */
+    private class Problem(val message: String = "", val signIn: Site? = null)
+
+    /** A link's details, or null and why it can't be read. */
+    private suspend fun read(url: String): Pair<Analysis?, Problem> = try {
+        readAsync(url).await() to Problem()
     } catch (error: AnalyzeError) {
         reads.remove(url)
-        null to error.failure.category.final
+        val site = resolveSite(urlSplit(url).hostname)
+        null to Problem(error.failure.whileReading, site.takeIf { error.failure.needsSignIn && site.signsIn && siteByKey(site.key) != null })
     } catch (error: kotlinx.coroutines.CancellationException) {
         throw error
     } catch (error: Exception) {
         reads.remove(url)
         Log.e(TAG, "reading $url failed", error)
-        null to "This link couldn't be read"
+        null to Problem("This link couldn't be read")
     }
 
     /** The read of [url]: one already started, or a new one; the last few reads are kept. */
@@ -284,9 +332,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun download(state: LinkState.Open, choice: Choice) {
         val video = state.inList && choice.videoOnly
         val url = if (video) videoLink(state.source, state.url) else state.url
-        val items = choice.items.ifEmpty { if (!video && isMix(state.source)) "1:$MIX_LIMIT" else "" }
+        val mix = !video && isMix(state.source)
+        // A mix is another one by the time it downloads, so its videos are named; unread, its first ones are taken.
+        val named = if (mix) choice.urls else emptyList()
+        val items = if (named.isNotEmpty()) "" else choice.items.ifEmpty { if (mix) "1:$MIX_LIMIT" else "" }
         val options = prefs.value.copy(saveToVault = choice.vault).options(choice.kind)
-            .copy(maxHeight = choice.maxHeight, audioFormat = choice.audioFormat, items = items)
+            .copy(maxHeight = choice.maxHeight, audioFormat = choice.audioFormat, items = items, listUrls = named)
         val read = if (state.inList && !video) state.list else state.analysis
         val title = read?.title ?: if (state.inList && !video) "" else state.quick?.title.orEmpty()
         enqueue(url, options, title, read?.thumbnail?.ifEmpty { null } ?: state.quick?.thumbnail.orEmpty())
@@ -434,26 +485,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** The sites signed in to, by key, with when each sign-in ends (0 = unknown). */
     val signIns: StateFlow<Map<String, Long>> = graph.signIns.flow
 
-    /** Take a site's sign-in from a cookies.txt the user picked (saved from a browser while signed in). */
-    fun importCookies(site: Site, uri: Uri) = viewModelScope.launch {
-        try {
-            val text = withContext(Dispatchers.IO) {
-                getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
-                    val bytes = input.readNBytesCompat(MAX_COOKIES_BYTES + 1)
-                    require(bytes.size <= MAX_COOKIES_BYTES) { "Not a cookies file" }
-                    bytes.toString(Charsets.UTF_8)
-                } ?: throw IllegalArgumentException("The file couldn't be opened")
-            }
-            graph.signIns.save(site, importCookies(text, site))
-            say("Signed in to ${site.label}")
-        } catch (error: IllegalArgumentException) {
-            say(error.message.orEmpty())
-        } catch (error: java.io.IOException) {
-            Log.w(TAG, "the cookies file couldn't be read", error)
-            say("The file couldn't be read")
-        }
-    }
-
     /** gfgLock is installed, so downloads can go into one of its vaults. */
     val gfgLockInstalled: Boolean get() = graph.inbox.installed
 
@@ -571,19 +602,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private companion object {
         const val TAG = "MainViewModel"
         const val KEPT_READS = 4
-        const val MAX_COOKIES_BYTES = 4 * 1024 * 1024
-
-        /** Up to [limit] bytes of the stream (InputStream.readNBytes needs Android 13). */
-        fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
-            val out = java.io.ByteArrayOutputStream()
-            val buffer = ByteArray(64 * 1024)
-            while (out.size() < limit) {
-                val read = read(buffer, 0, minOf(buffer.size, limit - out.size()))
-                if (read < 0) break
-                out.write(buffer, 0, read)
-            }
-            return out.toByteArray()
-        }
     }
 }
 

@@ -32,6 +32,20 @@ _PRELUDE = (
     'var __gfgmdOut = [];\n'
     'var console = {log: function () { __gfgmdOut.push(Array.prototype.join.call(arguments, " ")); },'
     ' error: function () {}, warn: function () {}, info: function () {}, debug: function () {}};\n'
+    # Android's sandbox has no language data, so writing a date or number for a language fails with "Icu
+    # error", and YouTube's player does that while it starts. The plain form is enough: no challenge uses it.
+    '(function () {\n'
+    '  function plainly(type, name, fallback) {\n'
+    '    var original = type.prototype[name];\n'
+    '    type.prototype[name] = function () {\n'
+    '      try { return original.apply(this, arguments); } catch (error) { return fallback(this); }\n'
+    '    };\n'
+    '  }\n'
+    '  ["toLocaleString", "toLocaleDateString", "toLocaleTimeString"].forEach(function (name) {\n'
+    '    plainly(Date, name, function (date) { return date.toISOString(); });\n'
+    '  });\n'
+    '  plainly(Number, "toLocaleString", function (number) { return String(number); });\n'
+    '})();\n'
 )
 # The answer is the solver's last line, without the preprocessed player it adds (megabytes that yt-dlp
 # doesn't use while its player cache is off, and more than a sandbox call can carry back).
@@ -46,7 +60,7 @@ _EPILOGUE = '''
 
 @register_provider
 class GfgmdV8JCP(EJSBaseJCP):
-    PROVIDER_VERSION = '1.0.0'
+    PROVIDER_VERSION = '1.0.1'
     BUG_REPORT_LOCATION = 'https://github.com/ShahFaisalGfG/gfgRoyal-Media-Downloader/issues'
     # The solver scripts are the ones yt-dlp gives QuickJS; the program only runs elsewhere.
     JS_RUNTIME_NAME = 'quickjs'

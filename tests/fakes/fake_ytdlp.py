@@ -235,10 +235,17 @@ def main() -> int:
         if hardening not in args:
             err(f"ERROR: fake yt-dlp refuses a command without {hardening}")
             return 3
-    if "--" not in args:
+    # The runs so far, one JSON list of arguments a line, for tests that follow several attempts.
+    with (state / "runs.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(args) + "\n")
+    loaded = option(args, "--load-info-json")
+    if loaded:
+        url = json.loads(Path(loaded[0]).read_text(encoding="utf-8"))["webpage_url"]
+    elif "--" not in args:
         err("yt-dlp: error: You must provide at least one URL.")
         return 2
-    url = args[args.index("--") + 1]
+    else:
+        url = args[args.index("--") + 1]
     scenario = urlparse(url).path.strip("/").split("/")[0]
     # A search, by its target: YouTube's "ytsearchN:words" or YouTube Music's search page.
     if url.startswith("ytsearch5:"):
@@ -264,6 +271,32 @@ def main() -> int:
             {"title": "Encore: Last/Song", "start_time": 210.0, "end_time": 400.0}]})
         return 0
 
+    if scenario == "shortcuts":
+        # A video only the usual way gets: its known details are out of date, and YouTube's quick
+        # client is refused.
+        if loaded or "youtube:player_client=visionos" in args:
+            err("ERROR: [youtube] aaaaaaaaaaa: Sign in to confirm you're not a bot")
+            return 1
+        fake.video("aaaaaaaaaaa", "Clip")
+        return 0
+    if scenario == "refused":
+        # A video whose plain file's server refuses it; its streams in pieces come from another.
+        if "proto:https" in option(args, "--format-sort")[0]:
+            fake.item("aaaaaaaaaaa", "Clip")
+            err("ERROR: unable to download video data: HTTP Error 403: Forbidden")
+            return 1
+        fake.video("aaaaaaaaaaa", "Clip")
+        return 0
+    if scenario == "unanswered":
+        # A video whose plain file's server never answers; its streams in pieces come from another.
+        if "proto:https" in option(args, "--format-sort")[0]:
+            fake.item("aaaaaaaaaaa", "Clip")
+            for _ in range(600):
+                out("[download] Got error: Connection to rr2.fake.test timed out. Retrying (1/10)...")
+                time.sleep(0.1)
+            return 1
+        fake.video("aaaaaaaaaaa", "Clip")
+        return 0
     if scenario == "ok":
         fake.video("aaaaaaaaaaa", "Clip")
         return 0

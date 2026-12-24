@@ -19,6 +19,7 @@ MODULES = [
     "gfgmd.core.captions",
     "gfgmd.core.command",
     "gfgmd.core.describe",
+    "gfgmd.core.details",
     "gfgmd.core.errors",
     "gfgmd.core.gallery",
     "gfgmd.core.gpu",
@@ -30,6 +31,7 @@ MODULES = [
     "gfgmd.core.options",
     "gfgmd.core.platform",
     "gfgmd.core.progress",
+    "gfgmd.core.public_pages",
     "gfgmd.core.quick_info",
     "gfgmd.core.retry",
     "gfgmd.core.runner",
@@ -40,10 +42,12 @@ MODULES = [
     "gfgmd.core.spotify",
     "gfgmd.core.sources",
     "gfgmd.core.store",
+    "gfgmd.core.stream_lists",
     "gfgmd.core.subscriptions",
     "gfgmd.core.tags",
     "gfgmd.core.tool_install",
     "gfgmd.core.tools",
+    "gfgmd.core.vimeo",
     "gfgmd.core.web",
 ]
 

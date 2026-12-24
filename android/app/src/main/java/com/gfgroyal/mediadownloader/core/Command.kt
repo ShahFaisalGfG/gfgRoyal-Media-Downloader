@@ -89,7 +89,7 @@ data class RunPaths(val root: String, val archive: String, val jobDir: String, v
     val lists: String get() = "$jobDir/lists"
 }
 
-/** How a run signs in. On Android only a cookies file (a WebView sign-in or an imported file) exists. */
+/** How a run signs in. On Android only a cookies file (from the sign-in page) exists. */
 data class Auth(val cookiesFile: String = "")
 
 /** A literal for a yt-dlp output template ("%" is its field marker). */
@@ -178,11 +178,14 @@ private fun withAudio(video: String, combined: String, options: DownloadOptions)
     return "$video+$FULL_AUDIO$extra/$plain"
 }
 
-/** The -S order that breaks ties between formats the selector allows. */
-fun formatSort(options: DownloadOptions): String = when {
+/**
+ * The -S order that breaks ties between formats the selector allows. [plainFiles] puts a video's plain
+ * files ahead of its streams in pieces, which the balanced order prefers otherwise.
+ */
+fun formatSort(options: DownloadOptions, plainFiles: Boolean = false): String = when {
     options.kind == "audio" -> AUDIO_SORT
     options.container == "webm" -> "lang,res,vcodec:vp9,acodec:opus"
-    else -> SORT_PROFILES.getValue(options.codecProfile)
+    else -> SORT_PROFILES.getValue(options.codecProfile).let { if (plainFiles) it.replace("proto:m3u8", "proto:https") else it }
 }
 
 /** The folder under the download root: the root itself for one video, a folder of its own for several. */
@@ -214,8 +217,8 @@ private fun outputFolder(source: Source, folder: String): String =
     if (folder.isNotEmpty()) folder.split("/").joinToString("/") { escapeTemplate(folderName(it)) } else folderTemplate(source)
 
 /** Format, container, subtitle, lyrics, and embedding options. */
-fun mediaArgs(source: Source, options: DownloadOptions): List<String> = buildList {
-    addAll(listOf("--format", formatSelector(options), "--format-sort", formatSort(options)))
+fun mediaArgs(source: Source, options: DownloadOptions, plainFiles: Boolean = false): List<String> = buildList {
+    addAll(listOf("--format", formatSelector(options), "--format-sort", formatSort(options, plainFiles)))
     if (options.kind == "audio") {
         addAll(audioArgs(source, options))
     } else {
@@ -320,12 +323,15 @@ fun skipFilter(skipIds: List<String>): List<String> {
  * are downloaded in place of [url]; [folder] names the folder outright (see [outputTemplate]).
  * [quick] reads YouTube only as the client that needs no JavaScript challenge, so the download starts
  * sooner (the phone's own; the runner falls back to yt-dlp's usual clients when that fails).
+ * [details] names a file with the link's details as already read, which yt-dlp downloads from without
+ * reading the link again. Both prefer plain files to streams that come in pieces: they start at once, and
+ * their size is known.
  * The desktop's graphics-card encoder for an Exact cut has no counterpart here: a cut encodes on the CPU.
  */
 fun downloadCommand(
     url: String, source: Source, options: DownloadOptions, tools: ToolSet, paths: RunPaths,
     auth: Auth? = null, skipIds: List<String> = emptyList(), urls: List<String> = emptyList(),
-    folder: String = "", marker: String = MARKER, quick: Boolean = false,
+    folder: String = "", marker: String = MARKER, quick: Boolean = false, details: String = "",
 ): List<String> = buildList {
     addAll(baseArgs(tools, paths.cacheDir))
     addAll(retryArgs())
@@ -347,7 +353,7 @@ fun downloadCommand(
         "--concurrent-fragments", options.fragments.toString(),
     ))
     if (options.splitChapters) addAll(listOf("--split-chapters", "--output", "chapter:${chapterTemplate(source, options, folder)}"))
-    addAll(mediaArgs(source, options))
+    addAll(mediaArgs(source, options, plainFiles = quick || details.isNotEmpty()))
     if (options.kind == "audio") {
         // ffmpeg's own progress, written as it converts; quoted, since yt-dlp splits these arguments like a shell.
         addAll(listOf("--postprocessor-args", "ExtractAudio+ffmpeg_o:-progress \"${paths.convertProgress}\""))
@@ -365,7 +371,11 @@ fun downloadCommand(
     addAll(skipFilter(skipIds))
     addAll(structuredOutputArgs(paths.journal, marker))
     addAll(playlistListArgs(paths.lists))
-    addAll(if (urls.isNotEmpty()) urlArgs(urls, paths.jobDir).first else listOf("--", url))
+    addAll(when {
+        details.isNotEmpty() -> listOf("--load-info-json", details)
+        urls.isNotEmpty() -> urlArgs(urls, paths.jobDir).first
+        else -> listOf("--", url)
+    })
 }
 
 private fun archiveArgs(options: DownloadOptions, paths: RunPaths): List<String> = when {

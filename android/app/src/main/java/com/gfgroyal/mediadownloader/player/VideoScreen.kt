@@ -68,6 +68,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
+import com.gfgroyal.mediadownloader.core.volumePercent
+import com.gfgroyal.mediadownloader.core.volumeStep
 import com.gfgroyal.mediadownloader.ui.MenuItem
 import com.gfgroyal.mediadownloader.ui.SeekSlider
 import com.gfgroyal.mediadownloader.ui.clockOf
@@ -152,11 +154,10 @@ fun VideoScreen(activity: VideoPlayerActivity, player: ExoPlayer) {
                                 hint = "Brightness ${(next.coerceIn(0f, 1f) * 100).toInt()}%"
                             } else {
                                 val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                level += step * max * 1.5f
-                                val volume = level.coerceIn(0f, max.toFloat())
-                                level = volume
-                                audio.setStreamVolume(AudioManager.STREAM_MUSIC, volume.toInt(), 0)
-                                hint = "Volume ${(volume / max * 100).toInt()}%"
+                                level = (level + step * max * 1.5f).coerceIn(0f, max.toFloat())
+                                audio.setStreamVolume(AudioManager.STREAM_MUSIC, volumeStep(level, max), 0)
+                                // What the phone took, which can be less than asked (a headphone limit).
+                                hint = "Volume ${volumePercent(audio.getStreamVolume(AudioManager.STREAM_MUSIC), max)}%"
                             }
                             hintTouch++
                         },

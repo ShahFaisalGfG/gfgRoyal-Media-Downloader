@@ -1,6 +1,7 @@
 package com.gfgroyal.mediadownloader.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -12,7 +13,7 @@ class CookiesTest {
     private fun jar() = listOf(
         Cookie(".youtube.com", "/", "SAPISID", "s1", expires = future),
         Cookie(".youtube.com", "/", "PREF", "f6=1", secure = false, expires = future),
-        Cookie("accounts.google.com", "/", "LSID", "l1", httpOnly = true, includeSubdomains = false),
+        Cookie("accounts.google.com", "/", "LSID", "l1", httpOnly = true),
         Cookie(".facebook.com", "/", "c_user", "123", expires = future),
     )
 
@@ -32,15 +33,13 @@ class CookiesTest {
     }
 
     @Test
-    fun importKeepsOnlyTheSiteAndRequiresASession() {
+    fun aRunGetsOnlyTheSitesUnexpiredCookies() {
         val expired = Cookie(".youtube.com", "/", "OLD", "x", expires = System.currentTimeMillis() / 1000 - 10)
-        val cookies = importCookies(formatNetscape(jar() + expired), youtube)
+        val cookies = dropExpired(forSite(jar() + expired, youtube))
         assertEquals(setOf("SAPISID", "PREF", "LSID"), cookies.map { it.name }.toSet())
-        assertTrue("saved while signed out of YouTube" in runCatching { importCookies(formatNetscape(listOf(jar()[1])), youtube) }
-            .exceptionOrNull()!!.message!!)
-        assertTrue("no YouTube sign-in" in runCatching { importCookies(formatNetscape(listOf(jar()[3])), youtube) }
-            .exceptionOrNull()!!.message!!)
         assertEquals(future, sessionExpiry(cookies, youtube))
+        assertTrue(signedIn(cookies, youtube))
+        assertFalse(signedIn(listOf(jar()[1]), youtube))
     }
 
     @Test
@@ -59,5 +58,14 @@ class CookiesTest {
         assertEquals(listOf("SAPISID" to "abc", "PREF" to "f6=1&tz=x"), cookies.map { it.name to it.value })
         assertTrue(cookies.all { it.domain == ".youtube.com" && it.includeSubdomains && it.expires == future })
         assertTrue(signedIn(cookies, youtube))
+    }
+
+    @Test
+    fun theSubdomainMarkFollowsTheDomain() {
+        // yt-dlp refuses the whole file when the mark and the domain's leading dot disagree.
+        val oneHost = cookiesFromHeader("OTZ=1", "accounts.google.com", future)
+        assertTrue("accounts.google.com\tFALSE\t/\tTRUE\t$future\tOTZ\t1" in formatNetscape(oneHost))
+        val mismarked = parseNetscape("accounts.google.com\tTRUE\t/\tTRUE\t5\tOTZ\t1\n.x.com\tFALSE\t/\tTRUE\t5\tn\tv\n")
+        assertEquals(listOf("FALSE", "TRUE"), formatNetscape(mismarked).lines().filter { "\t" in it }.map { it.split("\t")[1] })
     }
 }

@@ -42,7 +42,6 @@ import com.gfgroyal.mediadownloader.ui.theme.MediaDownloaderTheme
 /**
  * Sign in to a site in a browser page inside the app. Done keeps the site's cookies (only when they
  * show a signed-in session) in the app's encrypted sign-ins, then clears them from the browser page.
- * Some sites, Google among them, may refuse a sign-in here; Settings also takes a cookies file.
  */
 class SignInActivity : ComponentActivity() {
     private lateinit var site: Site

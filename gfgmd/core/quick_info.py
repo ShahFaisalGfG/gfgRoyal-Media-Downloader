@@ -19,8 +19,8 @@ from gfgmd.core.sources import CHANNEL_TABS, Source
 OEMBED_URL = "https://www.youtube.com/oembed"
 _TIMEOUT = 5.0
 _MAX_BYTES = 64 * 1024
-# A plain browser name: YouTube refuses some requests from Python's own.
-_USER_AGENT = "Mozilla/5.0"
+# Safari on macOS: YouTube refuses bare or app-named UAs.
+_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"
 
 Fetch = Callable[[str], Any]
 

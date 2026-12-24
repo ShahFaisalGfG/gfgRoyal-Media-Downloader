@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ClipboardManager
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -77,6 +78,8 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // The volume keys set the media volume while playback is paused too.
+        volumeControlStream = AudioManager.STREAM_MUSIC
         askForNotifications()
         // A window made again (a rotation) keeps the player as it was; the intent is from before.
         if (savedInstanceState == null) {

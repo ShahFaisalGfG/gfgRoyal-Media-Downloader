@@ -53,7 +53,7 @@ _HEX64 = re.compile(r"\b([0-9a-fA-F]{64})\b")
 _TAG = re.compile(r"/releases/download/([^/]+)/")
 # Write failures that mean the drive is full or the folder is locked, not that the connection dropped.
 _DISK_ERRNOS = (errno.ENOSPC, errno.EACCES)
-USER_AGENT = "gfgRoyal-Media-Downloader (+https://github.com/ShahFaisalGfG/gfgRoyal-Media-Downloader)"
+USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 Progress = Callable[[str, int, int], None]  # (stage text, bytes done, bytes total)
 

@@ -55,3 +55,23 @@ fun JsonElement?.truthy(): Boolean = when (this) {
 
 val JsonElement?.obj: JsonObject? get() = this as? JsonObject
 val JsonElement?.array: JsonArray? get() = this as? JsonArray
+
+/** The JSON object a page's script assigns after [mark] ("playerConfig = {...}"); null when there is none. */
+fun jsonAfter(page: String, mark: Regex): JsonObject? {
+    val start = mark.find(page)?.range?.last?.let { page.indexOf('{', it) }?.takeIf { it >= 0 } ?: return null
+    var depth = 0
+    var quoted = false
+    var index = start
+    while (index < page.length) {
+        when (page[index]) {
+            '\\' -> if (quoted) index++
+            '"' -> quoted = !quoted
+            '{' -> if (!quoted) depth++
+            '}' -> if (!quoted && --depth == 0) {
+                return runCatching { STRICT_JSON.parseToJsonElement(page.substring(start, index + 1)) }.getOrNull().obj
+            }
+        }
+        index++
+    }
+    return null
+}

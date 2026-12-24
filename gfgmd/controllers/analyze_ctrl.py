@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from gfgmd.config.defaults import FormatDefaults
-from gfgmd.core.analyze import Analysis, AnalyzeError, Entry, analyze, analyze_list, entry_from, items_spec
+from gfgmd.core.analyze import Analysis, AnalyzeError, Entry, analyze, analyze_list, entry_from, items_spec, parse_info
 from gfgmd.core.archive import archive_path, read_archive_ids
 from gfgmd.core.command import Auth
 from gfgmd.core.describe import Details, describe, shared_uploader, unnamed, with_details
@@ -31,6 +31,7 @@ from gfgmd.core.errors import Failure
 from gfgmd.core.gallery import LIST_LIMIT, GallerySpec, list_pictures, photos_only
 from gfgmd.core.options import DownloadOptions
 from gfgmd.core.progress import is_container
+from gfgmd.core.public_pages import Pages, read_public
 from gfgmd.core.quick_info import QuickInfo, quick_info
 from gfgmd.core.schedule import live_launch_time
 from gfgmd.core.secret_store import SecretError
@@ -101,7 +102,8 @@ class AnalyzeController(QObject):
     notice = Signal(str)
 
     def __init__(self, context: AppContext, queue: QueueController, parent: QObject | None = None,
-                 quick_fetch: Any = None, youtube_fetch: YouTubeFetch | None = None) -> None:
+                 quick_fetch: Any = None, youtube_fetch: YouTubeFetch | None = None,
+                 pages: Pages | None = None) -> None:
         super().__init__(parent)
         self._context = context
         self._queue = queue
@@ -114,6 +116,8 @@ class AnalyzeController(QObject):
         self._quick_fetch = quick_fetch
         # The same for YouTube's pages, which list a video's qualities and a playlist's videos at once.
         self._youtube_fetch = youtube_fetch
+        # And for the pages some sites serve to everyone, where yt-dlp needs an account.
+        self._pages = pages
         self._entries = EntryModel(self)
         self._reads: dict[tuple[str, int], _Read] = {}
         self._current: _Read | None = None
@@ -526,6 +530,9 @@ class AnalyzeController(QObject):
                     result = list_pictures(pictures, tools, stop=read.stop)
                 elif (listed := self._quick_list(read, options)) is not None:
                     result = listed
+                elif (info := self._public(read, auth)) is not None:
+                    context.details.keep(read.key, info)
+                    result = parse_info(info, options)
                 elif read.streams:
                     result = analyze_list(read.url, tools, context.cache_dir, auth, options, stop=read.stop,
                                           on_entry=lambda data: self._listed(read, data),
@@ -534,7 +541,8 @@ class AnalyzeController(QObject):
                 else:
                     result = analyze(read.url, tools, context.cache_dir, auth, options,
                                      single=not read.source.is_collection, stop=read.stop,
-                                     on_line=lambda line: self._progress_line(read, line))
+                                     on_line=lambda line: self._progress_line(read, line),
+                                     on_info=lambda details: context.details.keep(read.key, details))
             except AnalyzeError as error:
                 site = site_by_key(read.source.site)
                 if error.failure.category.key != "no_video" or site is None or not site.photos:
@@ -544,6 +552,10 @@ class AnalyzeController(QObject):
                 except AnalyzeError as again:
                     return None, again.failure
         return result, None
+
+    def _public(self, read: _Read, auth: Auth | None) -> dict[str, Any] | None:
+        """On the pool: a video its site serves to everyone, read without yt-dlp; None leaves it to yt-dlp."""
+        return read_public(read.source, read.url, self._pages) if self._pages is not None and auth is None else None
 
     def _quick_list(self, read: _Read, options: DownloadOptions) -> Analysis | None:
         """On the pool: a YouTube playlist's videos straight from YouTube; None leaves the link to yt-dlp."""

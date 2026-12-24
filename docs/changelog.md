@@ -32,6 +32,12 @@ This page lists the changes in each version of gfgRoyal Media Downloader, newest
 - 🧊 **Keep the PC responsive** (on by default): the download tools leave one processor thread free, and only one download at a time joins, converts, or writes into its files while the others keep downloading; `gfgmd --full-speed` turns it off
 
 - ⚡ **YouTube links open in a second or two**: a video's qualities show with their sizes, and a playlist's videos are listed and ready to download; a video's subtitles, dubbed tracks, and chapters follow. When YouTube asks to confirm you're not a bot, the link is read the usual, slower way
+- ⚡ **Downloads start in seconds**: a download uses what Download options already read, and takes a video's plain files first, moving to its streams in pieces when their server refuses
+- 📏 The total size stays the one shown beside the quality, instead of moving up and down as the video downloads
+- 🔓 Vimeo videos their owner lets other sites show, and `v.redd.it` videos, download without a sign-in
+- 💬 A site that refuses a request now says so, instead of asking for a sign-in that wouldn't help
+- 🐞 Fixed: videos picked from a YouTube mix could download as others, as YouTube makes the mix up anew each time
+- 🐞 Fixed: yt-dlp refused some browsers' exported cookies files
 - ♾️ A YouTube mix, which never ends, downloads its first 50 videos
 - ⚙️ **Preferences** has a **Speed** page, shorter words, and a line that says when a change is saved; Esc closes it
 - ℹ️ **About** lists every shortcut and links to the privacy policy, the licences, and reporting a problem

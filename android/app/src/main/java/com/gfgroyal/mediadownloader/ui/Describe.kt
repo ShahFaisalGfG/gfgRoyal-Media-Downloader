@@ -38,32 +38,40 @@ fun formatDuration(seconds: Double): String {
  * value, so they never disagree.
  */
 fun Snapshot.shownFraction(): Double? = when {
-    phase == PHASE_WAIT -> null
+    phase == PHASE_WAIT || waitsForBytes -> null
     convertFraction >= 0 -> convertFraction
+    phase == PHASE_DOWNLOAD && piecesFraction >= 0 -> piecesFraction
     phase == PHASE_DOWNLOAD && total > 0 && !sizeGuessed -> itemFraction
     else -> null
 }
+
+/** True from a download's start until its first bytes arrive: it is "Starting", whatever yt-dlp calls it. */
+private val Snapshot.waitsForBytes: Boolean get() = phase == PHASE_DOWNLOAD && downloaded == 0L && stage == "Downloading"
+
+/** "205 of 606 MB", or only what has arrived when the site doesn't say how large the file is. */
+private fun Snapshot.sizes(): String = if (piecesFraction >= 0) formatBytes(downloaded) else bytesOf(downloaded, total, approx = sizeApprox)
 
 /** [fraction] as the whole percent people read: "34". */
 fun percentOf(fraction: Double): Int = (fraction.coerceIn(0.0, 1.0) * 100).roundToInt()
 
 /**
- * One line on how a download is going, for its row and the notification: "Video 2 of 4 · Downloading
+ * One line on how a download is going, for its row and the notification: "2 of 4 · Downloading
  * 45% · 3.2 MB of 7.1 MB · 1.2 MB/s · 12 s left", "Converting to MP3 · 40%", or a wait and its reason.
  */
 fun Snapshot?.describe(): String {
     if (this == null) return "Starting"
     val parts = mutableListOf<String>()
-    if (itemCount > 1 && itemIndex > 0) parts += "Video $itemIndex of $itemCount"
+    if (itemCount > 1 && itemIndex > 0) parts += "$itemIndex of $itemCount"
     when {
+        waitsForBytes -> parts += "Starting"
         phase == PHASE_WAIT -> {
             parts += stage
             if (reason.isNotEmpty()) parts += reason
         }
         convertFraction >= 0 -> parts += "$stage ${percentOf(convertFraction)}%"
-        phase == PHASE_DOWNLOAD && total > 0 && !sizeGuessed -> {
-            parts += "$stage ${percentOf(itemFraction)}%"
-            parts += "${formatBytes(downloaded)} of ${formatBytes(total)}"
+        phase == PHASE_DOWNLOAD && (piecesFraction >= 0 || (total > 0 && !sizeGuessed)) -> {
+            parts += "$stage ${percentOf(if (piecesFraction >= 0) piecesFraction else itemFraction)}%"
+            parts += sizes()
             if (speed > 0) parts += "${formatBytes(speed.toLong())}/s"
             if (eta >= 0) parts += "${formatDuration(eta.toDouble())} left"
         }
@@ -95,6 +103,7 @@ fun Snapshot.cardLine(): String {
     if (itemCount > 1 && itemIndex > 0) parts += "$itemIndex of $itemCount"
     val fraction = shownFraction()
     when {
+        waitsForBytes -> parts += "Starting"
         phase == PHASE_WAIT -> {
             parts += stage
             if (reason.isNotEmpty()) parts += reason
@@ -105,7 +114,7 @@ fun Snapshot.cardLine(): String {
         }
         fraction != null -> {
             parts += "${percentOf(fraction)}%"
-            parts += bytesOf(downloaded, total, approx = sizeApprox)
+            parts += sizes()
             if (speed > 0) parts += "${formatBytes(speed.toLong())}/s"
             if (eta >= 0) parts += "${formatDuration(eta.toDouble())} left"
         }

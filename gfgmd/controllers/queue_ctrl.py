@@ -30,7 +30,7 @@ from gfgmd.controllers.queue_rows import (ROLES, WAITING_GROUP, collection_value
 from gfgmd.core.archive import archive_path, read_archive_ids
 from gfgmd.core.auth import Checkout
 from gfgmd.core.captions import sidecars
-from gfgmd.core.command import SESSION_ARCHIVE, VAULT_ARCHIVE, Auth, RunPaths
+from gfgmd.core.command import SESSION_ARCHIVE, VAULT_ARCHIVE, Auth, RunPaths, folder_name
 from gfgmd.core.describe import Details, describe
 from gfgmd.core.extract import AudioExtractor, ExtractSpec
 from gfgmd.core.gallery import (GalleryExecutor, GallerySpec, has_photos_pass, kind_for, merge_results, photos_only,
@@ -38,6 +38,7 @@ from gfgmd.core.gallery import (GalleryExecutor, GallerySpec, has_photos_pass, k
 from gfgmd.core.jobs import STALL_SECONDS, ItemControls, JobExecutor, JobResult, JobSpec
 from gfgmd.core.lanes import LanesExecutor, active_items
 from gfgmd.core.lyrics import Fetch
+from gfgmd.core.public_pages import Pages, read_public
 from gfgmd.core.quick_info import Fetch as QuickFetch, QuickInfo, quick_info
 from gfgmd.core.naming import AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, group_of, remove_empty_scratch, remove_partials
 from gfgmd.core.options import DownloadOptions
@@ -46,8 +47,8 @@ from gfgmd.core.runner import Runner, run_to_completion
 from gfgmd.core.schedule import limit_at, next_queue_start, per_job_limit
 from gfgmd.core.secret_store import SecretError, wipe
 from gfgmd.core.spotify import SpotifyExecutor
-from gfgmd.core.sources import (Source, as_link, canonical_url, playlist_link, single_video, source_from_url,
-                                 video_link)
+from gfgmd.core.sources import (VIDEO_ID, Source, as_link, canonical_url, is_mix, playlist_link, single_video,
+                                 source_from_url, video_link, watch_link)
 from gfgmd.core.store import ACTIVE_STATES
 from gfgmd.models.list_model import DictListModel
 from gfgmd.services import power
@@ -232,7 +233,7 @@ class QueueController(QObject):
                  parent: QObject | None = None, runner: Runner = run_to_completion,
                  lyrics_fetch: Fetch | None = None, stall_seconds: float = STALL_SECONDS,
                  release_player: Callable[[list[str]], None] | None = None,
-                 quick_fetch: QuickFetch | None = None) -> None:
+                 quick_fetch: QuickFetch | None = None, pages: Pages | None = None) -> None:
         super().__init__(parent)
         self._context = context
         self._tools = tools
@@ -243,6 +244,8 @@ class QueueController(QObject):
         # The app reads YouTube's oEmbed page for the question's titles and thumbnails; tests leave
         # it out, so they never reach YouTube.
         self._quick_fetch = quick_fetch
+        # The pages some sites serve to everyone, where yt-dlp needs an account (tests pass a stand-in).
+        self._pages = pages
         self._quick_runner = TaskRunner(2, self)
         # The details of waiting videos a list names by link only, one download's at a time.
         self._describe_runner = TaskRunner(1, self)
@@ -588,7 +591,14 @@ class QueueController(QObject):
         if not items and self._listed(link, download_options):
             self.notice.emit("Already in the list with the same choices.")
             return True
-        self._add(link, source, download_options, items, title, thumbnail, not_before)
+        batch = bool(items) and is_mix(source) and all(VIDEO_ID.fullmatch(str(item.get("id") or "")) for item in items)
+        if batch:
+            # YouTube makes a mix up anew at each read, so the videos picked go by their links, not their places.
+            items = [{**item, "index": number, "url": watch_link(str(item["id"]), url)}
+                     for number, item in enumerate(items, start=1)]
+            download_options = download_options.with_changes(items="")
+        self._add(link, source, download_options, items, title, thumbnail, not_before,
+                  folder=folder_name(title or "Mix") if batch else "", batch=batch)
         self._after_change()
         return True
 
@@ -1236,11 +1246,15 @@ class QueueController(QObject):
                 executor = LanesExecutor(spec, context.tools, options.videos_at_once, **run_options,
                                          controls=partial(self._controls, job["id"]))
             else:
-                executor = JobExecutor(spec, context.tools, **run_options, controls=partial(self._controls, job["id"]))
+                key = (job["url"], int(account["id"]) if account else 0)
+                executor = JobExecutor(spec, context.tools, **run_options, controls=partial(self._controls, job["id"]),
+                                       details=partial(self._known_details, key, source, auth))
             running.executor = executor
             if running.stop_reason:
                 return JobResult("stopped")
             result = executor.run()
+            if result.state != "done" and not running.stop_reason:
+                context.details.forget((job["url"], int(account["id"]) if account else 0))
             if has_photos_pass(source, options) and pictures_follow(result) and not running.stop_reason:
                 # The post's pictures, after its videos (yt-dlp saves no pictures).
                 pictures = self._save_pictures(running, job, source, auth, options, saved, images_only=True)
@@ -1253,6 +1267,14 @@ class QueueController(QObject):
                     context.vault.checkin(account["id"], checkout)
                 except (SecretError, OSError, TimeoutError) as error:
                     write_log(f"Sign-in cookies couldn't be stored back: {error}", "critical")
+
+    def _known_details(self, key: tuple[str, int], source: Source, auth: Auth | None) -> dict[str, Any] | None:
+        """On the pool: the link's details from Download options, else from what its site serves to
+        everyone; None leaves the link to yt-dlp."""
+        info = self._context.details.get(key)
+        if info is None and auth is None and self._pages is not None:
+            info = read_public(source, key[0], self._pages)
+        return info
 
     def _save_pictures(self, running: _Running, job: dict[str, Any], source: Source, auth: Auth | None,
                        options: DownloadOptions, saved: Callable[[dict[str, Any], Path], None],

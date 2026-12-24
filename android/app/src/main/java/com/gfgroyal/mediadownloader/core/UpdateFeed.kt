@@ -51,7 +51,7 @@ data class UpdateSource(
 ) {
     fun fileUrl(tag: String, name: String) = "$baseUrl/releases/download/$tag/$name"
     fun releaseUrl(tag: String) = "$baseUrl/releases/tag/$tag"
-    val userAgent: String get() = "gfgRoyal-Media-Downloader-Android/$version"
+    val userAgent: String get() = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 }
 
 data class UpdateFile(val name: String, val size: Long, val sha256: String)

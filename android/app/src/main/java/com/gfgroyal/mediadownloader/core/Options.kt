@@ -74,6 +74,8 @@ data class DownloadOptions(
     @SerialName("split_chapters") val splitChapters: Boolean = false,
     @SerialName("save_photos") val savePhotos: Boolean = true,
     @SerialName("videos_at_once") val videosAtOnce: Int = 1,
+    /** The very videos to download, for a mix: YouTube makes another one each time, so places in it mean nothing. */
+    @SerialName("list_urls") val listUrls: List<String> = emptyList(),
 ) {
     /** Return this, or throw IllegalArgumentException naming the first value that can't be used. */
     fun validate(): DownloadOptions {

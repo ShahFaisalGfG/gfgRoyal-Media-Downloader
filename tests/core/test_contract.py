@@ -92,3 +92,14 @@ def test_analyze_and_check_commands_parse(tmp_path: Path) -> None:
     assert_accepted(command)
     assert_accepted(describe_command([VIDEO], TOOLS, tmp_path, Auth(cookies_file=str(tmp_path / "c.txt")),
                                      OPTION_SETS["everything"]))
+
+
+def test_the_quicker_starts_parse(tmp_path: Path) -> None:
+    assert TOOLS is not None
+    paths = RunPaths(tmp_path, tmp_path / ".archives" / "a.txt", tmp_path / "job", tmp_path / "cache")
+    source = source_from_url(VIDEO)
+    assert_accepted(download_command(VIDEO, source, DownloadOptions(), TOOLS, paths, quick=True, pieces=True))
+    command = download_command(VIDEO, source, DownloadOptions(), TOOLS, paths, details=str(tmp_path / "none.json"))
+    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+                            creationflags=hidden_window_flags())
+    assert ": error: " not in result.stderr and "none.json" in result.stderr  # taken, then found missing

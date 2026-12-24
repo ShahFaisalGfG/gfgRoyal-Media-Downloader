@@ -99,4 +99,11 @@ class PlaybackTest {
         assertEquals(TrackPreference("ur", null, false), trackPreference("off", LANGUAGE_ORIGINAL, LANGUAGE_PHONE, "ur"))
         assertEquals(TrackPreference(null, null, true), trackPreference("on", LANGUAGE_PHONE, LANGUAGE_PHONE, ""))
     }
+
+    @Test
+    fun theShownVolumeIsThePhonesOwn() {
+        assertEquals(listOf(0, 1, 15, 0, 15), listOf(0.4f, 0.9f, 14.6f, -1f, 20f).map { volumeStep(it, 15) })
+        assertEquals(listOf(0, 7, 53, 100), listOf(0, 1, 8, 15).map { volumePercent(it, 15) })
+        assertEquals(0, volumePercent(3, 0))
+    }
 }

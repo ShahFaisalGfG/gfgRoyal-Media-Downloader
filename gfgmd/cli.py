@@ -38,6 +38,7 @@ from gfgmd.core.naming import normalize_downloads
 from gfgmd.core.options import DownloadOptions, check_proxy, parse_time
 from gfgmd.core.platform import set_responsive
 from gfgmd.core.progress import Event, Snapshot
+from gfgmd.core.public_pages import WebPages, read_public
 from gfgmd.core.search import FIRST_RESULTS, MORE_RESULTS, SearchResult, clean_query
 from gfgmd.core.search import search as run_search
 from gfgmd.core.spotify import SpotifyExecutor
@@ -579,7 +580,8 @@ def run(argv: Sequence[str] | None = None) -> int:
         executor = LanesExecutor(spec, lambda: tools, options.videos_at_once, on_file=reporter.in_turn(console.saved),
                                  on_event=reporter, lyrics_fetch=fetch_json)
     else:
-        executor = JobExecutor(spec, lambda: tools, on_file=console.saved, on_event=reporter, lyrics_fetch=fetch_json)
+        executor = JobExecutor(spec, lambda: tools, on_file=console.saved, on_event=reporter, lyrics_fetch=fetch_json,
+                               details=None if auth else lambda: read_public(source, spec.url, WebPages()))
     holder.append(executor)
     console.started(url, options.kind, output_root)
     if video_alone:

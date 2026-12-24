@@ -1,6 +1,7 @@
 package com.gfgroyal.mediadownloader.core
 
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -11,8 +12,9 @@ import kotlinx.serialization.json.putJsonObject
  * the player, and solves YouTube's challenge to get links it can download, which takes many seconds; the
  * link sheet only lists qualities, which YouTube's player service answers outright. It is asked as the
  * client yt-dlp itself uses where it can't run JavaScript. A first request often gets a sign-in check and
- * a visitor ID; the ID goes with the next request, as a browser would send it. The video's own page lists
- * the same details. Anything but a plain answer from those (a live stream, a private video) is left to yt-dlp.
+ * a visitor ID; the ID goes with the next request, as a browser would send it. Anything but a plain answer
+ * (a live stream, a private video) is left to yt-dlp, which starts as soon as YouTube turns a request away.
+ * When the answer has the streams' addresses, the download starts from it without reading the video again.
  */
 
 const val PLAYER_URL = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
@@ -55,36 +57,6 @@ fun asksToSignIn(data: JsonObject): Boolean = data["playabilityStatus"].obj?.get
 /** The visitor ID YouTube gave with an answer, or "". */
 fun visitorFrom(data: JsonObject): String = data["responseContext"].obj?.get("visitorData").text()
 
-/** A video's own page, which carries the same answer as the service. */
-fun watchPage(videoId: String): String = "https://www.youtube.com/watch?v=$videoId&hl=en"
-
-/** The player's answer inside a video's page; null when the page has none. */
-fun playerFromPage(html: String): JsonObject? {
-    val mark = html.indexOf(PAGE_ANSWER).takeIf { it >= 0 } ?: return null
-    val start = mark + PAGE_ANSWER.length - 1
-    val end = jsonEnd(html, start).takeIf { it > start } ?: return null
-    return runCatching { STRICT_JSON.parseToJsonElement(html.substring(start, end)) }.getOrNull() as? JsonObject
-}
-
-private const val PAGE_ANSWER = "ytInitialPlayerResponse = {"
-
-/** Where the JSON object that starts at [start] ends (after its last brace), or -1. */
-private fun jsonEnd(text: String, start: Int): Int {
-    var depth = 0
-    var quoted = false
-    var index = start
-    while (index < text.length) {
-        when (text[index]) {
-            '\\' -> if (quoted) index++
-            '"' -> quoted = !quoted
-            '{' -> if (!quoted) depth++
-            '}' -> if (!quoted && --depth == 0) return index + 1
-        }
-        index++
-    }
-    return -1
-}
-
 /** The service's answer as yt-dlp's details, for [parseInfo]; null when yt-dlp has to read the link instead. */
 fun infoFromPlayer(data: JsonObject, videoId: String): JsonObject? {
     if (data["playabilityStatus"].obj?.get("status").text() != "OK") return null
@@ -101,10 +73,44 @@ fun infoFromPlayer(data: JsonObject, videoId: String): JsonObject? {
         put("extractor_key", "Youtube")
         put("webpage_url", "https://www.youtube.com/watch?v=$videoId")
         put("duration", video["lengthSeconds"].text().toDoubleOrNull() ?: 0.0)
+        put("extractor", "youtube")
+        put("channel_id", video["channelId"].text())
+        put("description", video["shortDescription"].text())
+        putAll(songFrom(video["shortDescription"].text()))
+        put("subtitles", captions(data, automatic = false))
+        put("automatic_captions", captions(data, automatic = true))
         video["thumbnail"].obj?.get("thumbnails")?.let { put("thumbnails", it) }
         put("formats", buildJsonArray { formats.forEach(::add) })
     }
 }
+
+/** True when every stream in [info] has its address, so a download can start from it. */
+fun hasAddresses(info: JsonObject): Boolean = info["formats"].array.orEmpty().let { formats -> formats.isNotEmpty() && formats.all { it.obj?.get("url").truthy() } }
+
+private val SONG = Regex("Provided to YouTube by [^\\n]+\\n+([^\u00b7\\n]+)\u00b7([^\\n]+)\\n+([^\\n]+)")
+
+/** The song's own title, artist, and album, which YouTube writes into the description of a label's upload. */
+private fun songFrom(description: String): JsonObject {
+    val (track, artist, album) = SONG.find(description)?.destructured ?: return JsonObject(emptyMap())
+    return buildJsonObject {
+        put("track", track.trim())
+        put("artist", artist.split('\u00b7').joinToString(", ") { it.trim() })
+        put("album", album.trim())
+    }
+}
+
+/** The video's captions by language, as yt-dlp lists them; those that need more than their address are left out. */
+private fun captions(data: JsonObject, automatic: Boolean): JsonObject = buildJsonObject {
+    data["captions"].obj?.get("playerCaptionsTracklistRenderer").obj?.get("captionTracks").array.orEmpty().mapNotNull { it.obj }
+        .filter { (it["kind"].text() == "asr") == automatic && it["baseUrl"].text().startsWith("https://") && "exp=xpe" !in it["baseUrl"].text() }
+        .groupBy { it["languageCode"].text() }.forEach { (language, tracks) ->
+            put(language, buildJsonArray {
+                tracks.forEach { track -> addJsonObject { put("url", "${track["baseUrl"].text()}&fmt=vtt"); put("ext", "vtt") } }
+            })
+        }
+}
+
+private fun kotlinx.serialization.json.JsonObjectBuilder.putAll(values: JsonObject) = values.forEach { (key, value) -> put(key, value) }
 
 /** One of the service's formats as yt-dlp names its parts; null when it is neither video nor audio. */
 private fun playerFormat(format: JsonObject): JsonObject? {
@@ -113,6 +119,19 @@ private fun playerFormat(format: JsonObject): JsonObject? {
     val video = type.startsWith("video/")
     if (codec.isEmpty() || (!video && !type.startsWith("audio/"))) return null
     return buildJsonObject {
+        val track = format["audioTrack"].obj
+        val language = track?.get("id").text().substringBefore('.')
+        put("format_id", listOf(format["itag"].text(), if (format["isDrc"].truthy()) "drc" else "", language).filter { it.isNotEmpty() }.joinToString("-"))
+        format["url"]?.let { put("url", it) }
+        put("protocol", "https")
+        put("ext", if (type.substringBefore(';').endsWith("/webm")) "webm" else if (video) "mp4" else "m4a")
+        format["fps"]?.let { put("fps", it) }
+        put("tbr", (format["averageBitrate"].number() ?: format["bitrate"].number() ?: 0.0) / 1000)
+        if (language.isNotEmpty()) {
+            put("language", language)
+            put("language_preference", if (track?.get("audioIsDefault").truthy()) 10 else -1)
+            put("format_note", track?.get("displayName").text())
+        }
         put("vcodec", if (video) codec else "none")
         put("acodec", if (video) "none" else codec)
         format["width"]?.let { put("width", it) }

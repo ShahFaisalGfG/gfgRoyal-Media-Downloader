@@ -82,7 +82,19 @@ class CommandTest {
         val usual = downloadCommand(url, sourceFromUrl(url), DownloadOptions(), tools, paths)
         val quick = downloadCommand(url, sourceFromUrl(url), DownloadOptions(), tools, paths, quick = true)
         assertEquals("youtube:player_client=visionos", quick.value("--extractor-args"))
-        assertEquals(usual, quick - setOf("--extractor-args", "youtube:player_client=visionos"))
+        assertEquals("lang,res,proto:https,vcodec:h264,acodec:aac", quick.value("--format-sort"))
+        assertEquals(usual.map { it.replace("proto:m3u8", "proto:https") }, quick - setOf("--extractor-args", "youtube:player_client=visionos"))
+    }
+
+    @Test
+    fun aDownloadFromReadDetailsDoesNotReadTheLinkAgain() {
+        val url = "https://www.reddit.com/r/videos/comments/6rrwyj/x/"
+        val usual = downloadCommand(url, sourceFromUrl(url), DownloadOptions(), tools, paths)
+        val ready = downloadCommand(url, sourceFromUrl(url), DownloadOptions(), tools, paths, details = "/job/details.json")
+        assertEquals("/job/details.json", ready.value("--load-info-json"))
+        assertFalse(url in ready)
+        assertEquals("plain files start at once and their size is known", "lang,res,proto:https,vcodec:h264,acodec:aac", ready.value("--format-sort"))
+        assertEquals(usual.dropLast(2).map { it.replace("proto:m3u8", "proto:https") }, ready.dropLast(2))
     }
 
     @Test

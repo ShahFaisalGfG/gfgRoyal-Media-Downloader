@@ -199,6 +199,8 @@ data class Snapshot(
     var reason: String = "",
     /** True while the total includes an estimate (a bitrate guess or yt-dlp's running estimate). */
     var sizeApprox: Boolean = false,
+    /** How far a stream in pieces is by its pieces, when the site doesn't say how large it is; else -1. */
+    var piecesFraction: Double = -1.0,
 ) {
     /** True while the total is yt-dlp's opening guess from one small part. */
     val sizeGuessed: Boolean get() = total in 1 until FIRST_GUESS_BYTES
@@ -218,10 +220,11 @@ class ProgressTracker(
     private val lock = Any()
     private val snap = Snapshot(itemCount = expected)
     private var parts = mutableMapOf<String, Long>()
-    // The parts whose size is exact (from the format list or yt-dlp's download), which an estimate mustn't
-    // replace, and the parts whose size is still a guess.
+    // The parts whose size is exact (from the format list or yt-dlp's download), and those still a guess.
     private var listedParts = mutableSetOf<String>()
     private var guessedParts = mutableSetOf<String>()
+    // The guessed parts whose size came with the list, worked out from the stream's rate.
+    private var roughParts = mutableSetOf<String>()
     private var doneParts = mutableMapOf<String, Long>()
     private val seenItems = mutableSetOf<String>()
     val files = mutableListOf<JsonObject>()
@@ -306,6 +309,7 @@ class ProgressTracker(
                 parts = mutableMapOf()
                 listedParts = mutableSetOf()
                 guessedParts = mutableSetOf()
+                roughParts = mutableSetOf()
                 for (part in data["parts"].array.orEmpty().mapNotNull { it.obj }) {
                     val exact = part["filesize"].number()?.takeIf { it != 0.0 }
                     val size = exact ?: part["filesize_approx"].number() ?: 0.0
@@ -313,6 +317,7 @@ class ProgressTracker(
                     parts[id] = size.toLong()
                     // A listed exact size holds; filesize_approx is a guess from the bitrate, often far off.
                     if (exact != null) listedParts.add(id) else guessedParts.add(id)
+                    if (exact == null && size > 0) roughParts.add(id)
                 }
             }
             "dl" -> applyDownload(data)
@@ -383,9 +388,11 @@ class ProgressTracker(
         snap.eta = -1
         snap.fragment = ""
         snap.sizeApprox = false
+        snap.piecesFraction = -1.0
         parts = mutableMapOf()
         listedParts = mutableSetOf()
         guessedParts = mutableSetOf()
+        roughParts = mutableSetOf()
         doneParts = mutableMapOf()
         lastBytes = -1L to -1L
         moved()
@@ -421,27 +428,35 @@ class ProgressTracker(
         snap.eta = progress["eta"].number()?.toInt() ?: -1
         snap.fragment = if (index != null && count != null) "$index/$count" else ""
         snap.stage = if (snap.isLive) "Recording" else "Downloading"
-        // An exact size (live or listed) holds. yt-dlp's running estimate for a stream that comes in pieces
-        // replaces only a guess (the list's bitrate-based size, or none), and only once it moves by more than
-        // ESTIMATE_SLACK, since it changes with every piece; while any part is still a guess the card marks
-        // the total with "~".
+        // A listed size holds from start to end, exact or not: it is the one shown beside the quality that
+        // was picked. yt-dlp's running estimate for a stream that comes in pieces changes with every piece,
+        // so it stands in only for a part the list gave no size, and only once it moves by more than
+        // ESTIMATE_SLACK; while any part is a guess the card marks the total with "~". Such an estimate still
+        // wanders (145 MB, 282 MB, 146 MB for one video), so the phone shows how many pieces are in instead.
         if (formatId.isNotEmpty() && total != 0L) {
             if (exact != null) {
                 parts[formatId] = exact
                 listedParts.add(formatId)
                 guessedParts.remove(formatId)
-            } else if (formatId !in listedParts) {
+            } else if (formatId !in listedParts && formatId !in roughParts) {
                 val held = parts[formatId] ?: 0L
                 if (held == 0L || kotlin.math.abs(total - held) > held * ESTIMATE_SLACK) parts[formatId] = total
                 guessedParts.add(formatId)
             }
         }
+        val inPieces = index != null && count != null && count > 0
+        val unlisted = inPieces && exact == null && formatId !in listedParts && formatId !in roughParts
+        val streams = maxOf(parts.size, doneParts.size + 1)
+        snap.piecesFraction = if (unlisted) minOf((doneParts.size + index!!.toDouble() / count!!) / streams, 0.999) else -1.0
         snap.sizeApprox = guessedParts.isNotEmpty() || (formatId.isEmpty() && exact == null)
         val doneBytes = doneParts.values.sum()
         val expectedBytes = parts.values.sum().takeIf { it != 0L } ?: total
         snap.downloaded = doneBytes + downloaded
         snap.total = if (expectedBytes != 0L) maxOf(expectedBytes, snap.downloaded) else 0
         snap.itemFraction = when {
+            // A rough size can be well off, so how far a stream in pieces is comes from its pieces.
+            formatId in roughParts && index != null && count != null && count > 0 && snap.total != 0L ->
+                minOf((doneBytes + parts.getValue(formatId) * (index.toDouble() / count)) / snap.total, 0.999)
             snap.total != 0L -> minOf(snap.downloaded.toDouble() / snap.total, 0.999)
             index != null && count != null && count > 0 -> minOf(index.toDouble() / count, 0.999)
             else -> 0.0

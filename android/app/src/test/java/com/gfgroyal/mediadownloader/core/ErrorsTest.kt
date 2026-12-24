@@ -20,6 +20,38 @@ class ErrorsTest {
         }
     }
 
+    /** What sites say today, as yt-dlp passed it on (2026-12-24). */
+    @Test
+    fun aSignInIsAskedForOnlyWhenItHelps() {
+        fun key(text: String) = explain(text, signedIn = false).category.key
+        assertEquals("bot_check", key("[youtube] Mqb-isSWdMg: Sign in to confirm you\u2019re not a bot. Use --cookies-from-browser or --cookies for the authentication"))
+        assertEquals("auth_required", key("[youtube] x: Sign in to confirm your age. This video may be inappropriate for some users."))
+        assertEquals("limited_or_private", key("[Instagram] x: Requested content is not available, rate-limit reached or login required. Use --cookies"))
+        for (text in listOf("[generic] zv89llsvexdz: Unable to download webpage: HTTP Error 403: Blocked", "unable to download video data: HTTP Error 403: Forbidden",
+            "[youtube] x: The page needs to be reloaded.", "[Tumblr] x: ('Connection aborted.', ConnectionResetError(10054))", "yt-dlp exited with status 1",
+            "[youtube] x: Video unavailable. This content isn\u2019t available, try again later. The current session has been rate-limited by YouTube for up to an hour.")) {
+            assertEquals(text, false, explain(text, signedIn = false).needsSignIn)
+        }
+        assertEquals("refused", key("HTTP Error 403: Forbidden"))
+        assertEquals("rate_limited", key("Video unavailable. This content isn\u2019t available, try again later. The current session has been rate-limited by YouTube for up to an hour."))
+        assertEquals("reload", key("[youtube] x: The page needs to be reloaded."))
+    }
+
+    /** Dailymotion refused one read and answered the next, seconds later. */
+    @Test
+    fun onlyAnswersThatPassAreWorthAnotherTry() {
+        for (text in listOf("[dailymotion] x5kesuj: The extractor is attempting impersonation, but none of these impersonate targets are available", "HTTP Error 403: Forbidden",
+            "[youtube] x: The page needs to be reloaded.", "yt-dlp exited with status 1")) assertEquals(text, true, explain(text).passes)
+        for (text in listOf("Sign in to confirm you're not a bot", "Private video", "getaddrinfo failed", "HTTP Error 429", "has been removed")) assertEquals(text, false, explain(text).passes)
+    }
+
+    @Test
+    fun aFailedReadDoesNotSpeakOfADownload() {
+        for (text in listOf("something nobody has seen", "getaddrinfo failed", "HTTP Error 429", "HTTP Error 403")) {
+            assertEquals(text, false, "download" in explain(text).whileReading)
+        }
+    }
+
     @Test
     fun theMostSevereFailureDecides() {
         val failures = listOf(classify("Private video", "a"), classify("getaddrinfo failed"), classify("No space left on device"))

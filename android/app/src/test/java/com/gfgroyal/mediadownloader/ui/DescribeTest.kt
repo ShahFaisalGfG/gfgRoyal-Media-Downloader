@@ -23,6 +23,13 @@ class DescribeTest {
 
     @Test
     fun conversionsAndWaitsReadPlainly() {
+        // Until the first bytes arrive a download is starting, whatever yt-dlp calls it.
+        val early = Snapshot(stage = "Downloading", phase = PHASE_DOWNLOAD, total = 26_455_880)
+        assertEquals(listOf("Starting", "Starting", null), listOf(early.cardLine(), early.describe(), early.shownFraction()))
+        // A site that doesn't say how large a file is gets no total: a guess would wander.
+        val unlisted = Snapshot(stage = "Downloading", phase = PHASE_DOWNLOAD, downloaded = 33 * 1024 * 1024, total = 154 * 1024 * 1024, sizeApprox = true, piecesFraction = 0.21)
+        assertEquals("21% \u00b7 33.0 MB", unlisted.cardLine())
+        assertEquals("Downloading 21% \u00b7 33.0 MB", unlisted.describe())
         assertEquals("40% \u00b7 Converting to MP3", Snapshot(phase = PHASE_POST, stage = "Converting to MP3", convertFraction = 0.4).cardLine())
         val wait = Snapshot(phase = PHASE_WAIT, stage = "Waiting", reason = "the site asked to slow down", convertFraction = 0.4)
         assertEquals("Waiting \u00b7 the site asked to slow down", wait.cardLine())

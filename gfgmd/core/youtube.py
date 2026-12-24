@@ -32,8 +32,6 @@ LIST_MAX_PAGES = 50
 _TIMEOUT = 8.0
 # A video's page is about 1.5 MB.
 _MAX_BYTES = 8 * 1024 * 1024
-# A plain browser name: YouTube refuses some requests from Python's own.
-_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) gfgRoyal-Media-Downloader"
 # The web page's client, whose number goes in a header beside its name in the request.
 _CLIENT_VERSION = "2.20260114.08.00"
 _CLIENT_HEADERS = {"X-YouTube-Client-Name": "1", "X-YouTube-Client-Version": _CLIENT_VERSION}
@@ -50,7 +48,7 @@ Fetch = Callable[[str, "dict[str, Any] | None"], str]
 
 def fetch(url: str, body: dict[str, Any] | None = None) -> str:
     """GET a YouTube page, or POST a JSON body, through the app's proxy. Raises OSError or ValueError."""
-    headers = {"User-Agent": _USER_AGENT, "Accept-Language": "en", "Accept-Encoding": "gzip"}
+    headers = {"User-Agent": web.USER_AGENT, "Accept-Language": "en", "Accept-Encoding": "gzip"}
     data = None
     if body is not None:
         data = json.dumps(body).encode("utf-8")

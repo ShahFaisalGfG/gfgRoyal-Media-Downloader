@@ -166,29 +166,21 @@ fun SettingsScreen(model: MainViewModel, scrollState: ScrollState, contentPaddin
 
 /**
  * Sign-ins for the sites that need them for some videos (age-restricted, members-only, private ones) or
- * that turn signed-out phones away. Sign in on the site's own page, or import a cookies.txt saved from a
- * browser; the app keeps them encrypted.
+ * that turn signed-out phones away: on the site's own page, kept encrypted by the app.
  */
 @Composable
 private fun SignInsSection(model: MainViewModel) {
     val signedIn by model.signIns.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    var importing by remember { mutableStateOf<Site?>(null) }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val site = importing
-        if (uri != null && site != null) model.importCookies(site, uri)
-        importing = null
-    }
     SettingsSection("Sign-ins") {
         SITES.filter { it.signsIn && !it.galleryOnly }.forEachIndexed { index, site ->
-            SignInRow(site, signedIn[site.key], divider = index > 0, model, onImport = { importing = site; pick.launch(arrayOf("text/plain", "application/octet-stream", "*/*")) })
+            SignInRow(site, signedIn[site.key], divider = index > 0, model)
         }
     }
 }
 
-/** One site: whether it is signed in ([expiry] null when not, 0 when its end isn't known), and a menu to change that. */
+/** One site: whether it is signed in ([expiry] null when not, 0 when its end isn't known), which a tap changes. */
 @Composable
-private fun SignInRow(site: Site, expiry: Long?, divider: Boolean, model: MainViewModel, onImport: () -> Unit) {
+private fun SignInRow(site: Site, expiry: Long?, divider: Boolean, model: MainViewModel) {
     val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     Box {
@@ -201,15 +193,10 @@ private fun SignInRow(site: Site, expiry: Long?, divider: Boolean, model: MainVi
                 expiry > 0 -> "Signed in until ${DateFormat.getDateInstance().format(Date(expiry * 1000))}"
                 else -> "Signed in"
             },
-            onClick = { menu = true },
+            onClick = { if (expiry != null) menu = true else context.startActivity(SignInActivity.intent(context, site)) },
         )
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            if (expiry != null) {
-                MenuItem("Sign out", { menu = false }) { model.signOut(site) }
-            } else {
-                MenuItem("Sign in", { menu = false }) { context.startActivity(SignInActivity.intent(context, site)) }
-                MenuItem("Import cookies file", { menu = false }, onClick = onImport)
-            }
+            MenuItem("Sign out", { menu = false }) { model.signOut(site) }
         }
     }
 }

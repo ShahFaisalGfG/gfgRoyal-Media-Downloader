@@ -31,7 +31,21 @@ data class Category(val key: String, val policy: Policy, val message: String, va
 }
 
 /** One classified error line. */
-data class Failure(val category: Category, val text: String, val itemId: String = "")
+data class Failure(val category: Category, val text: String, val itemId: String = "") {
+    /** True when an account on the site is what this link needs, so the app offers to sign in. */
+    val needsSignIn: Boolean get() = category.action == "signin"
+
+    /** True for an answer that is often gone a moment later, so a read is worth one more try by itself. */
+    val passes: Boolean get() = category.key in setOf("unknown", "reload", "refused")
+
+    /** What the user reads when a link can't be read: nothing has been downloaded yet, so nothing about a download. */
+    val whileReading: String get() = when (category.key) {
+        "unknown" -> "The site gave an answer the app couldn't use. Try again in a moment."
+        "stalled", "network" -> "The site couldn't be reached. Check your internet connection and try again."
+        "rate_limited" -> "The site is turning away requests for now. Try again later."
+        else -> category.final
+    }
+}
 
 /*
  * The desktop's categories, with the words for a phone: "storage" for the drive, the folder actions
@@ -43,6 +57,13 @@ val CATEGORIES: Map<String, Category> = listOf(
     Category("cookies_stale", Policy.STOP, "Your sign-in to this site has expired. Sign in again.", "signin"),
     Category("bot_check", Policy.UPDATE, "The site wants to check that you aren't a bot. Signing in to the site " +
         "usually fixes this.", "signin"),
+    // Not in the desktop's list yet: what the phone app tells apart so it asks for a sign-in only when one helps.
+    Category("refused", Policy.UPDATE, "The site refused this request. Try again later."),
+    Category("limited_or_private", Policy.STOP, "The site won't show this without an account right now. Try again " +
+        "later, or sign in.", "signin"),
+    Category("reload", Policy.RETRY, "The site didn't answer properly; trying again.",
+        finalMessage = "The site didn't answer properly. Try again in a moment."),
+    Category("text_only", Policy.SKIP, "This post has no video, picture, or sound."),
     Category("rate_limited", Policy.RETRY, "The site is getting too many downloads from you, so the app is waiting " +
         "before trying again.", finalMessage = "The site turned away too many downloads. Try again later."),
     Category("private", Policy.SKIP, "This is private."),
@@ -87,6 +108,10 @@ val CATEGORIES: Map<String, Category> = listOf(
 
 // Ordered: the first matching rule wins, so specific messages come before general ones.
 private val RULES: List<Pair<String, Regex>> = listOf(
+    // The phone's own rules come first; each is a message the desktop's would take for something else.
+    "rate_limited" to "session has been rate-limited|content isn.?t available, try again later",
+    "limited_or_private" to "rate-limit reached or login required",
+    "reload" to "page needs to be reloaded|failed to extract any player response|attempting impersonation",
     "cookies_stale" to "cookies are no longer valid|cookies? (?:have|has) (?:been )?rotated",
     "bot_check" to "not a bot|confirm you.?re not a bot",
     "auth_required" to "sign in to confirm your age|age.restricted|members.only|join this channel|" +
@@ -145,6 +170,19 @@ fun classify(text: String, itemId: String = "", signedIn: Boolean = true, single
     }
     return Failure(CATEGORIES.getValue("unknown"), text, itemId)
 }
+
+/**
+ * [classify] for what the phone shows. The desktop's rules take every "HTTP Error 403" for a check that
+ * you aren't a bot; without the site's own words for that, it is only a refusal, which no sign-in is
+ * known to fix.
+ */
+fun explain(text: String, itemId: String = "", signedIn: Boolean = true, single: Boolean = false): Failure {
+    val failure = classify(text, itemId, signedIn, single)
+    if (failure.category.key != "bot_check" || BOT_WORDS.containsMatchIn(text)) return failure
+    return failure.copy(category = CATEGORIES.getValue("refused"))
+}
+
+private val BOT_WORDS = Regex("not a bot|captcha", RegexOption.IGNORE_CASE)
 
 /** What one attempt's failures mean for the job as a whole. */
 data class Verdict(val policy: Policy, val failures: List<Failure>, val skippedIds: List<String>) {

@@ -8,7 +8,9 @@ yt-dlp supports, straight into your phone's Download folder.
   that let you set an external downloader, such as ReVanced and Morphe, work the same way: give them
   the package name `com.gfgroyal.mediadownloader`.
 - **Paste.** Copy a link, open the app, and tap **Paste** to see what it holds: the title,
-  every quality with its file size, and a playlist's or channel's videos to pick from.
+  every quality with its file size, and a playlist's or channel's videos to pick from. A YouTube mix
+  goes on without end, so it shows 50 videos, and **Load 50 more** adds the next ones. A Reddit post's
+  pictures are saved too, a gallery in a folder of its own.
 - **Save as Auto, Video, or Audio.** Auto saves music sites' links (YouTube Music, SoundCloud,
   Bandcamp) as audio and everything else as video.
 - **Search.** Type in the search box to find videos on YouTube, or with Save as Audio, songs on
@@ -33,8 +35,9 @@ yt-dlp supports, straight into your phone's Download folder.
   captions or from LRCLIB (switch the online lookup off in Settings). The `.lrc` lyrics file sits
   beside the song, where music players find it, as subtitles sit beside their video. In the Library,
   **Save the audio** turns a saved video into a song.
-- **Sign-ins.** For videos that need an account, sign in to the site in Settings, or import a cookies
-  file. Sign-ins are encrypted with a key Android keeps for this app.
+- **Sign-ins.** Public posts need no account. For videos that do, the app offers **Sign in** when it
+  can't read the link, and reads it again once you have. You can also sign in to the site in Settings.
+  Sign-ins are encrypted with a key Android keeps for this app.
 - **gfgLock vaults.** With [gfgLock](https://github.com/ShahFaisalGfG/gfgLock) installed, pair a vault
   in Settings and turn on **Save to gfgLock** for a download: the file goes into the encrypted vault and
   never into the phone's folders.
@@ -71,7 +74,7 @@ foreground service. [youtubedl-android](https://github.com/yausername/youtubedl-
 provides Python 3.12, yt-dlp, FFmpeg, and QuickJS; the app runs yt-dlp itself (see
 `engine/YtDlp.kt`) and keeps it up to date from yt-dlp's releases, checking each file against the
 release's SHA2-256SUMS. YouTube's JavaScript checks are solved by the phone's V8 engine
-(androidx.javascriptengine) through a yt-dlp plugin (`assets/ytdlp-plugin/gfgmd_v8.py`,
+(androidx.javascriptengine, which has no language data, so the plugin stands in for it) through a yt-dlp plugin (`assets/ytdlp-plugin/gfgmd_v8.py`,
 `engine/JsSolver.kt`), with QuickJS left as the fallback.
 
 The look ("gfgRoyal Aurora") comes from the design kit in `kit/` (package `com.gfgroyal.kit`): the
@@ -85,8 +88,12 @@ see those fallbacks on any phone.
 
 `app/src/main/java/com/gfgroyal/mediadownloader/core/` is a port of the desktop engine in `gfgmd/core`
 (the yt-dlp commands, link classification, progress parsing, file names, error categories, search,
-captions and lyrics, audio extraction, and the signed update feed). It has no Android code, so its tests run on the PC, and they replay vectors the
-desktop engine writes, so the two stay in step:
+captions and lyrics, audio extraction, and the signed update feed). It has no Android code, so its tests
+run on the PC, and they replay vectors the desktop engine writes, so the two stay in step. The readers
+beside it are the phone's own: YouTube's videos, playlists, and mixes come straight from its services, and
+Reddit and Vimeo posts from the pages those sites show everyone (`engine/SiteReader.kt` fetches them). A
+download starts from the details the link sheet read (`--load-info-json`), so the link isn't read twice.
+To write the vectors again:
 
 ```powershell
 .venv\Scripts\python.exe android\scripts\make_engine_vectors.py

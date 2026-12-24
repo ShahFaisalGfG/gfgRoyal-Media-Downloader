@@ -229,10 +229,15 @@ def single_video(source: Source) -> Source:
 def video_link(source: Source, url: str) -> str:
     """The link to the video a playlist link was opened on, on the same YouTube site (YouTube Music
     stays YouTube Music), without the playlist."""
+    return watch_link(single_video(source).source_id, url)
+
+
+def watch_link(video_id: str, url: str) -> str:
+    """The link to a video alone, on the YouTube site `url` is on."""
     host = (urlparse(url.strip()).hostname or "").lower()
     if host not in YOUTUBE_HOSTS:
         host = "www.youtube.com"
-    return f"https://{host}/watch?v={single_video(source).source_id}"
+    return f"https://{host}/watch?v={video_id}"
 
 
 def playlist_link(source: Source) -> str:

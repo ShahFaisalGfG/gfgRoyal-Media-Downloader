@@ -103,3 +103,9 @@ def test_checkin_after_sign_out_does_not_restore(tmp_path: Path) -> None:
     vault.delete(3)
     vault.checkin(3, checkout)
     assert not vault.exists(3) and not checkout.path.exists()
+
+
+def test_the_subdomain_mark_follows_the_domains_dot() -> None:
+    """yt-dlp refuses a whole cookies file where the two disagree, as some browsers' exports do."""
+    text = format_netscape(parse_netscape(".x.com\tFALSE\t/\tTRUE\t0\ta\t1\nx.com\tTRUE\t/\tTRUE\t0\tb\t2\n"))
+    assert ".x.com\tTRUE\t/" in text and "\nx.com\tFALSE\t/" in text

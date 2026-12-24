@@ -61,10 +61,11 @@ def kind_for(source: Source, url: str) -> str:
 
 
 def has_photos_pass(source: Source, options: DownloadOptions) -> bool:
-    """True when a video download of this post also saves its pictures (gallery-dl, after yt-dlp)."""
+    """True when a video download of this post also saves its pictures (gallery-dl, after yt-dlp). A
+    v.redd.it link is a video on its own."""
     site = site_by_key(source.site)
     return (options.kind == "video" and options.save_photos and source.kind == "post"
-            and site is not None and site.photos)
+            and site is not None and site.photos and urlsplit(source.source_id).hostname != "v.redd.it")
 
 
 def _no_video(videos: JobResult) -> bool:

@@ -25,7 +25,11 @@ Paste a link from any site yt-dlp supports. These short-form and social links ar
 
 Some sites list a playlist's videos by link alone, with no titles (Dailymotion, for one): the app then reads each video's title, length, and thumbnail with yt-dlp in the background, a few at a time, in Download options and in Downloads. A post's pictures are saved too (see [Pictures](user-guide.md#pictures)). Many Instagram and Facebook posts, and some TikToks and X posts, need a sign-in to the site; sites protected with DRM (Netflix, Disney+) can't be downloaded, and Spotify's songs come from YouTube (see [Spotify](#spotify)).
 
+A Vimeo video that its owner lets other sites show, and a `v.redd.it` video, are read without an account from what the site serves to everyone. A Reddit post needs a [sign-in](user-guide.md#other-ways-to-sign-in) to Reddit, which refuses downloads of posts without one.
+
 ## Quality and Speed
+
+A download starts from the details Download options read, kept for up to 30 minutes, so the link isn't read a second time. Without them, a signed-out YouTube video up to 2160p is first read the quick way, which skips YouTube's JavaScript challenge. When either way fails, the link is read in full at once. A video's plain files come before its streams in pieces: they start sooner, and their size is known. When their server refuses or never answers, the next try takes the other kind.
 
 The quality limit applies to the shorter side, so 1080 suits landscape videos and portrait Shorts alike. **Plays everywhere** prefers H.264 video and AAC sound, which every player handles; **Best quality** allows AV1 and VP9, which older devices may not play. Streams download eight pieces at a time by default; **Test** (Preferences > Speed) measures 4, 8, and 16 on your connection and keeps the fastest. Three downloads run at once by default, with at most two or three per site.
 

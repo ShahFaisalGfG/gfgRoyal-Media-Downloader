@@ -101,7 +101,7 @@ private fun listEntry(lockup: JsonObject): JsonObject? {
 }
 
 /** "1:27:41" in seconds; null for anything else ("LIVE"). */
-private fun clockSeconds(text: String): Int? {
+internal fun clockSeconds(text: String): Int? {
     val parts = text.split(':').map { it.toIntOrNull() ?: return null }
     return if (parts.size in 2..3) parts.fold(0) { total, part -> total * 60 + part } else null
 }

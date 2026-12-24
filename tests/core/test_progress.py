@@ -74,8 +74,9 @@ def test_two_part_download_weights_by_size() -> None:
     assert tracker.files == [{"id": "aaaaaaaaaaa", "filepath": "C:/x.mp4"}]
 
 
-def test_a_part_without_a_listed_size_uses_the_running_estimate() -> None:
-    """HLS formats list no size; the fragments' estimate keeps the bar moving instead of reading full."""
+def test_a_stream_without_a_listed_size_shows_no_total() -> None:
+    """yt-dlp's estimate for a stream in pieces changes with each piece, so no total shows; the pieces in
+    move the bar, over both streams of the video."""
     tracker = ProgressTracker()
     tracker.feed("out", '@@gfgr:item {"id":"v","title":"Talk"}')
     tracker.feed("out", '@@gfgr:parts [{"format_id":"616","vcodec":"vp09","acodec":"none","filesize":null},'
@@ -87,9 +88,9 @@ def test_a_part_without_a_listed_size_uses_the_running_estimate() -> None:
                   "fragment_index": index, "fragment_count": 9},
             "i": {"id": "v", "format_id": "616", "vcodec": "vp09", "acodec": "none"}}))
         snap = tracker.snapshot()
-        assert snap.total == 10000  # the video's estimate and the audio's listed size
-        fractions.append(snap.item_fraction)
-    assert fractions == [0.2, 0.4, 0.8]
+        assert (snap.total, snap.downloaded) == (0, done)
+        fractions.append(round(snap.item_fraction, 3))
+    assert fractions == [0.111, 0.222, 0.444]
     # Without any size, the fragments done show the progress.
     bare = ProgressTracker()
     bare.feed("out", '@@gfgr:dl {"p":{"status":"downloading","downloaded_bytes":10,"fragment_index":3,'
@@ -97,10 +98,9 @@ def test_a_part_without_a_listed_size_uses_the_running_estimate() -> None:
     assert bare.snapshot().item_fraction == 0.25
 
 
-def test_the_total_steps_instead_of_wandering_while_a_pieced_stream_is_estimated() -> None:
-    """yt-dlp's running estimate for a stream that comes in pieces changes with each piece. An exact size
-    holds; a bitrate guess (filesize_approx) gives way to the estimate only once it is more than 10% off,
-    and the total is marked as approximate until every part's size is exact."""
+def test_the_total_shown_beside_the_quality_holds_through_the_download() -> None:
+    """A size the list worked out from the bitrate stays the total (marked approximate) whatever yt-dlp
+    estimates as pieces arrive, which move the bar; only the server's exact size replaces it."""
     tracker = ProgressTracker()
     tracker.feed("out", '@@gfgr:item {"id":"aaaaaaaaaaa","title":"Film"}')
     tracker.feed("out", '@@gfgr:parts [{"format_id":"401","filesize_approx":1000000},{"format_id":"251","filesize":200000}]')
@@ -112,10 +112,9 @@ def test_the_total_steps_instead_of_wandering_while_a_pieced_stream_is_estimated
             "i": {"format_id": "401"}}))
         return tracker.snapshot().total
 
-    assert piece(100000, 1050000) == 1200000  # within 10% of the listed guess: it holds
-    assert tracker.snapshot().size_approx
-    assert piece(200000, 1400000) == 1600000  # far off: the estimate takes over
-    assert piece(300000, 1450000) == 1600000  # and holds while it moves a little
+    assert [piece(done, estimate) for done, estimate in ((100000, 1050000), (200000, 2900000), (300000, 400000))] \
+        == [1200000] * 3
+    assert tracker.snapshot().size_approx and round(tracker.snapshot().item_fraction, 4) == 0.0625  # 3 of 40 pieces
     tracker.feed("out", '@@gfgr:dl {"p":{"status":"downloading","downloaded_bytes":500000,"total_bytes":1100000},'
                         '"i":{"format_id":"401"}}')
     snap = tracker.snapshot()
@@ -276,3 +275,15 @@ def test_a_list_without_titles_gets_them_from_links_then_from_each_video() -> No
     tracker = ProgressTracker()
     tracker.feed("out", '@@gfgr:item {"id":"75206121","title":"World On Fire"}')
     assert ("titled", ("75206121", "World On Fire")) in tracker.take_updates()
+
+
+def test_only_new_bytes_count_as_received() -> None:
+    """A resumed stream that never moves received nothing, whatever its partial file holds."""
+    tracker = ProgressTracker()
+    tracker.feed("out", '@@gfgr:item {"id":"v","title":"Clip"}')
+    line = '@@gfgr:dl {"p":{"status":"downloading","downloaded_bytes":%d,"total_bytes":9000},"i":{"format_id":"137"}}'
+    tracker.feed("out", line % 5000)
+    tracker.feed("out", line % 5000)
+    assert not tracker.received
+    tracker.feed("out", line % 5001)
+    assert tracker.received

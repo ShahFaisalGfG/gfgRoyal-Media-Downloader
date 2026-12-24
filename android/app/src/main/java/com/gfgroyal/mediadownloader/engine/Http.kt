@@ -5,6 +5,9 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** The server was reached and answered [code], so trying the connection again won't help. */
+class HttpRefused(address: String, val code: Int) : IOException("$address answered HTTP $code")
+
 /**
  * A GET that follows redirects itself, so each address on the way is checked ([allowed]) before it is
  * opened: GitHub's release links redirect to its download servers, never to plain HTTP.
@@ -65,9 +68,41 @@ object Http {
             }
             if (code in 200..299 || code == 404) return Response(address, code, connection)
             connection.disconnect()
-            throw IOException("$address answered HTTP $code")
+            throw HttpRefused(address, code)
         }
         throw IOException("$url redirected too many times")
+    }
+
+    /** Where [url] redirects to, without going there; null when it doesn't. */
+    fun redirect(url: String, userAgent: String, timeoutMs: Int = TIMEOUT_MS): String? {
+        val connection = head(url, userAgent, timeoutMs)
+        return try {
+            if (connection.responseCode in 300..399) connection.getHeaderField("Location")?.let { URL(URL(url), it).toString() } else null
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** How many bytes the file at [url] has, from its headers; null when the server doesn't say. */
+    fun size(url: String, userAgent: String, timeoutMs: Int = TIMEOUT_MS): Long? {
+        val connection = head(url, userAgent, timeoutMs)
+        return try {
+            // Unpacked on the way, a file's length wouldn't be its own.
+            if (connection.responseCode == 200) connection.contentLengthLong.takeIf { it > 0 } else null
+        } catch (error: IOException) {
+            null
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun head(url: String, userAgent: String, timeoutMs: Int): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
+        requestMethod = "HEAD"
+        instanceFollowRedirects = false
+        connectTimeout = timeoutMs
+        readTimeout = timeoutMs
+        setRequestProperty("User-Agent", userAgent)
+        setRequestProperty("Accept-Encoding", "identity")
     }
 
     /** Send [body] as JSON to [url] (HTTPS, no redirects followed); anything but 2xx throws IOException. */
@@ -88,6 +123,6 @@ object Http {
         val code = connection.responseCode
         if (code in 200..299) return Response(url, code, connection)
         connection.disconnect()
-        throw IOException("$url answered HTTP $code")
+        throw HttpRefused(url, code)
     }
 }

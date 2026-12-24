@@ -57,11 +57,17 @@ _STAGES = {"video", "after_move", "playlist", "before_dl", "pre_process", "after
 # Each order ranks "lang" before any audio field, so the audio track in the video's original language
 # wins over dubbed ones. yt-dlp always ranks its own "ie_pref" first, which keeps watermarked TikTok
 # formats last.
+# "balanced" takes a video's plain files first: they start at once and their size is known.
 SORT_PROFILES = {
-    "balanced": "lang,res,proto:m3u8,vcodec:h264,acodec:aac",
+    "balanced": "lang,res,proto:https,vcodec:h264,acodec:aac",
     "compatible": "vcodec:h264,lang,quality,res,fps,hdr:12,acodec:aac",
     "best": "lang,res,fps,hdr:12",
 }
+# "balanced" after plain files failed: the streams that come in pieces, from other servers.
+_PIECES_SORT = "lang,res,proto:m3u8,vcodec:h264,acodec:aac"
+# yt-dlp's name for the YouTube client whose links need no JavaScript challenge, which takes seconds.
+_QUICK_CLIENT = "youtube:player_client=visionos"
+_QUICK_MAX_HEIGHT = 2160
 # Audio-only downloads: the original language, then the highest bitrate and sample rate.
 AUDIO_SORT = "lang,abr,asr"
 # The best audio that isn't YouTube's "stable volume" copy (format IDs ending "-drc"), whose squeezed
@@ -138,6 +144,12 @@ class RunPaths:
         """The videos a Download again saved so far, so a pause, a restart, or a retry doesn't fetch
         them a second time; the queue clears it when Download again starts over."""
         return self.job_dir / SESSION_ARCHIVE
+
+    @property
+    def details(self) -> Path:
+        """The link's details as already read, for one attempt to download from; gone once it ends, as
+        they can hold the site's cookies."""
+        return self.job_dir / "details.json"
 
     @property
     def lists(self) -> Path:
@@ -267,13 +279,14 @@ def _with_audio(video: str, combined: str, options: DownloadOptions) -> str:
     return f"{video}+{FULL_AUDIO}{extra}/{plain}"
 
 
-def format_sort(options: DownloadOptions) -> str:
-    """The -S order that breaks ties between formats the selector allows."""
+def format_sort(options: DownloadOptions, pieces: bool = False) -> str:
+    """The -S order that breaks ties between formats the selector allows. `pieces` puts streams that
+    come in pieces ahead of plain files in the balanced order (for a try after those failed)."""
     if options.kind == "audio":
         return AUDIO_SORT
     if options.container == "webm":
         return "lang,res,vcodec:vp9,acodec:opus"
-    return SORT_PROFILES[options.codec_profile]
+    return _PIECES_SORT if pieces and options.codec_profile == "balanced" else SORT_PROFILES[options.codec_profile]
 
 
 def folder_template(source: Source) -> str:
@@ -327,9 +340,9 @@ def _output_folder(source: Source, folder: str) -> str:
         else folder_template(source)
 
 
-def media_args(source: Source, options: DownloadOptions) -> list[str]:
+def media_args(source: Source, options: DownloadOptions, pieces: bool = False) -> list[str]:
     """Format, container, subtitle, lyrics, and embedding options."""
-    args = ["--format", format_selector(options), "--format-sort", format_sort(options)]
+    args = ["--format", format_selector(options), "--format-sort", format_sort(options, pieces)]
     if options.kind == "audio":
         args += _audio_args(source, options)
     else:
@@ -493,15 +506,33 @@ def first_links(urls: Sequence[str], first: Sequence[str]) -> tuple[str, ...]:
     return (*ahead, *(url for url in urls if url not in ahead))
 
 
+def staging_folder(paths: RunPaths, pieces: bool = False) -> Path:
+    """Where an attempt writes its partial files. Streams in pieces have a folder of their own: yt-dlp
+    would go on with a plain file's partial from another stream of the same name, and spoil it."""
+    return paths.incomplete / "pieces" if pieces else paths.incomplete
+
+
+def quick_read(source: Source, options: DownloadOptions, signed_in: bool) -> bool:
+    """True when a download can first try the YouTube client that needs no JavaScript challenge: one
+    video, signed out, in its original language, at a quality that client is known to offer."""
+    return (source.site == "youtube" and source.kind in ("video", "short") and not signed_in
+            and options.audio_tracks == "original" and not options.live_from_start and not options.wait_for_video
+            and (options.kind == "audio" or 0 < options.max_height <= _QUICK_MAX_HEIGHT))
+
+
 def download_command(url: str, source: Source, options: DownloadOptions, tools: ToolSet, paths: RunPaths,
                      auth: Auth | None = None, skip_ids: Sequence[str] = (), urls: Sequence[str] = (),
-                     folder: str = "", marker: str = MARKER, video_encoder: str = "") -> list[str]:
+                     folder: str = "", marker: str = MARKER, video_encoder: str = "", details: str = "",
+                     quick: bool = False, pieces: bool = False) -> list[str]:
     """One download attempt: resumable, archived, and reporting progress as JSON lines.
 
     `urls`, when given, are downloaded in place of `url` (a subscription's new uploads); over
     MAX_INLINE_URLS they go through a batch file the caller writes (see url_args). `folder` names the
     folder outright (see output_template). `marker` starts the lines the app reads (see run_marker).
     `video_encoder` is the graphics card encoder an Exact cut encodes with (see core/gpu.py).
+    `details` names a file with the link's details as already read, which yt-dlp downloads from without
+    reading the link again; `quick` reads YouTube only as the client that needs no JavaScript challenge.
+    `pieces` prefers streams that come in pieces (see format_sort).
     """
     root = paths.root
     command = base_args(tools, paths.cache_dir) + retry_args() + [
@@ -513,14 +544,16 @@ def download_command(url: str, source: Source, options: DownloadOptions, tools: 
         "--no-overwrites",
         *_archive_args(options, paths),
         "--paths", str(root),
-        "--paths", f"temp:{paths.incomplete}",
+        "--paths", f"temp:{staging_folder(paths, pieces)}",
         "--output", output_template(source, options, folder),
         "--http-chunk-size", "8M",
         "--concurrent-fragments", str(options.fragments),
     ]
+    if quick:
+        command += ["--extractor-args", _QUICK_CLIENT]
     if options.split_chapters:
         command += ["--split-chapters", "--output", f"chapter:{chapter_template(source, options, folder)}"]
-    command += media_args(source, options)
+    command += media_args(source, options, pieces)
     if options.kind == "audio":
         # ffmpeg's own progress, written as it converts; forward slashes, since yt-dlp splits these
         # arguments like a shell, and quotes for the spaces in the app's data folder.
@@ -543,6 +576,8 @@ def download_command(url: str, source: Source, options: DownloadOptions, tools: 
     command += skip_filter(skip_ids)
     command += structured_output_args(paths.journal, marker)
     command += playlist_list_args(paths.lists)
+    if details:
+        return command + ["--load-info-json", details]
     return command + (url_args(urls, paths.job_dir)[0] if urls else ["--", url])
 
 

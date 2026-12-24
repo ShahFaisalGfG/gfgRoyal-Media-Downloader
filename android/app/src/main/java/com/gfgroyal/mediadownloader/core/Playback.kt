@@ -1,7 +1,10 @@
 package com.gfgroyal.mediadownloader.core
 
+import kotlin.math.roundToInt
+
 /*
- * The players' decisions that need no Android: which lyric line is current, and where a video resumes.
+ * The players' decisions that need no Android: which lyric line is current, where a video resumes,
+ * and the volume a swipe sets and shows.
  */
 
 /**
@@ -76,3 +79,9 @@ fun trackPreference(subtitles: String, subtitleLanguage: String, audioLanguage: 
     }
     return TrackPreference(resolve(audioLanguage), resolve(subtitleLanguage), subtitles != "off")
 }
+
+/** The phone's volume step nearest to [level], where a swipe has got to: phones have few steps, often 15. */
+fun volumeStep(level: Float, max: Int): Int = level.roundToInt().coerceIn(0, max)
+
+/** The phone's volume step as the percentage of its [max] that the player shows. */
+fun volumePercent(step: Int, max: Int): Int = if (max <= 0) 0 else (step * 100f / max).roundToInt()

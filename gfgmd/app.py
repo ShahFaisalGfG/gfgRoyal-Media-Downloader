@@ -18,6 +18,7 @@ from gfgmd.config.defaults import AppInfo
 from gfgmd.core import web
 from gfgmd.core.lyrics import fetch_json
 from gfgmd.core.platform import set_responsive
+from gfgmd.core.public_pages import WebPages
 from gfgmd.core.quick_info import fetch_json as oembed_fetch
 from gfgmd.core.sources import likely_media
 from gfgmd.core.youtube import fetch as youtube_fetch
@@ -109,8 +110,10 @@ class _Startup:
             tools_ctrl = ToolsController(manager)
             player_ctrl = PlayerController(context)
             queue_ctrl = QueueController(context, manager, notifier, lyrics_fetch=fetch_json,
-                                         release_player=player_ctrl.release_files, quick_fetch=oembed_fetch)
-            analyze_ctrl = AnalyzeController(context, queue_ctrl, quick_fetch=oembed_fetch, youtube_fetch=youtube_fetch)
+                                         release_player=player_ctrl.release_files, quick_fetch=oembed_fetch,
+                                         pages=WebPages())
+            analyze_ctrl = AnalyzeController(context, queue_ctrl, quick_fetch=oembed_fetch, youtube_fetch=youtube_fetch,
+                                             pages=WebPages())
             search_ctrl = SearchController(context, quick_fetch=oembed_fetch)
             library_ctrl = LibraryController(context, release_files=queue_ctrl.release_files)
             subs_ctrl = SubscriptionsController(context, queue_ctrl, notifier)

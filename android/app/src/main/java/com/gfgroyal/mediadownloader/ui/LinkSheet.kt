@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,6 +49,8 @@ import com.gfgroyal.mediadownloader.core.Analysis
 import com.gfgroyal.mediadownloader.core.Entry
 import com.gfgroyal.mediadownloader.core.FormatDefaults
 import com.gfgroyal.mediadownloader.core.audioSize
+import com.gfgroyal.mediadownloader.core.MIX_LIMIT
+import com.gfgroyal.mediadownloader.core.isMix
 import com.gfgroyal.mediadownloader.core.itemsSpec
 import com.gfgroyal.mediadownloader.core.urlSplit
 
@@ -69,7 +72,15 @@ fun LinkSheet(model: MainViewModel, state: LinkState, overApp: Boolean = false) 
                 is LinkState.Failed -> Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(vertical = 8.dp)) {
                     Text("Couldn't read this link", style = MaterialTheme.typography.titleLarge)
                     Text(state.message, style = MaterialTheme.typography.bodyMedium)
-                    Buttons(onCancel = model::closeLink, cancel = "Close", action = "Try again") { model.readLink(state.url) }
+                    val signIn = state.signIn
+                    if (signIn != null) {
+                        val context = LocalContext.current
+                        Buttons(onCancel = { model.readLink(state.url) }, cancel = "Try again", action = "Sign in") {
+                            context.startActivity(SignInActivity.intent(context, signIn))
+                        }
+                    } else {
+                        Buttons(onCancel = model::closeLink, cancel = "Close", action = "Try again") { model.readLink(state.url) }
+                    }
                 }
                 LinkState.Idle -> Unit
             }
@@ -139,7 +150,7 @@ private fun OpenContent(model: MainViewModel, state: LinkState.Open) {
                 val size = if (value in FormatDefaults.LOSSLESS_AUDIO) 0 else audioSize(read?.duration ?: 0.0, prefs.audioQuality)
                 QualityTile(kind == "audio" && audioFormat == value, label, sizeNote(size, "Lossless")) { kind = "audio"; audioFormat = value }
             }
-        } else if (read != null || listed) {
+        } else if ((read != null && read.pictures == 0) || listed) {
             // A single video's own qualities are on their way; a list's are always these.
             Label("Video")
             ChipRow(LIST_HEIGHTS.map { it to (if (it == 0) "Best" else "${it}p") }, if (kind == "video") height else -1, { kind = "video"; picked = it })
@@ -154,12 +165,20 @@ private fun OpenContent(model: MainViewModel, state: LinkState.Open) {
             }
             else -> Loading()
         }
-        if (entries.isNotEmpty()) EntryList(entries, unticked) { unticked = it }
+        if (entries.isNotEmpty()) {
+            EntryList(entries, unticked) { unticked = it }
+            // A mix goes on without end, so it comes in batches; a playlist is all here.
+            if (isMix(state.source)) {
+                PillButton(if (state.loadingMore) "Loading" else "Load $MIX_LIMIT more", model::loadMore, Modifier.fillMaxWidth(),
+                    kind = PillKind.Tonal, enabled = !state.loadingMore)
+            }
+        }
         VaultChoice(prefs.vaultId.isNotEmpty(), prefs.vaultName, vault) { vault = it }
         val chosen = entries.map { it.index }.filter { it !in unticked }
         Buttons(onCancel = model::closeLink, enabled = entries.isEmpty() || chosen.isNotEmpty()) {
             val items = if (chosen.size == entries.size) "" else itemsSpec(chosen)
-            model.download(state, Choice(kind, height, audioFormat, items, videoOnly, vault))
+            val urls = entries.filter { it.index !in unticked }.map { it.url }
+            model.download(state, Choice(kind, height, audioFormat, items, videoOnly, vault, urls))
         }
     }
 }
@@ -176,6 +195,7 @@ private fun OpenHeader(state: LinkState.Open, read: Analysis?, wholeList: Boolea
         read.uploader.ifEmpty { null },
         if (read.kind == "playlist") "${read.entries.size} videos" else read.duration.takeIf { it > 0 }?.let(::formatDuration),
         if (read.isLive) "Live" else null,
+        when (read.pictures) { 0 -> null; 1 -> "Picture"; else -> "${read.pictures} pictures" },
     )
     Header(
         read?.thumbnail?.ifEmpty { null } ?: quick?.thumbnail.orEmpty(),

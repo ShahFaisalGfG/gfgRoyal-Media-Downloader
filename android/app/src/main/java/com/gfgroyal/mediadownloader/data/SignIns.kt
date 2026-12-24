@@ -16,8 +16,11 @@ import com.gfgroyal.mediadownloader.core.parseNetscape
 import com.gfgroyal.mediadownloader.core.resolveSite
 import com.gfgroyal.mediadownloader.core.sessionExpiry
 import com.gfgroyal.mediadownloader.core.urlSplit
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.io.IOException
@@ -46,16 +49,23 @@ class SignIns(context: Context) {
     /** The sites signed in to, by key, with when each sign-in ends (0 = unknown). */
     val flow: StateFlow<Map<String, Long>> = state.asStateFlow()
 
+    private val saves = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    /** The key of each site as its sign-in is saved, a new one or one renewed: what waited for it can go on. */
+    val saved: SharedFlow<String> = saves.asSharedFlow()
+
     private fun file(site: Site) = File(folder, "${site.key}.bin")
 
     private fun signedInSites(): Map<String, Long> = SITES.filter { file(it).isFile }.associate { site ->
         site.key to (runCatching { sessionExpiry(load(site), site) }.getOrDefault(0L))
     }
 
+    fun isSignedIn(siteKey: String): Boolean = siteKey in state.value
+
     /** Keep [cookies] (already checked to be a sign-in) as the site's jar. */
     fun save(site: Site, cookies: List<Cookie>) {
         synchronized(lock) { write(site, cookies) }
         state.value = signedInSites()
+        saves.tryEmit(site.key)
     }
 
     fun signOut(site: Site) {

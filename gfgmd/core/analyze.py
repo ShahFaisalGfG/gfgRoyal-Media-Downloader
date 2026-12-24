@@ -89,7 +89,7 @@ class Analysis:
     # False when entries are themselves lists (a channel's tabs), which can't be picked one by one.
     selectable: bool = True
     size_estimate: int = 0
-    # About how many bytes the video takes at each of its heights; 0 where the site gives no sizes.
+    # How many bytes a download of each height takes (see chosen_size); 0 where the site gives no sizes.
     height_sizes: dict[int, int] = field(default_factory=dict)
 
     @property
@@ -140,7 +140,7 @@ def parse_info(info: dict[str, Any], options: DownloadOptions | None = None) -> 
     options = options or DownloadOptions()
     result.size_estimate = estimate_size(formats, options)
     for height in result.heights:
-        result.height_sizes[height] = estimate_size(formats, options.with_changes(kind="video", max_height=height))
+        result.height_sizes[height] = chosen_size(formats, height, options.codec_profile)
     result.chapters = chapters_of(info)
     return result
 
@@ -219,6 +219,45 @@ def estimate_size(formats: list[dict[str, Any]], options: DownloadOptions) -> in
     return max(top, default=0) + best_audio
 
 
+# The order each choice of video format takes a quality's streams in (command.SORT_PROFILES).
+_CODEC_ORDER = {"balanced": ("avc", "h264", "hev", "hvc", "h265", "vp9", "vp09", "av01"),
+                "compatible": ("avc", "h264", "hev", "hvc", "h265", "vp9", "vp09", "av01"),
+                "best": ("av01", "vp9.2", "vp09.02", "hev", "hvc", "h265", "vp9", "vp09", "avc", "h264")}
+
+
+def chosen_size(formats: list[dict[str, Any]], height: int, profile: str = "balanced") -> int:
+    """How many bytes a download of one quality takes, by the rule the download follows (format_selector,
+    format_sort): the best picture-only stream up to that height with its sound, or, where a site has
+    none, the best file that holds both. Plain files come before pieces, then the preferred codec."""
+    def size(fmt: dict[str, Any]) -> int:
+        return int(_number(fmt.get("filesize")) or _number(fmt.get("filesize_approx")))
+
+    def in_pieces(fmt: dict[str, Any]) -> bool:
+        return str(fmt.get("protocol") or "").startswith("m3u8")
+
+    def shorter(fmt: dict[str, Any]) -> int:
+        sides = [side for side in (fmt.get("height"), fmt.get("width")) if isinstance(side, int) and side > 0]
+        return min(sides, default=0)
+
+    def rank(codec: str) -> int:
+        order = _CODEC_ORDER[profile]
+        return next((place for place, name in enumerate(order) if codec.startswith(name)), len(order))
+
+    videos = [fmt for fmt in formats if fmt.get("vcodec") not in (None, "", "none") and 0 < shorter(fmt) <= height]
+    silent = [fmt for fmt in videos if fmt.get("acodec") == "none"]
+    if not videos:
+        return 0
+    video = min(silent or videos, key=lambda fmt: (-shorter(fmt), in_pieces(fmt), rank(str(fmt["vcodec"])),
+                                                   -_number(fmt.get("fps")), -size(fmt)))
+    if not silent or not size(video):
+        return size(video)
+    sounds = [fmt for fmt in formats if fmt.get("vcodec") == "none" and fmt.get("acodec") not in (None, "", "none")
+              and not str(fmt.get("format_id") or "").endswith("-drc")]
+    sound = min(sounds, key=lambda fmt: (in_pieces(fmt), not str(fmt["acodec"]).startswith("mp4a"), -size(fmt)),
+                default=None)
+    return size(video) + (size(sound) if sound else 0)
+
+
 def items_spec(indices: Iterable[int]) -> str:
     """A --playlist-items value for the chosen positions: [1,2,3,5] -> "1:3,5"."""
     ordered = sorted(set(index for index in indices if index > 0))
@@ -239,8 +278,10 @@ def items_spec(indices: Iterable[int]) -> str:
 
 def analyze(url: str, tools: ToolSet, cache_dir: Path, auth: Auth | None = None,
             options: DownloadOptions | None = None, single: bool = False, stop: threading.Event | None = None,
-            on_line: Callable[[str], None] | None = None) -> Analysis:
-    """Run yt-dlp to read a link; raises AnalyzeError with the reason when it can't."""
+            on_line: Callable[[str], None] | None = None,
+            on_info: Callable[[dict[str, Any]], None] | None = None) -> Analysis:
+    """Run yt-dlp to read a link; raises AnalyzeError with the reason when it can't. `on_info` is given
+    the details as yt-dlp wrote them, which a download can start from (see core.details)."""
     command = analyze_command(url, tools, cache_dir, auth, options, single)
     payload: list[str] = []
     errors: list[str] = []
@@ -263,6 +304,8 @@ def analyze(url: str, tools: ToolSet, cache_dir: Path, auth: Auth | None = None,
         except ValueError as error:
             raise AnalyzeError(classify(f"yt-dlp returned unreadable details: {error}")) from error
         if isinstance(info, dict):
+            if on_info is not None:
+                on_info(info)
             return parse_info(info, options)
     reason = errors[-1] if errors else f"yt-dlp exited with status {code}"
     raise AnalyzeError(classify(reason, signed_in=auth is not None, single=single))

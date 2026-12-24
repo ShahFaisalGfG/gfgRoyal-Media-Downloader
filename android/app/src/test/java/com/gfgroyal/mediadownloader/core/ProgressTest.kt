@@ -61,30 +61,61 @@ class ProgressTest {
     }
 
     /**
-     * An exact size holds while a stream comes in pieces; a bitrate guess (filesize_approx) gives way to
-     * yt-dlp's running estimate, which nears the real size, and the total is marked as an estimate.
+     * The total is the size shown beside the quality that was picked, from start to end: a listed size,
+     * exact or worked out, isn't moved by yt-dlp's running estimate, which changes with every piece.
      */
     @Test
-    fun exactSizesHoldAndGuessesGiveWayToTheRunningEstimate() {
+    fun aListedSizeHoldsStillWhileAStreamComesInPieces() {
         val tracker = ProgressTracker()
         tracker.feed("out", "@@gfgr:item {\"id\":\"aaaaaaaaaaa\",\"title\":\"Film\"}")
         tracker.feed("out", "@@gfgr:parts [{\"format_id\":\"401\",\"filesize_approx\":1000000},{\"format_id\":\"251\",\"filesize\":200000}]")
         fun piece(format: String, done: Int, estimate: Int) = tracker.feed("out",
             "@@gfgr:dl {\"p\":{\"status\":\"downloading\",\"downloaded_bytes\":$done,\"total_bytes_estimate\":$estimate," +
                 "\"fragment_index\":3,\"fragment_count\":40},\"i\":{\"format_id\":\"$format\"}}")
-        piece("401", 100000, 450000)
-        assertEquals(650000L, tracker.snapshot().total)
+        // yt-dlp's first guesses for a 26 MB file went 1 KB, 38 KB, 155 KB, 77 KB, 272 KB...
+        val totals = listOf(1024, 38912, 155648, 77824, 272384, 2_400_000, 900_000).mapIndexed { index, estimate ->
+            piece("401", 1000 * (index + 1), estimate)
+            tracker.snapshot().total
+        }
+        assertEquals(setOf(1200000L), totals.toSet())
         assertEquals(true, tracker.snapshot().sizeApprox)
-        // An estimate within ESTIMATE_SLACK of the held size leaves the total alone.
-        piece("401", 150000, 480000)
-        assertEquals(650000L, tracker.snapshot().total)
+        assertEquals("how far it is comes from its pieces, as the size is rough", 1_000_000 * 3 / 40.0 / 1_200_000, tracker.snapshot().itemFraction, 1e-6)
         // The exact listed audio size isn't moved by an estimate.
         piece("251", 10000, 260000)
-        assertEquals(650000L, tracker.snapshot().total)
+        assertEquals(1200000L, tracker.snapshot().total)
         // An exact live size replaces the guess, and the total is no longer an estimate.
         tracker.feed("out", "@@gfgr:dl {\"p\":{\"status\":\"downloading\",\"downloaded_bytes\":500000,\"total_bytes\":480000},\"i\":{\"format_id\":\"401\"}}")
         assertEquals(680000L, tracker.snapshot().total)
         assertEquals(false, tracker.snapshot().sizeApprox)
+    }
+
+    /** Without a listed size the running estimate is all there is; it steps instead of wandering. */
+    @Test
+    fun anUnlistedSizeStepsWithTheEstimate() {
+        val tracker = ProgressTracker()
+        tracker.feed("out", "@@gfgr:item {\"id\":\"aaaaaaaaaaa\",\"title\":\"Film\"}")
+        tracker.feed("out", "@@gfgr:parts [{\"format_id\":\"401\"}]")
+        val totals = listOf(450000, 480000, 440000, 900000, 950000).map { estimate ->
+            tracker.feed("out", "@@gfgr:dl {\"p\":{\"status\":\"downloading\",\"downloaded_bytes\":100000,\"total_bytes_estimate\":$estimate},\"i\":{\"format_id\":\"401\"}}")
+            tracker.snapshot().total
+        }
+        assertEquals(listOf(450000L, 450000L, 450000L, 900000L, 900000L), totals)
+    }
+
+    /** Dailymotion lists no sizes, and yt-dlp's estimates of them went 145 MB, 282 MB, 146 MB. */
+    @Test
+    fun anUnlistedStreamIsMeasuredByItsPieces() {
+        val tracker = ProgressTracker()
+        tracker.feed("out", "@@gfgr:item {\"id\":\"aaaaaaaaaaa\",\"title\":\"Film\"}")
+        tracker.feed("out", "@@gfgr:parts [{\"format_id\":\"video\"},{\"format_id\":\"sound\",\"filesize\":4000}]")
+        fun piece(format: String, index: Int, estimate: Int, status: String = "downloading"): Double {
+            tracker.feed("out", "@@gfgr:dl {\"p\":{\"status\":\"$status\",\"downloaded_bytes\":1000,\"total_bytes_estimate\":$estimate," +
+                "\"fragment_index\":$index,\"fragment_count\":100},\"i\":{\"format_id\":\"$format\"}}")
+            return tracker.snapshot().piecesFraction
+        }
+        assertEquals(listOf(0.005, 0.02, 0.25), listOf(piece("video", 1, 145_000), piece("video", 4, 282_000), piece("video", 50, 146_000)))
+        piece("video", 100, 146_000, status = "finished")
+        assertEquals("a listed size is shown as such", -1.0, piece("sound", 1, 9_000), 0.0)
     }
 
     @Test

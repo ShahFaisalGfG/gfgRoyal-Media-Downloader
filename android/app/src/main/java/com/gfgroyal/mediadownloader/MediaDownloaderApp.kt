@@ -53,7 +53,7 @@ class MediaDownloaderApp : Application() {
     private val lyrics by lazy { LyricsStep(ytdlp, USER_AGENT) }
     val inbox by lazy { GfgLockInbox(this) }
     val runner by lazy {
-        JobRunner(this, db, ytdlp, saver, toolUpdater, settings, signIns, lyrics, AudioExtractor(this, ytdlp, saver, lyrics), inbox, queue::publish)
+        JobRunner(this, db, ytdlp, saver, toolUpdater, settings, signIns, analyzer, lyrics, AudioExtractor(this, ytdlp, saver, lyrics), inbox, queue::publish)
     }
 
     private val said = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -101,7 +101,7 @@ class MediaDownloaderApp : Application() {
         private const val TAG = "MediaDownloaderApp"
         const val DAY_MILLIS = 24L * 60 * 60 * 1000
         private const val UPDATE_DELAY_MILLIS = 60_000L
-        val USER_AGENT = "gfgRoyal-Media-Downloader-Android/${BuildConfig.VERSION_NAME} (+https://github.com/ShahFaisalGfG/gfgRoyal-Media-Downloader)"
+        val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
     }
 }
 

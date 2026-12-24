@@ -19,10 +19,11 @@ import com.gfgroyal.mediadownloader.core.Snapshot
 import com.gfgroyal.mediadownloader.data.JobState
 import com.gfgroyal.mediadownloader.ui.MainActivity
 import com.gfgroyal.mediadownloader.ui.describe
+import com.gfgroyal.mediadownloader.ui.percentOf
+import com.gfgroyal.mediadownloader.ui.shownFraction
 import kotlinx.coroutines.Job as CoroutineJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 /**
  * Runs the queue in the foreground, one download at a time, with a notification that shows the running
@@ -147,7 +148,8 @@ object Notifications {
         Intent(context, DownloadService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
     fun progress(context: Context, title: String, text: String, snapshot: Snapshot?): Notification {
-        val percent = snapshot?.let { (it.overall * 100).roundToInt().coerceIn(0, 100) }
+        // One file's bar shows the same share as its words; a list's shows the whole list.
+        val percent = snapshot?.let { percentOf(if (it.itemCount > 1) it.overall else it.shownFraction() ?: it.overall) }
         return NotificationCompat.Builder(context, CHANNEL_PROGRESS)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)

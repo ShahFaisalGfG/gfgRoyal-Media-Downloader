@@ -265,7 +265,7 @@ private fun WideAction(job: Job, model: MainViewModel) {
     val again = job.action == "again" && job.state == JobState.DONE
     if (!signIn && !again) return
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (signIn) SignInButton(job.url)
+        if (signIn) SignInButton(job, model)
         if (again) PillButton("Download again", { model.again(job.id) }, kind = PillKind.Tonal)
     }
 }
@@ -302,13 +302,16 @@ private fun JobMenu(
     }
 }
 
-/** Sign in to the site a download needs (its error asked for it); then Try again. */
+/** Sign in to the site a download needs (its error asked for it), which then tries it again. */
 @Composable
-private fun SignInButton(url: String) {
+private fun SignInButton(job: Job, model: MainViewModel) {
     val context = LocalContext.current
-    val site = resolveSite(urlSplit(url).hostname)
+    val site = resolveSite(urlSplit(job.url).hostname)
     if (site.signsIn && siteByKey(site.key) != null) {
-        PillButton("Sign in", { context.startActivity(SignInActivity.intent(context, site)) }, kind = PillKind.Tonal)
+        PillButton("Sign in", {
+            model.awaitSignIn(job.id, site)
+            context.startActivity(SignInActivity.intent(context, site))
+        }, kind = PillKind.Tonal)
     }
 }
 

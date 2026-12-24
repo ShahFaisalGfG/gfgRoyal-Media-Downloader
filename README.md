@@ -239,7 +239,7 @@ The [user guide](docs/user-guide.md#built-in-players) describes each player, and
 
 ## Shorts, Reels, and Other Sites
 
-Paste a link from any site yt-dlp supports: YouTube Shorts, TikToks, Instagram Reels and posts, Facebook Reels and videos, X posts, Snapchat Spotlight, Pinterest pins, Reddit posts, and sites such as Vimeo, Twitch, Dailymotion, and SoundCloud. Many Instagram and Facebook posts, and some TikToks and X posts, need a sign-in to the site; sites protected with DRM (Netflix, Disney+) can't be downloaded. [The links the app recognizes](docs/how-it-works.md#links-the-app-recognizes).
+Paste a link from any site yt-dlp supports: YouTube Shorts, TikToks, Instagram Reels and posts, Facebook Reels and videos, X posts, Snapchat Spotlight, Pinterest pins, Reddit posts, and sites such as Vimeo, Twitch, Dailymotion, and SoundCloud. Reddit posts, many Instagram and Facebook posts, and some TikToks and X posts need a sign-in to the site; sites protected with DRM (Netflix, Disney+) can't be downloaded. [The links the app recognizes](docs/how-it-works.md#links-the-app-recognizes).
 
 ---
 

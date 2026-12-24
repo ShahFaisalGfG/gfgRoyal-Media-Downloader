@@ -45,11 +45,13 @@ data class Analysis(
     val selectable: Boolean = true,
     val sizeEstimate: Long = 0,
     /**
-     * Roughly how many bytes each quality in [heights] takes (its best video plus the best audio), for
-     * the link sheet's list of qualities; 0 where the site gives no sizes. Not in the desktop's Analysis,
-     * which shows one estimate for the chosen quality.
+     * How many bytes each quality in [heights] takes, for the link sheet's list of qualities: the size of
+     * the very streams a download of it takes ([chosenSize]); 0 where the site gives no sizes. Not in the
+     * desktop's Analysis, which shows one estimate for the chosen quality.
      */
     val heightSizes: Map<Int, Long> = emptyMap(),
+    /** How many pictures a post without a video holds; the phone saves them itself. */
+    val pictures: Int = 0,
 ) {
     /** True for a live or scheduled stream. */
     val isLive: Boolean get() = liveStatus == "is_live" || liveStatus == "is_upcoming"
@@ -96,10 +98,14 @@ fun parseInfo(info: JsonObject, options: DownloadOptions = DownloadOptions()): A
         subtitleLangs = info["subtitles"].obj?.keys.orEmpty().filter { it != "live_chat" }.sorted(),
         autoSubtitleLangs = info["automatic_captions"].obj?.keys.orEmpty().sorted(),
         sizeEstimate = estimateSize(formats, options),
-        heightSizes = heights.associateWith { estimateSize(formats, options.copy(kind = "video", maxHeight = it)) },
+        heightSizes = heights.associateWith { chosenSize(formats, it) },
+        pictures = info[PICTURES].array.orEmpty().size,
         chapters = chaptersOf(info),
     )
 }
+
+/** Where a post's picture addresses are kept among its details; not one of yt-dlp's own fields. */
+const val PICTURES = "gfgmd_pictures"
 
 /** The video's chapters in order; ones without a title or a time are left out. */
 fun chaptersOf(info: JsonObject): List<Chapter> = info["chapters"].array.orEmpty().mapNotNull { element ->
@@ -167,6 +173,30 @@ fun estimateSize(formats: List<JsonObject>, options: DownloadOptions): Long {
     if (fitting.isEmpty()) return bestAudio
     val bestHeight = fitting.maxOf(::shorter)
     return (fitting.filter { shorter(it) == bestHeight }.maxOfOrNull(::size) ?: 0L) + bestAudio
+}
+
+// The order a download picks a quality's video in (the "balanced" profile): what every phone plays first.
+private val VIDEO_ORDER = listOf("avc", "h264", "hev", "hvc", "h265", "vp9", "vp09", "av01")
+
+/**
+ * How many bytes a download of the [height] quality takes, by the rule the download itself follows
+ * ([formatSelector], [formatSort]): the best picture-only stream up to that height with the sound that goes
+ * with it, or, where a site has none, the best file that holds both. Among equals a plain file comes
+ * before pieces, then H.264, the smoothest, and the largest.
+ */
+fun chosenSize(formats: List<JsonObject>, height: Int): Long {
+    fun size(format: JsonObject): Long = (format["filesize"].number()?.takeIf { it != 0.0 } ?: format["filesize_approx"].number() ?: 0.0).toLong()
+    fun pieces(format: JsonObject): Boolean = format["protocol"].text().startsWith("m3u8")
+    fun shorter(format: JsonObject): Long = listOfNotNull(format["height"].integer(), format["width"].integer()?.takeIf { it > 0 }).minOrNull() ?: 0
+    fun silent(format: JsonObject): Boolean = format["acodec"].text() == "none"
+    fun codec(format: JsonObject): Int = VIDEO_ORDER.indexOfFirst { format["vcodec"].text().startsWith(it) }.let { if (it < 0) VIDEO_ORDER.size else it }
+    val fitting = formats.filter { it["vcodec"].text() !in setOf("", "none") && shorter(it) in 1..height }
+    val video = fitting.filter(::silent).ifEmpty { fitting }.minWithOrNull(
+        compareByDescending(::shorter).thenBy(::pieces).thenBy(::codec).thenByDescending { it["fps"].number() ?: 0.0 }.thenByDescending(::size)) ?: return 0
+    if (!silent(video)) return size(video)
+    val sound = formats.filter { it["vcodec"].text() == "none" && it["acodec"].text() !in setOf("", "none") && !it["format_id"].text().endsWith("-drc") }
+        .minWithOrNull(compareBy(::pieces).thenBy { !it["acodec"].text().startsWith("mp4a") }.thenByDescending(::size))
+    return size(video).let { if (it == 0L) 0 else it + (sound?.let(::size) ?: 0) }
 }
 
 /**

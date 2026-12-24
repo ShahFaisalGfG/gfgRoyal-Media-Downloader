@@ -25,7 +25,7 @@ MAX_IMAGE_BYTES = 3 * 1024 * 1024
 CACHE_LIMIT = 200 * 1024 * 1024
 CACHE_TARGET = 150 * 1024 * 1024
 _TIMEOUT_S = 15
-_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) gfgRoyal-Media-Downloader"
+_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 
 def cache_file(folder: Path, url: str) -> Path:

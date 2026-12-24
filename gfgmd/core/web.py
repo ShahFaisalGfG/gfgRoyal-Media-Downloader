@@ -12,6 +12,9 @@ import urllib.request
 from typing import Any
 from urllib.parse import urlsplit
 
+# Chromium on Windows: content sites refuse requests from Python's own or from app-named UAs.
+USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
 # The proxy chosen in the app ("" when none): set by the app when Preferences change, and by the
 # command line from --proxy.
 _proxy = ""

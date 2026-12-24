@@ -10,6 +10,7 @@ from typing import Any
 
 from gfgmd.core.auth import SignInVault
 from gfgmd.core.command import Auth
+from gfgmd.core.details import DetailsStore
 from gfgmd.core.sites import Site, resolve_site, site_by_key
 from gfgmd.core.store import Store
 from gfgmd.core.tools import ToolSet, find_tools, resolve_tools
@@ -28,6 +29,8 @@ class AppContext:
         base = local or Path(local_dir())
         self.store = Store(base / "library.db")
         self.vault = SignInVault(local_subdir("signins") if local is None else base / "signins")
+        # What links were read with, for their downloads to start from.
+        self.details = DetailsStore()
         self.tools_root = tools_dir() if local is None else base / "tools"
         self.cache_dir = cache_dir() if local is None else base / "cache"
         self.run_root = local_subdir("run") if local is None else base / "run"

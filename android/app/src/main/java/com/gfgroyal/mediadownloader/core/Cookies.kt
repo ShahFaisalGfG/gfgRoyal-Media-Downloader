@@ -18,8 +18,10 @@ data class Cookie(
     val secure: Boolean = true,
     val expires: Long = 0,
     val httpOnly: Boolean = false,
-    val includeSubdomains: Boolean = true,
 ) {
+    /** True for a cookie its site's subdomains get too; yt-dlp refuses a file where this and the dot disagree. */
+    val includeSubdomains: Boolean get() = domain.startsWith(".")
+
     /** What makes two cookies the same cookie. */
     val key: Triple<String, String, String> get() = Triple(domain.lowercase(), path, name)
 }
@@ -32,12 +34,11 @@ fun parseNetscape(text: String): List<Cookie> = text.lines().mapNotNull { raw ->
     else if (line.isBlank() || line.trimStart().startsWith("#")) return@mapNotNull null
     val fields = line.split('\t')
     if (fields.size != 7) return@mapNotNull null
-    val (domain, subdomains, path, secure, expires) = fields
+    val (domain, _, path, secure, expires) = fields
     val name = fields[5]
     val expiry = if (expires.isEmpty()) 0L else expires.toDoubleOrNull()?.takeIf { it.isFinite() }?.toLong() ?: return@mapNotNull null
     if (domain.isEmpty() || name.isEmpty()) return@mapNotNull null
-    Cookie(domain, path.ifEmpty { "/" }, name, fields[6], secure.uppercase() == "TRUE", maxOf(expiry, 0), httpOnly,
-        subdomains.uppercase() == "TRUE")
+    Cookie(domain, path.ifEmpty { "/" }, name, fields[6], secure.uppercase() == "TRUE", maxOf(expiry, 0), httpOnly)
 }
 
 /** A Netscape cookies.txt that yt-dlp reads. */
@@ -90,23 +91,9 @@ fun mergeCookies(base: List<Cookie>, theirs: List<Cookie>, ours: List<Cookie>): 
 }
 
 /**
- * The site's unexpired cookies from a cookies.txt. Throws IllegalArgumentException, worded for the
- * user, when it holds no sign-in.
- */
-fun importCookies(text: String, site: Site, nowSeconds: Long = System.currentTimeMillis() / 1000): List<Cookie> {
-    val cookies = dropExpired(forSite(parseNetscape(text), site), nowSeconds)
-    require(cookies.isNotEmpty()) {
-        "This file has no ${site.label} sign-in in it. Save it again from your browser while signed in to ${site.label}."
-    }
-    require(signedIn(cookies, site)) {
-        "This file was saved while signed out of ${site.label}. Sign in, save the file again, and import the new one."
-    }
-    return cookies
-}
-
-/**
  * Cookies from Android's WebView: its "name=value; name2=value2" text for one address carries no
- * domain or expiry, so each cookie is kept for [domain] and its subdomains until [expires].
+ * domain or expiry, so each cookie is kept for [domain] (its subdomains too when it starts with a dot)
+ * until [expires].
  */
 fun cookiesFromHeader(header: String, domain: String, expires: Long): List<Cookie> =
     header.split(';').mapNotNull { part ->

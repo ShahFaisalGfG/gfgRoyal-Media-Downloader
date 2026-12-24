@@ -220,9 +220,6 @@ def listed_entries(info: dict[str, Any], offset: int = 0) -> list[dict[str, Any]
 
 # Totals under this are yt-dlp's guess from the first small part of a download ("1.0 KB of 1.0 KB").
 FIRST_GUESS_BYTES = 64 * 1024
-# An estimate within this share of the size held for a part leaves it alone, so the total steps instead of
-# wandering with every piece of a stream.
-ESTIMATE_SLACK = 0.10
 
 
 @dataclass
@@ -291,8 +288,8 @@ class ProgressTracker:
         # The audio format a conversion makes ("MP3"), for "Converting to MP3".
         self._convert_label = convert_label
         self._parts: dict[str, int] = {}  # format_id -> expected bytes for the current item
-        # The parts whose size is exact (from the format list or yt-dlp's download), which an estimate
-        # mustn't replace, and the parts whose size is still a guess.
+        # The parts whose size is exact (from the format list or yt-dlp's download), and those the list
+        # worked out from the stream's bitrate.
         self._listed: set[str] = set()
         self._guessed: set[str] = set()
         self._done_parts: dict[str, int] = {}  # format_id -> bytes of parts already finished
@@ -311,6 +308,9 @@ class ProgressTracker:
         # When the download last moved on (monotonic), for stalled().
         self.last_activity = time.monotonic()
         self._last_bytes = (-1, -1)  # (downloaded bytes, fragment index) of the latest progress line
+        # Whether any stream got further than where it began, resumed or not.
+        self.received = False
+        self._first_bytes: dict[str, int] = {}
         # A playlist file yt-dlp announced, and the same once its next line shows the file is written.
         self._pending_list = ""
         self._list_file = ""
@@ -435,8 +435,8 @@ class ProgressTracker:
                     size = exact or _number(part.get("filesize_approx")) or 0
                     format_id = str(part.get("format_id"))
                     self._parts[format_id] = int(size)
-                    # A listed exact size holds; filesize_approx is a guess from the bitrate, often far off.
-                    (self._listed if exact else self._guessed).add(format_id)
+                    if size:
+                        (self._listed if exact else self._guessed).add(format_id)
         elif event.kind == "dl":
             self._apply_download(data)
         elif event.kind == "pp":
@@ -497,7 +497,6 @@ class ProgressTracker:
         format_id = str(info.get("format_id") or "")
         downloaded = int(_number(progress.get("downloaded_bytes")) or 0)
         exact = int(_number(progress.get("total_bytes")) or 0)
-        total = exact or int(_number(progress.get("total_bytes_estimate")) or 0)
         snap.is_live = bool(info.get("is_live")) or snap.is_live
         snap.phase = PHASE_DOWNLOAD
         index, count = progress.get("fragment_index"), progress.get("fragment_count")
@@ -506,8 +505,10 @@ class ProgressTracker:
             # yt-dlp repeats the same line while it retries; only new bytes or a new part count.
             self._last_bytes = position
             self._moved()
+        if downloaded > self._first_bytes.setdefault(format_id, downloaded):
+            self.received = True
         if status == "finished":
-            self._done_parts[format_id] = max(total, downloaded)
+            self._done_parts[format_id] = max(exact, downloaded)
             return
         speed = _number(progress.get("speed"))
         eta = _number(progress.get("eta"))
@@ -516,29 +517,30 @@ class ProgressTracker:
         # Kept for the share of a download whose size the site doesn't give; never shown as "part 3/9".
         snap.fragment = f"{index}/{count}" if isinstance(index, int) and isinstance(count, int) else ""
         snap.stage = "Recording" if snap.is_live else "Downloading"
-        # An exact size (live or listed) holds; a part kept at 0 made the bar read full from the start.
-        # yt-dlp's running estimate for a stream that comes in pieces replaces only a guess (the list's
-        # bitrate-based size, or none), and only once it moves by more than ESTIMATE_SLACK, since it
-        # changes with every piece; while any part is still a guess the card marks the total with "~".
-        if format_id and total:
-            if exact:
-                self._parts[format_id] = exact
-                self._listed.add(format_id)
-                self._guessed.discard(format_id)
-            elif format_id not in self._listed:
-                held = self._parts.get(format_id, 0)
-                if not held or abs(total - held) > held * ESTIMATE_SLACK:
-                    self._parts[format_id] = total
-                self._guessed.add(format_id)
-        snap.size_approx = bool(self._guessed) or (not format_id and not exact)
+        # A listed size holds from start to end, exact or not (then marked "~"): it is the one shown beside
+        # the quality that was picked. yt-dlp's running estimate for a stream that comes in pieces changes
+        # with every piece (145 MB, 282 MB, 146 MB for one video), so it is never shown: a stream the list
+        # gave no size has no total, only how many of its pieces are in.
+        if format_id and exact:
+            self._parts[format_id] = exact
+            self._listed.add(format_id)
+            self._guessed.discard(format_id)
+        snap.size_approx = bool(self._guessed)
         done_bytes = sum(self._done_parts.values())
-        expected = sum(self._parts.values()) or total
         snap.downloaded = done_bytes + downloaded
+        sized = self._listed | self._guessed
+        unsized = [part for part in {*self._parts, format_id} if part not in sized and part not in self._done_parts]
+        expected = 0 if unsized and not exact else sum(self._parts.values()) or exact
         snap.total = max(expected, snap.downloaded) if expected else 0
-        if snap.total:
+        pieces = index / count if isinstance(index, int) and isinstance(count, int) and count > 0 else None
+        if snap.total and format_id in self._guessed and pieces is not None:
+            # A size worked out from the bitrate can be well off, so its pieces say how far the stream is.
+            snap.item_fraction = min((done_bytes + self._parts[format_id] * pieces) / snap.total, 0.999)
+        elif snap.total:
             snap.item_fraction = min(snap.downloaded / snap.total, 0.999)
-        elif isinstance(index, int) and isinstance(count, int) and count > 0:
-            snap.item_fraction = min(index / count, 0.999)  # no size at all: the share of fragments done
+        elif pieces is not None:
+            streams = max(len(self._parts), len(self._done_parts) + 1)
+            snap.item_fraction = min((len(self._done_parts) + pieces) / streams, 0.999)
         else:
             snap.item_fraction = 0.0
 

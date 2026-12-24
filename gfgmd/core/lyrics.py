@@ -21,15 +21,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from gfgmd.config.defaults import AppInfo, UpdateInfo
 from gfgmd.core import web
 from gfgmd.core.captions import is_synced_lrc, parse_lrc, plain_text, to_lrc
 from gfgmd.core.platform import hidden_window_flags
 from gfgmd.core.tags import stream_count
 
 LRCLIB_URL = "https://lrclib.net"
-# LRCLIB asks clients to name themselves; no personal details are sent.
-USER_AGENT = f"{AppInfo.APP_NAME} {AppInfo.APP_VERSION} ({UpdateInfo.REPO_URL})"
+# Chromium on Windows: even API services can flag app-named UAs.
+USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 LENGTH_TOLERANCE = 2.0
 MAX_RESPONSE_BYTES = 1024 * 1024
 # Command lines on Windows hold about 32,000 characters; longer lyrics stay in the .lrc file only.

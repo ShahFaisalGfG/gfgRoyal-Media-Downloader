@@ -22,14 +22,16 @@ import shutil
 import subprocess
 import threading
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
+from gfgmd.core.analyze import AnalyzeError
 from gfgmd.core.archive import ArchiveLock
 from gfgmd.core.command import (CHAPTERS_FOLDER, Auth, RunPaths, download_command, first_links, gpu_cut, items_first,
-                                items_hold, run_marker, url_args)
+                                items_hold, quick_read, run_marker, staging_folder, url_args)
+from gfgmd.core.details import can_start
 from gfgmd.core.errors import CATEGORIES, Failure, Policy, classify, folder_failure, given_up, judge
 from gfgmd.core.gpu import gpu_encoder
 from gfgmd.core.lyrics import Fetch, add_lyrics
@@ -53,6 +55,12 @@ ITEM_ATTEMPTS = 3
 STALL_SECONDS = 90.0
 # How often the stall check looks.
 _WATCH_EVERY = 1.0
+# Failures of a shortcut (see JobExecutor._shortcuts) that reading the link the usual way can't get past.
+_NOT_THE_SHORTCUT = frozenset({"disk_full", "access_denied", "folder_missing", "file_locked", "postprocess"})
+# yt-dlp's line for a server that didn't answer; it goes on trying that one for minutes.
+_NO_ANSWER = "[download] Got error"
+# Failures of a stream's server that other streams of the same video, from other servers, can get past.
+_OTHER_STREAMS_MAY_WORK = frozenset({"refused", "stalled", "network"})
 # After this many stalled videos in one run, each further one waits before the list goes on: every
 # restart reads the whole playlist again, and a site may count those requests.
 MAX_SET_ASIDE = 5
@@ -174,6 +182,7 @@ class JobExecutor:
         stall_seconds: float = STALL_SECONDS,
         exclusive: bool = True,
         controls: Callable[[], ItemControls] | None = None,
+        details: Callable[[], dict[str, Any] | None] | None = None,
     ) -> None:
         self._spec = spec
         # Whether run() holds the archive's lock itself: runs sharing one list's archive side by side
@@ -181,6 +190,17 @@ class JobExecutor:
         self._exclusive = exclusive
         # What the person asked of the list's videos, read at each run's start (None: nothing asked).
         self._controls = controls
+        # Gives the link's details when they are known already, or can be read without yt-dlp.
+        self._details = details
+        # Whether the current attempt prefers streams in pieces to plain files (see _try_other_streams),
+        # and whether it is a shortcut, whose errors are held back while the usual way is still to come.
+        self._pieces = False
+        self._switched = False
+        # Whether this attempt gives way at the first sign that the video's server doesn't answer, and
+        # whether it didn't.
+        self._impatient = False
+        self._unanswered = threading.Event()
+        self._held_errors: list[Event] | None = None
         # Set by replan(): the controls changed, so run once more before finishing (`_rerun`), or stop
         # the current run and start again at once (`_replanning`).
         self._plan_lock = threading.Lock()
@@ -346,6 +366,7 @@ class JobExecutor:
         stall_counts: dict[str, int] = {}
         # A signed-in list's videos already downloaded once on their own without the sign-in.
         alone: set[str] = set()
+        shortcuts = self._shortcuts()
         while True:
             # Tries so far, this one included; a restart after setting a stalled video aside isn't one.
             result.attempts = self._retries + 1
@@ -370,15 +391,31 @@ class JobExecutor:
                 saved_before = len(self._saved)
             # Set-aside and paused videos go first, so the filter's length limit never drops them.
             encoder = self._video_encoder(tools)
+            shortcut = shortcuts.pop(0) if shortcuts else ""
+            try:
+                details = self._write_details() if shortcut == "details" else ""
+            except AnalyzeError as error:
+                result.state, result.failure = "failed", error.failure
+                return result
+            if shortcut == "details" and not details:
+                shortcut = shortcuts.pop(0) if shortcuts else ""
+            self._held_errors = [] if shortcut else None
+            # One video with another way to get it left: a shortcut, or streams from other servers.
+            self._impatient = not spec.source.is_collection and (bool(shortcut) or not self._switched)
+            self._unanswered.clear()
             command = download_command(spec.url, spec.source, options, tools, spec.paths, spec.auth,
                                        deferred + list(controls.held) + skip_ids, urls=urls, folder=spec.folder,
-                                       marker=self._marker, video_encoder=encoder)
+                                       marker=self._marker, video_encoder=encoder, details=details,
+                                       quick=shortcut == "quick", pieces=self._pieces)
             stalled: list[str] = []
             try:
                 code, stopped = self._run_attempt(command, stalled)
             except OSError as error:
                 result.state, result.failure = "failed", Failure(CATEGORIES["tools"], f"yt-dlp didn't start: {error}")
                 return result
+            finally:
+                if details:
+                    spec.paths.details.unlink(missing_ok=True)
             self._finalize(result)
             self._count_archived(result, saved_before)
             if self._stop.is_set():
@@ -393,6 +430,13 @@ class JobExecutor:
             signed_in, single = spec.auth is not None, not spec.source.is_collection
             failures = [classify(event.text, self._video_id(str(event.data.get("id", ""))), signed_in, single)
                         for event in self._tracker.errors if not _harmless(event.text)]
+            usual_next = bool(shortcut) and code != 0 and (bool(stalled) or not stopped) \
+                and not any(failure.category.key in _NOT_THE_SHORTCUT for failure in failures)
+            self._release_errors(usual_next)
+            if usual_next:
+                if stalled:
+                    self._try_other_streams("stalled")
+                continue  # the shortcut didn't work: the next one or the usual way at once, no try counted
             # Whether this attempt got anywhere (saved a video, or found one saved before): only then
             # does a video's own failure count against it, not when the whole connection is down.
             with self._files_lock:
@@ -409,6 +453,7 @@ class JobExecutor:
                                          stuck)
                 if not spec.source.is_collection:
                     # One video: nothing else to go on with, so wait as for a dropped connection.
+                    self._try_other_streams("stalled")
                     if self._out_of_retries(result) or self._wait_to_retry(wait, "stalled", result):
                         return result
                     continue
@@ -468,6 +513,7 @@ class JobExecutor:
             headline = verdict.headline
             key = headline.category.key if headline else "unknown"
             category_counts[key] = category_counts.get(key, 0) + 1
+            self._try_other_streams(key)
             if policy is Policy.SKIP:
                 if deferred:
                     # The rest is done apart from what can't be downloaded; now the stalled videos.
@@ -498,6 +544,39 @@ class JobExecutor:
                 return result
             if self._out_of_retries(result) or self._wait_to_retry(wait, key, result):
                 return result
+
+    def _shortcuts(self) -> list[str]:
+        """Faster ways to start than yt-dlp reading the link, in the order they are tried: from details
+        known already, then as the YouTube client that needs no JavaScript challenge."""
+        spec = self._spec
+        if spec.urls:
+            return []
+        quick = quick_read(spec.source, spec.options, spec.auth is not None)
+        return (["details"] if self._details is not None else []) + (["quick"] if quick else [])
+
+    def _write_details(self) -> str:
+        """Write the link's details for yt-dlp to download from; "" when there are none it can use.
+        Raises AnalyzeError when the link can't be downloaded at all."""
+        info = self._details() if self._details is not None else None
+        if info is None or not can_start(info, self._spec.options):
+            return ""
+        path = self._spec.paths.details
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(info), encoding="utf-8")
+        return str(path)
+
+    def _release_errors(self, retrying: bool) -> None:
+        """Report the errors a shortcut met: as warnings when the usual way comes next, else as they are."""
+        held, self._held_errors = self._held_errors, None
+        for event in held or []:
+            self._report(replace(event, kind="warning") if retrying else event)
+
+    def _try_other_streams(self, key: str) -> None:
+        """Have the next attempt take the other kind of streams (in pieces, or plain files) when this
+        one's server sent nothing at all; one that got somewhere goes on from its partial file."""
+        if key in _OTHER_STREAMS_MAY_WORK and not self._tracker.received:
+            self._pieces = not self._pieces
+            self._switched = True
 
     def _count_archived(self, result: JobResult, saved_before: int) -> None:
         """Note the videos the archive skipped, leaving out this run's own: a later attempt walks the list
@@ -636,6 +715,8 @@ class JobExecutor:
                     attempt_stop.set()
                     return
                 stuck = self._tracker.stalled(self._stall_seconds)
+                if self._unanswered.is_set():
+                    stuck = self._tracker.snapshot().item_id
                 if stuck:
                     stalled.append(stuck)
                     attempt_stop.set()
@@ -662,12 +743,21 @@ class JobExecutor:
             # Read on the finishing thread: a channel's list can be megabytes, and the reader must keep up.
             self._finish_queue.put({_LIST_KEY: listed})
         self._pull_tracker()
+        if self._impatient and not tracker.received and event.kind == "log" and event.text.startswith(_NO_ANSWER):
+            self._unanswered.set()
         if event.kind == "item":
             self._note_place(event.data)
             self._note_scratch(tracker, event.data)
         elif event.kind == "file":
             self._finish_queue.put(dict(event.data))
-        elif event.kind == "error" and event.data.get("id") and not self._is_list(str(event.data["id"])):
+        elif event.kind == "error" and self._held_errors is not None:
+            self._held_errors.append(event)
+            return
+        self._report(event)
+
+    def _report(self, event: Event) -> None:
+        """Pass an event on, noting a video's failure."""
+        if event.kind == "error" and event.data.get("id") and not self._is_list(str(event.data["id"])):
             spec = self._spec
             failure = classify(event.text, str(event.data["id"]), spec.auth is not None, not spec.source.is_collection)
             state = "skipped" if failure.category.policy is Policy.SKIP else "failed"
@@ -701,7 +791,7 @@ class JobExecutor:
             relative = Path(filename).relative_to(self._spec.paths.root)
         except ValueError:
             return  # never outside the download folder
-        tracker.partials.add(str(self._spec.paths.incomplete / relative))
+        tracker.partials.add(str(staging_folder(self._spec.paths, self._pieces) / relative))
 
     def _video_id(self, item_id: str) -> str:
         """The ID an error names when it is a video's; "" for the list's own (an error about the list)."""
@@ -928,12 +1018,13 @@ def _give_up_on_repeats(failures: list[Failure], counts: dict[str, int], progres
 # A signed-in list's video failures that a download without the sign-in can get past: a site can refuse
 # a signed-in download of a video anyone can watch (YouTube's signed-in players can break off partway or
 # offer fewer formats).
-_SIGN_IN_MAY_CAUSE = frozenset({"network", "unknown", "bot_check", "extractor_broken", "format", "no_formats"})
+_SIGN_IN_MAY_CAUSE = frozenset({"network", "unknown", "bot_check", "refused", "reload", "extractor_broken", "format",
+                                "no_formats"})
 
-# Temporary failures that say nothing about one video: the site limiting downloads, a bot check, or a
+# Temporary failures that say nothing about one video: the site limiting or refusing downloads, a bot check, or a
 # stall (counted on its own). A dropped connection counts only when the same attempt got somewhere,
 # so an outage never does, while a video whose server never answers your PC is given up on.
-_NOT_THE_VIDEO = frozenset({"rate_limited", "bot_check", "stalled"})
+_NOT_THE_VIDEO = frozenset({"rate_limited", "bot_check", "refused", "stalled"})
 
 
 def _harmless(error: str) -> bool:

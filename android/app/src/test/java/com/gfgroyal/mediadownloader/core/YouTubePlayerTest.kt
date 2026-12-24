@@ -61,13 +61,23 @@ class YouTubePlayerTest {
         assertEquals("", visitorFrom(answer()))
     }
 
+    /** An answer that has the streams' addresses is all a download needs. */
     @Test
-    fun aVideosPageHoldsTheSameAnswer() {
-        val page = "<script>var ytInitialPlayerResponse = ${answer(details = ""","shortDescription":"a } \" { b"""")};var meta = {};</script>"
-        val info = infoFromPlayer(playerFromPage(page)!!, "dQw4w9WgXcQ")
-        assertEquals(listOf(1080, 720), parseInfo(info!!).heights)
-        assertNull("no answer in it", playerFromPage("<html>Before you continue</html>"))
-        assertNull("cut short", playerFromPage(page.take(200)))
+    fun aDownloadCanStartFromTheAnswer() {
+        assertTrue("without addresses yt-dlp reads the video", !hasAddresses(infoFromPlayer(answer(), "dQw4w9WgXcQ")!!))
+        val formats = """{"itag":136,"url":"https://r1.googlevideo.com/1","mimeType":"video/mp4; codecs=\"avc1.4d401f\"","width":1280,"height":720,"fps":30,"averageBitrate":998000,"contentLength":"26455880"},
+            {"itag":398,"url":"https://r1.googlevideo.com/2","mimeType":"video/mp4; codecs=\"av01.0.05M.08\"","width":1280,"height":720,"fps":30,"contentLength":"37593076"},
+            {"itag":140,"url":"https://r1.googlevideo.com/3","mimeType":"audio/mp4; codecs=\"mp4a.40.2\"","contentLength":"3449447","audioTrack":{"id":"en.4","displayName":"English original","audioIsDefault":true}},
+            {"itag":251,"url":"https://r1.googlevideo.com/4","mimeType":"audio/webm; codecs=\"opus\"","contentLength":"3933755"}"""
+        val description = "Provided to YouTube by Label\\n\\nNever Gonna Give You Up \u00b7 Rick Astley\\n\\nWhenever You Need Somebody\\n\\n1987"
+        val info = infoFromPlayer(answer(details = ""","shortDescription":"$description"""", formats = formats), "dQw4w9WgXcQ")!!
+        assertTrue(hasAddresses(info))
+        val read = parseInfo(info)
+        assertEquals("H.264 and AAC are what the app downloads, so theirs is the size shown", 26455880L + 3449447L, read.heightSizes[720])
+        assertEquals(listOf("Rick Astley", "Never Gonna Give You Up", "Whenever You Need Somebody"), listOf(read.artist, read.track, read.album))
+        val listed = info["formats"].array!!.map { it as JsonObject }
+        assertEquals(listOf("136", "398", "140-en", "251"), listed.map { it["format_id"].text() })
+        assertEquals(listOf("mp4", "mp4", "m4a", "webm"), listed.map { it["ext"].text() })
     }
 
     private companion object {

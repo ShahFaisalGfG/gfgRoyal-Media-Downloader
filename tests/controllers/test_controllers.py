@@ -89,6 +89,49 @@ def test_analyze_then_queue_a_subset(qapp, context, paused_queue, fake_ytdlp, tm
     controller.shutdown()
 
 
+def test_the_videos_picked_from_a_mix_download_by_their_links(qapp, context, paused_queue):
+    """YouTube makes a mix up anew at each read, so a place in it may hold another video by then."""
+    url = "https://www.youtube.com/watch?v=aaaaaaaaaaa&list=RDaaaaaaaaaaa&start_radio=1"
+    picked = [{"id": "bbbbbbbbbbb", "title": "Second", "index": 2, "url": "https://www.youtube.com/watch?v=bbbbbbbbbbb&list=RDx"},
+              {"id": "ddddddddddd", "title": "Fourth", "index": 4, "url": "https://www.youtube.com/watch?v=ddddddddddd"}]
+    assert paused_queue.addJob(url, {"kind": "video", "items": "2,4"}, picked, "My Mix - Song", "", 0.0)
+    job = context.store.jobs()[0]
+    assert job["batch"] and job["folder"] == "My Mix - Song" and json.loads(job["options_json"])["items"] == ""
+    assert [(item["idx"], item["url"]) for item in context.store.job_items(job["id"])] == [
+        (1, "https://www.youtube.com/watch?v=bbbbbbbbbbb"), (2, "https://www.youtube.com/watch?v=ddddddddddd")]
+
+
+def test_a_download_starts_from_what_download_options_read(qapp, context, paused_queue):
+    """The queue uses the details kept from the read, else what the site serves to everyone; signed in, only the first."""
+    from gfgmd.core.command import Auth
+    from gfgmd.core.sources import source_from_url
+    source, link = source_from_url("https://v.redd.it/abc"), "https://v.redd.it/abc"
+    asked = []
+
+    class Pages:
+        def text(self, url):
+            asked.append(url)
+
+        def size(self, url):
+            return 0
+    paused_queue._pages = Pages()
+    assert paused_queue._known_details((link, 0), source, None) is None and len(asked) == 1
+    assert paused_queue._known_details((link, 3), source, Auth(cookies_file="c.txt")) is None and len(asked) == 1
+    info = {"id": "abc", "formats": [{"format_id": "1"}]}
+    context.details.keep((link, 0), info)
+    assert paused_queue._known_details((link, 0), source, None) is info and len(asked) == 1
+
+
+def test_reading_a_video_keeps_its_details_for_the_download(qapp, context, paused_queue, fake_ytdlp, tmp_path):
+    controller = AnalyzeController(context, paused_queue)
+    with patch.object(analyze_module, "run_to_completion", fake_runner(fake_ytdlp + ["--paths", str(tmp_path)])):
+        controller.analyze("https://www.youtube.com/watch?v=aaaaaaaaaaa")
+        assert wait_for(qapp, lambda: controller.complete)
+    kept = context.details.get((controller.url, 0))
+    assert kept is not None and kept["formats"]
+    controller.shutdown()
+
+
 def test_a_list_named_by_link_only_fills_in_its_videos(qapp, context, paused_queue, fake_ytdlp, tmp_path):
     """A list yt-dlp names by link only (Dailymotion's) shows each video's ID, then its own title and
     length as they are read; the list shows its first video's picture and the uploader they share,
