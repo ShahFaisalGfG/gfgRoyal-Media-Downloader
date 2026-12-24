@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from gfgmd.core.command import (
+    SORT_PROFILES,
     SQUARE_COVER,
     Auth,
     RunPaths,
@@ -14,7 +15,9 @@ from gfgmd.core.command import (
     download_command,
     escape_template,
     format_selector,
+    list_command,
     print_arg,
+    quick_read,
 )
 from gfgmd.core.options import DownloadOptions
 from gfgmd.core.sources import source_from_url
@@ -49,7 +52,7 @@ def test_download_is_resumable_mp4_like_version_1(tmp_path: Path) -> None:
         f"bv[height<=1080]+{full}/bv[height<=1080]+ba/b[height<=1080]/"
         f"bv[height<=?1080]+{full}/bv[height<=?1080]+ba/b[height<=?1080]"
     )
-    assert value(command, "--format-sort") == "lang,res,proto:m3u8,vcodec:h264,acodec:aac"
+    assert value(command, "--format-sort") == "lang,res,proto:https,vcodec:h264,acodec:aac"
     assert value(command, "--merge-output-format") == "mp4"
     assert value(command, "--remux-video") == "mp4"
     assert value(command, "--http-chunk-size") == "8M"
@@ -321,3 +324,38 @@ def test_songs_leave_out_what_the_title_says_about_the_video(title: str, song: s
                                                                               Path("C:/D/j"), Path("C:/D/c")))
     at = command.index("--extract-audio")
     assert command[at:at + 7][3:6] == ["--replace-in-metadata", "title", MUSIC_TITLE_NOISE]
+
+
+def test_a_list_is_read_up_to_a_limit(tmp_path: Path) -> None:
+    command = list_command(URL, TOOLS, tmp_path, limit=50)
+    assert command[command.index("--playlist-items") + 1] == "1:50" and command[-2:] == ["--", URL]
+    assert "--playlist-items" not in list_command(URL, TOOLS, tmp_path)
+
+
+def test_a_known_links_details_take_the_links_place(tmp_path: Path) -> None:
+    """--load-info-json names the details' file, and no link is given."""
+    command = download_command(URL, source_from_url(URL), DownloadOptions(), TOOLS, paths(tmp_path), details="d.json")
+    assert command[-2:] == ["--load-info-json", "d.json"] and "--" not in command and URL not in command
+
+
+def test_streams_in_pieces_change_only_the_balanced_order(tmp_path: Path) -> None:
+    """A try with streams in pieces keeps the other profiles' own order, and never shares partial files."""
+    for profile, expected in (("balanced", "lang,res,proto:m3u8,vcodec:h264,acodec:aac"), ("best", SORT_PROFILES["best"])):
+        command = download_command(URL, source_from_url(URL), DownloadOptions(codec_profile=profile), TOOLS,
+                                   paths(tmp_path), pieces=True)
+        assert value(command, "--format-sort") == expected
+        assert f"temp:{tmp_path / '.incomplete' / 'pieces'}" in values(command, "--paths")
+
+
+@pytest.mark.parametrize(("url", "changes", "signed_in", "expected"), [
+    ("https://youtu.be/aaaaaaaaaaa", {}, False, True),
+    ("https://www.youtube.com/shorts/aaaaaaaaaaa", {}, False, True),
+    ("https://youtu.be/aaaaaaaaaaa", {"kind": "audio", "max_height": 0}, False, True),
+    ("https://youtu.be/aaaaaaaaaaa", {}, True, False),
+    ("https://youtu.be/aaaaaaaaaaa", {"max_height": 0}, False, False),  # "Best" may be above what it offers
+    ("https://youtu.be/aaaaaaaaaaa", {"audio_tracks": "languages", "audio_langs": ("es",)}, False, False),
+    ("https://www.youtube.com/playlist?list=PL123", {}, False, False),
+    ("https://vimeo.com/1", {}, False, False),
+])
+def test_the_quick_client_is_for_single_signed_out_videos(url: str, changes: dict, signed_in: bool, expected: bool) -> None:
+    assert quick_read(source_from_url(url), DownloadOptions(**changes), signed_in) is expected

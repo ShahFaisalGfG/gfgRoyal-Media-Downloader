@@ -8,9 +8,11 @@ import QtQml.Models
 
 import "../components"
 import "../components/ListMenu.js" as ListMenu
+import "../components/MediaKind.js" as MediaKind
 
-// Paste a link and press Download: Video or Audio as the switch beside the box says. With Smart Mode
-// on it downloads at once with the defaults from Preferences; off, Download options open first.
+// Paste link downloads the copied link, or the search box takes a link or words to search, saved as
+// "Save as" says (Auto picks from each link). With Smart Mode on it downloads at once with the defaults
+// from Preferences; off, Download options open first.
 // Below, the queue: every download with its progress, its buttons, and a menu of everything else; a
 // playlist lists its videos under it, each with how it is doing.
 Item {
@@ -22,8 +24,17 @@ Item {
     property bool optionsOpen: false
     // Download options show (or the link is being read).
     readonly property bool optionsShown: page.optionsOpen && (analyzeController.busy || analyzeController.hasResult)
+    // The tallest the options and a search's results grow: most of the page when it is short, or with
+    // nothing in the list below.
+    readonly property real panelHeight: Math.max(240, queueView.count > 0 && page.height >= 600 ? page.height * 0.62
+        : page.height - 2 * Theme.spaceXl - Theme.controlHeight - Theme.spaceLg)
     // The Video | Audio switch, and Smart Mode (Download downloads at once with the defaults).
-    readonly property string kind: { prefsController.revision; return prefsController.value("downloads.kind") === "audio" ? "audio" : "video" }
+    // "Save as": auto (picked from each link), video, audio, or photo (a post's pictures).
+    readonly property string kind: {
+        prefsController.revision
+        var chosen = prefsController.value("downloads.kind")
+        return ["auto", "video", "audio", "photo"].indexOf(chosen) >= 0 ? chosen : "auto"
+    }
     readonly property bool smart: { prefsController.revision; return prefsController.value("downloads.smart_mode") !== false }
 
     // Downloads that saved nothing and are finished (cancelled, failed, already downloaded) go at
@@ -90,6 +101,18 @@ Item {
         linkField.pasteClipboard()
     }
 
+    // Paste link: download the copied link (or open its options without Smart Mode). The clipboard's
+    // words are never searched from here: without a link it only says so.
+    function pasteAndDownload() {
+        var text = appController.clipboardText()
+        if (!linkField.hasLink(text)) {
+            appController.notice("The clipboard has no link.")
+            return
+        }
+        linkField.setLinks(text)
+        page.download()
+    }
+
     function setKind(kind) {
         prefsController.saveSettings({"downloads.kind": kind})
     }
@@ -98,7 +121,8 @@ Item {
     // Smart Mode downloads at once; without it, Download options open first.
     function download() {
         if (linkField.links.length === 0) page.pasteLink()
-        if (linkField.links.length === 0) return
+        if (linkField.links.length === 0 || linkField.searching) return
+        searchController.close()
         if (!page.smart) {
             page.showOptions()
             return
@@ -110,14 +134,41 @@ Item {
     // Download options for the links in the box: one link's details, or one set of choices for several.
     function showOptions() {
         if (linkField.text.length === 0) page.pasteLink()
-        if (linkField.links.length === 0) {
-            appController.notice("Paste a link first, then open its download options.")
+        if (linkField.links.length === 0 || linkField.searching) {
+            appController.notice("Paste a link first.")
             return
         }
+        searchController.close()
         page.optionsOpen = true
         if (linkField.links.length > 1) analyzeController.showLinks(linkField.links)
         else analyzeController.analyze(linkField.links[0])
     }
+
+    // Search for the words in the link box: videos with Video chosen, songs on YouTube Music with Audio.
+    function search() {
+        if (!toolsController.ready || !linkField.searching) return
+        page.optionsOpen = false
+        searchController.search(linkField.text, page.kind === "audio")
+    }
+
+    // Download what a search found, as Download does for the link box: at once with Smart Mode, else
+    // in Download options (one result's details, or one set of choices for several); the results stay.
+    function downloadFound(links) {
+        if (links.length === 0) return
+        if (page.smart) {
+            if (queueController.addLinks(links.join("\n"), page.kind) > 0) {
+                searchController.checkAll(false)
+                appController.notice(links.length === 1 ? "Added to Downloads." : links.length + " added to Downloads.")
+            }
+            return
+        }
+        page.optionsOpen = true
+        if (links.length > 1) analyzeController.showLinks(links)
+        else analyzeController.analyze(links[0])
+    }
+
+    // Switching between Video and Audio searches the same words where that kind is found.
+    onKindChanged: if (searchController.shown) searchController.search(searchController.query, page.kind === "audio")
 
     // Put a link in the link box and open its download options (the Sign-ins page's library shortcuts).
     function openLink(url) {
@@ -146,25 +197,37 @@ Item {
             Layout.fillWidth: true
             spacing: Theme.spaceSm
 
+            AppButton {
+                kind: "primary"
+                text: page.width < 760 ? "" : "Paste link"
+                iconName: "paste"
+                enabled: toolsController.ready
+                toolTipText: toolsController.ready ? "Download the copied link"
+                                                   : "Get the download tools first"
+                Accessible.name: "Paste link"
+                onClicked: page.pasteAndDownload()
+            }
             LinkField {
                 id: linkField
                 Layout.fillWidth: true
-                placeholderText: "Paste a link to a video, playlist, or channel"
+                placeholderText: page.kind === "audio" ? "Search YouTube Music, or type a link" : "Search YouTube, or type a link"
                 downloadEnabled: toolsController.ready
-                downloadToolTip: toolsController.ready ? "" : "Get the download tools first"
-                onAccepted: page.download()
+                downloadNote: "Get the download tools first"
+                onAccepted: linkField.searching ? page.search() : page.download()
                 onDownloadRequested: page.download()
+                onSearchRequested: page.search()
                 // Reading starts as soon as a link is pasted, so Download options open quickly.
                 onLinkReady: function (url) { if (toolsController.ready) analyzeController.prefetch(url) }
-                onNotLink: appController.notice("The copied text isn't a link. Copy the link from your browser's address bar.")
                 input.Keys.onEscapePressed: linkField.clear()
             }
             SegmentedChoice {
-                accessibleName: "Download as"
+                accessibleName: "Save as"
                 value: page.kind
                 options: [
+                    {"label": "Auto", "code": "auto", "icon": "auto"},
                     {"label": "Video", "code": "video", "icon": "video"},
-                    {"label": "Audio", "code": "audio", "icon": "audio"}
+                    {"label": "Audio", "code": "audio", "icon": "audio"},
+                    {"label": "Pictures", "code": "photo", "icon": "photo"}
                 ]
                 onActivated: function (code) { page.setKind(code) }
             }
@@ -172,7 +235,7 @@ Item {
 
         ToolsCard {
             Layout.fillWidth: true
-            visible: !toolsController.ready
+            visible: !toolsController.ready || toolsController.offerExtras
             onChooseLocations: page.openPreferences()
         }
 
@@ -183,12 +246,14 @@ Item {
             text: analyzeController.error
             AppButton {
                 visible: analyzeController.errorAction === "signin"
+                compact: true
                 text: "Sign in"
                 iconName: "key"
                 onClicked: page.openSignIns()
             }
             AppButton {
                 visible: analyzeController.errorAction === "repair_tools" || analyzeController.errorAction === "update_tools"
+                compact: true
                 text: "Update tools"
                 iconName: "repair"
                 onClicked: toolsController.updateAll()
@@ -202,11 +267,17 @@ Item {
             }
         }
 
+        SearchResults {
+            Layout.fillWidth: true
+            visible: searchController.shown && !page.optionsShown
+            maxHeight: page.panelHeight
+            onDownloadRequested: function (links) { page.downloadFound(links) }
+        }
+
         OptionsPanel {
             Layout.fillWidth: true
             visible: page.optionsShown
-            // With nothing in the list below, the options may take most of the page.
-            maxHeight: Math.max(240, page.height * (queueView.count === 0 ? 0.8 : 0.62))
+            maxHeight: page.panelHeight
             kind: page.kind
             onClosed: page.optionsOpen = false
             onQueued: linkField.clear()
@@ -253,47 +324,29 @@ Item {
             }
         }
 
-        // Above the list it acts on: finished downloads leave it, and the Library keeps their files.
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.preferredHeight: Theme.controlHeight + Theme.spaceSm
-            visible: selection.count === 0 && queueController.finishedCount > 0
-            spacing: Theme.spaceSm
-
-            Text {
-                textFormat: Text.PlainText
-                Layout.fillWidth: true
-                text: queueController.finishedCount === 1 ? "1 finished download" : queueController.finishedCount + " finished downloads"
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontCaption
-                color: Theme.textMuted
-                elide: Text.ElideRight
-            }
-            AppButton {
-                kind: "ghost"
-                compact: true
-                text: "Clear finished"
-                iconName: "clear"
-                toolTipText: "Their files stay in the Library"
-                onClicked: queueController.clearFinished()
-            }
-        }
-
         ListView {
             id: queueView
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
             model: queueController.model
-            spacing: 2
+            spacing: Theme.spaceXs
             reuseItems: true
             cacheBuffer: 600
             boundsBehavior: Flickable.StopAtBounds
             keyNavigationEnabled: true
             activeFocusOnTab: true
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: AppScrollBar {}
             Accessible.role: Accessible.List
             Accessible.name: "Downloads"
+            // What downloads shows first (see queue_rows.JOB_GROUPS), so rows change places as downloads
+            // and their videos start and end; they glide there (at once while motion is off).
+            move: Transition {
+                NumberAnimation { property: "y"; duration: Theme.motionMedium; easing.type: Theme.easeOut }
+            }
+            moveDisplaced: Transition {
+                NumberAnimation { property: "y"; duration: Theme.motionMedium; easing.type: Theme.easeOut }
+            }
 
             // Ctrl+A picks every download, Ctrl+Space the current one, and Esc lets go of them. On a
             // playlist, Right shows its videos and Left hides them (from one of them, too).
@@ -357,7 +410,7 @@ Item {
 
                     JobItem {
                         id: jobRow
-                        width: queueView.width
+                        width: queueView.width - Theme.scrollLane
                         current: ListView.isCurrentItem
                         selected: selection.contains(jobRow.jobId)
                         selecting: selection.count > 0
@@ -373,12 +426,12 @@ Item {
                             if (action === "signin") page.openSignIns()
                             else if (action === "choose_folder") {
                                 folderDialog.jobId = jobId
-                                folderDialog.audio = jobRow.kind === "audio"
+                                folderDialog.kind = jobRow.kind
                                 folderDialog.open()
                             }
                             else {
                                 toolsController.updateAll()
-                                appController.notice("Updating the download tools. Downloads that needed them try again when it's done.")
+                                appController.notice("Updating the download tools...")
                             }
                         }
                     }
@@ -388,7 +441,7 @@ Item {
 
                     EntryItem {
                         id: entryRow
-                        width: queueView.width
+                        width: queueView.width - Theme.scrollLane
                         current: ListView.isCurrentItem
                         onMenuRequested: function (jobId, itemId) {
                             entryMenu.openFor(queueController.model.get(entryRow.index))
@@ -400,11 +453,10 @@ Item {
 
             EmptyState {
                 anchors.centerIn: parent
-                visible: queueView.count === 0 && !page.optionsShown
+                visible: queueView.count === 0 && !page.optionsShown && !searchController.shown
                 iconName: "download"
-                title: "Nothing downloading yet"
-                text: "Copy a link from your browser and press Download, or drag links onto this window. "
-                    + "With Smart Mode on, Download uses your defaults; turn it off to pick the quality, subtitles, and videos each time."
+                title: "No downloads yet"
+                text: "Paste a link, search above, or drop a link here."
             }
         }
     }
@@ -418,6 +470,11 @@ Item {
         function openFor(jobId, at) {
             jobMenu.jobId = jobId
             jobMenu.row = queueController.model.get(queueController.model.rowOf("j" + jobId))
+            // Videos at once is a list's own: its row shows only for a list still to finish.
+            for (var i = 0; i < jobMenu.count; ++i) {
+                var entry = jobMenu.itemAt(i) as MenuItem
+                if (entry && entry.subMenu === atOnceMenu) entry.visible = jobMenu.row.canVideosAtOnce === true
+            }
             jobMenu.openAt(at || null)
         }
 
@@ -429,15 +486,42 @@ Item {
             onTriggered: appController.openUrl(jobMenu.row.url)
         }
         AppMenuSeparator {}
-        AppMenuItem { text: "Move up"; onTriggered: queueController.move(jobMenu.jobId, -1) }
-        AppMenuItem { text: "Move down"; onTriggered: queueController.move(jobMenu.jobId, 1) }
+        AppMenuItem {
+            text: "Download first"
+            visible: jobMenu.row.canFirst === true
+            onTriggered: queueController.downloadFirst(jobMenu.jobId)
+        }
+        // Within the download's group: downloading, needing attention, waiting, or ended.
+        AppMenuItem {
+            text: "Move up"
+            enabled: jobMenu.row.canMoveUp === true
+            onTriggered: queueController.move(jobMenu.jobId, -1)
+        }
+        AppMenuItem {
+            text: "Move down"
+            enabled: jobMenu.row.canMoveDown === true
+            onTriggered: queueController.move(jobMenu.jobId, 1)
+        }
+        // How many of this list's videos download side by side; it goes with the download when removed.
+        AppMenu {
+            id: atOnceMenu
+            title: (jobMenu.row.kind === "audio" ? "Songs at once: " : "Videos at once: ") + (jobMenu.row.videosAtOnce || 1)
+            Repeater {
+                model: queueController.videosAtOnceChoices
+                delegate: AppMenuItem {
+                    required property var modelData
+                    text: modelData.label + (modelData.code === (jobMenu.row.videosAtOnce || 1) ? "  ✓" : "")
+                    onTriggered: queueController.setVideosAtOnce(jobMenu.jobId, modelData.code)
+                }
+            }
+        }
         AppMenuSeparator {}
         AppMenuItem { text: "Pause"; enabled: jobMenu.row.canPause === true; onTriggered: queueController.pause(jobMenu.jobId) }
         AppMenuItem { text: "Resume"; enabled: jobMenu.row.canResume === true; onTriggered: queueController.resume(jobMenu.jobId) }
         AppMenuItem {
             // On a finished download it fetches only what was skipped (a private video, one that kept failing).
             text: jobMenu.row.jobState === "done"
-                ? "Try the skipped " + (jobMenu.row.kind === "audio" ? "songs" : "videos") + " again" : "Try again"
+                ? "Try the skipped " + MediaKind.noun(jobMenu.row.kind, 2) + " again" : "Try again"
             enabled: jobMenu.row.canRetry === true
             onTriggered: queueController.retry(jobMenu.jobId)
         }
@@ -456,7 +540,7 @@ Item {
         AppMenuSeparator {}
         AppMenuItem {
             text: "Extract audio"
-            visible: jobMenu.row.kind !== "audio"
+            visible: jobMenu.row.kind !== "audio" && jobMenu.row.kind !== "photo"
             enabled: jobMenu.row.jobState === "done" && (jobMenu.row.lastFile || "").length > 0
             onTriggered: extractDialog.forJob(jobMenu.jobId, jobMenu.row.title)
         }
@@ -545,7 +629,7 @@ Item {
                 visible: deleteFiles.visible
                 text: removeDialog.savedFiles === 1 ? "You can restore it from the Recycle Bin; its captions and lyrics go with it."
                                                     : "You can restore them from the Recycle Bin; their captions and lyrics go with them."
-                font.family: Theme.fontFamily
+                font.family: Theme.fontFamilySmall
                 font.pixelSize: Theme.fontCaption
                 color: Theme.textMuted
                 wrapMode: Text.WordWrap
@@ -570,6 +654,27 @@ Item {
             enabled: entryMenu.file.length > 0
             onTriggered: page.playFrom(entryMenu.row.jobId, entryMenu.file)
         }
+        // The row's own button's actions, for the keyboard (Menu key or Shift+F10).
+        AppMenuItem {
+            text: "Download first"
+            visible: entryMenu.row.canFirstItem === true
+            onTriggered: queueController.firstEntry(entryMenu.row.jobId, entryMenu.row.itemId)
+        }
+        AppMenuItem {
+            text: "Pause"
+            visible: entryMenu.row.canPauseItem === true
+            onTriggered: queueController.pauseEntry(entryMenu.row.jobId, entryMenu.row.itemId)
+        }
+        AppMenuItem {
+            text: "Resume"
+            visible: entryMenu.row.canResumeItem === true
+            onTriggered: queueController.resumeEntry(entryMenu.row.jobId, entryMenu.row.itemId)
+        }
+        AppMenuItem {
+            text: "Try again"
+            visible: entryMenu.row.canRetryItem === true
+            onTriggered: queueController.retryEntry(entryMenu.row.jobId, entryMenu.row.itemId)
+        }
         AppMenuItem {
             text: "Show in folder"
             enabled: entryMenu.file.length > 0
@@ -589,14 +694,21 @@ Item {
     FolderDialog {
         id: folderDialog
         property int jobId: -1
-        property bool audio: false
-        title: folderDialog.audio ? "Choose the audio folder" : "Choose the video folder"
+        // The download's kind: its folder preference is the video, audio, or pictures folder.
+        property string kind: "video"
+        readonly property string key: folderDialog.kind === "audio" ? "downloads.audio_folder"
+                                    : folderDialog.kind === "photo" ? "downloads.photo_folder" : "downloads.folder"
+        title: folderDialog.kind === "audio" ? "Choose the audio folder"
+             : folderDialog.kind === "photo" ? "Choose the pictures folder" : "Choose the video folder"
         onAccepted: {
             var path = appController.localPath(selectedFolder.toString())
             if (path.length > 0) {
-                prefsController.saveSettings(folderDialog.audio ? {"downloads.audio_folder": path} : {"downloads.folder": path})
+                var change = {}
+                change[folderDialog.key] = path
+                prefsController.saveSettings(change)
                 if (folderDialog.jobId >= 0) queueController.moveToFolder(folderDialog.jobId, path)
-                appController.notice((folderDialog.audio ? "Songs" : "Videos") + " now save in " + path + ".")
+                var noun = MediaKind.noun(folderDialog.kind, 2)
+                appController.notice(noun.charAt(0).toUpperCase() + noun.slice(1) + " now save in " + path + ".")
             }
         }
     }

@@ -10,7 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from gfgmd.core.command import RunPaths, analyze_command, check_command, download_command, list_command
+from gfgmd.core.command import Auth, RunPaths, analyze_command, check_command, download_command, list_command
+from gfgmd.core.describe import describe_command
 from gfgmd.core.options import DownloadOptions
 from gfgmd.core.platform import hidden_window_flags
 from gfgmd.core.sources import source_from_url
@@ -39,6 +40,16 @@ OPTION_SETS = {
     "audio-original": DownloadOptions(kind="audio", audio_format="best", lyrics=False),
     "multi-audio": DownloadOptions(container="mp4", audio_tracks="languages", audio_langs=("es", "pt-BR"),
                                    subtitles="both", subtitle_format="vtt", embed_thumbnail=True),
+    "part": DownloadOptions(section_start="1:05", section_end="2:10.5", exact_cut=True, sponsorblock="remove",
+                            embed_chapters=True),
+    "part-to-end": DownloadOptions(kind="audio", section_start="30"),
+    # A list with one video put first (see core.command.items_first).
+    "first": DownloadOptions(items="4,1:5,8"),
+    # One run of a list downloading several videos at once (core/lanes.py) takes every third video.
+    "lane": DownloadOptions(items="2::3"),
+    "lane-of-a-choice": DownloadOptions(items="1:10:3,15"),
+    "chapters": DownloadOptions(kind="audio", split_chapters=True, embed_thumbnail=True, embed_metadata=True,
+                                embed_chapters=True),
 }
 
 
@@ -48,6 +59,13 @@ def assert_accepted(command: list[str]) -> None:
                             creationflags=hidden_window_flags())
     errors = [line for line in result.stderr.splitlines() if line.startswith("ERROR:") or ": error: " in line]
     assert len(errors) == 1 and errors[0].endswith("error: You must provide at least one URL."), result.stderr
+
+
+@pytest.mark.parametrize("encoder", ["h264_nvenc", "h264_amf", "h264_qsv"])
+def test_an_exact_cut_on_the_graphics_card_parses(encoder: str, tmp_path: Path) -> None:
+    paths = RunPaths(tmp_path, tmp_path / ".archives" / "a.txt", tmp_path / "job", tmp_path / "cache")
+    assert_accepted(download_command(VIDEO, source_from_url(VIDEO), OPTION_SETS["part"].validate(), TOOLS, paths,
+                                     video_encoder=encoder))
 
 
 @pytest.mark.parametrize("name", sorted(OPTION_SETS))
@@ -72,3 +90,16 @@ def test_analyze_and_check_commands_parse(tmp_path: Path) -> None:
     assert_accepted(list_command(VIDEO, TOOLS, tmp_path, options=OPTION_SETS["everything"]))
     command, _ = check_command([VIDEO], TOOLS, tmp_path / "a.txt", tmp_path, tmp_path)
     assert_accepted(command)
+    assert_accepted(describe_command([VIDEO], TOOLS, tmp_path, Auth(cookies_file=str(tmp_path / "c.txt")),
+                                     OPTION_SETS["everything"]))
+
+
+def test_the_quicker_starts_parse(tmp_path: Path) -> None:
+    assert TOOLS is not None
+    paths = RunPaths(tmp_path, tmp_path / ".archives" / "a.txt", tmp_path / "job", tmp_path / "cache")
+    source = source_from_url(VIDEO)
+    assert_accepted(download_command(VIDEO, source, DownloadOptions(), TOOLS, paths, quick=True, pieces=True))
+    command = download_command(VIDEO, source, DownloadOptions(), TOOLS, paths, details=str(tmp_path / "none.json"))
+    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+                            creationflags=hidden_window_flags())
+    assert ": error: " not in result.stderr and "none.json" in result.stderr  # taken, then found missing

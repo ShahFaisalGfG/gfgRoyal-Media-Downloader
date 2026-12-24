@@ -72,7 +72,8 @@ def format_netscape(cookies: Iterable[Cookie]) -> str:
         prefix = _HTTP_ONLY if cookie.http_only else ""
         lines.append("\t".join((
             prefix + cookie.domain,
-            "TRUE" if cookie.include_subdomains else "FALSE",
+            # yt-dlp refuses a whole file where this mark and the domain's leading dot disagree.
+            "TRUE" if cookie.domain.startswith(".") else "FALSE",
             cookie.path,
             "TRUE" if cookie.secure else "FALSE",
             str(cookie.expires),

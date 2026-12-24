@@ -23,9 +23,12 @@ def add(store: Store, title: str, **kwargs) -> int:
 def test_queue_order_and_moves(store: Store) -> None:
     a, b, c = add(store, "a"), add(store, "b"), add(store, "c")
     assert [job["id"] for job in store.jobs()] == [a, b, c]
-    store.move_job(c, -2)
+    store.place_job(c, a)
     assert [job["id"] for job in store.jobs()] == [c, a, b]
-    store.move_job(c, 10)
+    store.place_job(c, b, after=True)
+    assert [job["id"] for job in store.jobs()] == [a, b, c]
+    store.place_job(a, a)
+    store.place_job(a, 999)
     assert [job["id"] for job in store.jobs()] == [a, b, c]
 
 
@@ -185,7 +188,8 @@ def test_new_columns_reach_a_library_made_before_them(tmp_path: Path) -> None:
         raw.execute(f"DROP INDEX {index}")
     for table, column in (("jobs", "folder"), ("jobs", "batch"), ("job_items", "url"), ("job_items", "thumbnail"),
                           ("history", "group_key"), ("history", "group_title"), ("history", "position"),
-                          ("history", "output_root"), ("subscription_seen", "url"), ("subscription_seen", "title")):
+                          ("history", "output_root"), ("history", "subtitles"), ("history", "lyrics"),
+                          ("subscription_seen", "url"), ("subscription_seen", "title")):
         raw.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
     raw.commit()
     raw.close()
@@ -194,8 +198,10 @@ def test_new_columns_reach_a_library_made_before_them(tmp_path: Path) -> None:
         record = again.history()[0]
         assert record["group_key"] is None and record["position"] == 0  # to be worked out by the Library
         assert record["output_root"] == ""  # not known for a file saved before it was recorded
-        again.add_history("C:/D/List/b.mp4", title="b", output_root="C:/D")
-        assert again.history_for_path("C:/D/List/b.mp4")["output_root"] == "C:/D"
+        assert (record["subtitles"], record["lyrics"]) == (0, 0)  # unknown for a file saved before v1.0.1
+        again.add_history("C:/D/List/b.mp4", title="b", output_root="C:/D", subtitles=1, lyrics=0)
+        added = again.history_for_path("C:/D/List/b.mp4")
+        assert (added["output_root"], added["subtitles"]) == ("C:/D", 1)
         job = add(again, "b", folder="Mix", batch=True, items=[{"id": "q", "url": "https://youtu.be/q"}])
         assert (again.job(job)["folder"], again.job(job)["batch"]) == ("Mix", 1)
         assert again.job_items(job)[0]["url"] == "https://youtu.be/q"

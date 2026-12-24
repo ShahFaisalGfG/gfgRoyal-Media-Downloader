@@ -13,6 +13,7 @@ from gfgmd.services.context import AppContext
 from gfgmd.utils.settings import get_default_settings, save_settings
 
 FUTURE = int(time.time()) + 86400 * 30
+BOTH = [Browser("chrome", "Google Chrome", "chrome.exe"), Browser("edge", "Microsoft Edge", "msedge.exe")]
 
 
 @pytest.fixture
@@ -67,6 +68,30 @@ def test_an_unreadable_browser_sign_in_names_the_browser_and_the_next_step(qapp,
     assert wait_for(qapp, lambda: bool(notices))
     assert notices == ["The app couldn't read your sign-in from Google Chrome. Close any windows opened for "
                        "this sign-in, then try again."]
+
+
+def test_a_window_that_saved_no_sign_in_points_to_chrome_and_logs_the_cookie_names(signins, monkeypatch):
+    controller, notices = signins
+    logged: list[str] = []
+    monkeypatch.setattr("gfgmd.controllers.signins_ctrl.write_log",
+                        lambda message, level="general": logged.append(message))
+    controller._browsers = BOTH
+    anonymous = [Cookie(".youtube.com", "/", "PREF", "secret-pref", expires=FUTURE),
+                 Cookie(".example.com", "/", "other", "x", expires=FUTURE)]
+    controller._browser_done(controller._site("youtube"), controller._browsers[1], anonymous, closed=False)
+    assert notices == ["The app found no YouTube sign-in. Click Sign in, sign in to the site, then click Done. "
+                       "If it keeps failing, choose Google Chrome under Other ways to sign in."]
+    assert logged == ["The Microsoft Edge window saved no YouTube sign-in: 2 cookies, 1 for the site (PREF); "
+                      "Microsoft Edge didn't close within 15 s and was ended"]
+    assert "secret-pref" not in logged[0]
+
+
+def test_a_failed_chrome_sign_in_has_no_hint_to_use_chrome(signins, monkeypatch):
+    controller, notices = signins
+    monkeypatch.setattr("gfgmd.controllers.signins_ctrl.write_log", lambda message, level="general": True)
+    controller._browsers = BOTH
+    controller._browser_done(controller._site("youtube"), controller._browsers[0], [])
+    assert notices == ["The app found no YouTube sign-in. Click Sign in, sign in to the site, then click Done."]
 
 
 def test_a_checked_sign_in_reads_naturally(qapp, signins, tmp_path):

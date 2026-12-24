@@ -1,8 +1,9 @@
 # list_model.py - a dict-row list model for QML with keyed reconciliation and per-row updates
 #
 # Each model declares its role names; rows are plain dicts keyed by `key_field`. sync() reconciles
-# a whole new list (removing, inserting, and updating only what changed, so QML keeps scroll
-# position and delegates), and update() changes one row's values with a single dataChanged.
+# a whole new list (removing, moving, inserting, and updating only what changed, so QML keeps scroll
+# position, delegates, and its current row), and update() changes one row's values with a single
+# dataChanged.
 
 from __future__ import annotations
 
@@ -11,6 +12,32 @@ from typing import Any, Iterable
 from PySide6.QtCore import Property, QAbstractListModel, QByteArray, QModelIndex, QPersistentModelIndex, Qt, Signal, Slot
 
 _Index = QModelIndex | QPersistentModelIndex
+# A reorder needing more row moves than this (a list sorted afresh) resets the model instead.
+MAX_MOVES = 64
+
+
+def move_plan(current: list[Any], order: list[Any]) -> list[tuple[int, int]]:
+    """Row moves, as (from, to) indexes applied one after another, that turn `current` into `order` (the
+    same keys). Of placing rows from the top and placing them from the bottom it takes the plan with
+    fewer moves, so a block of rows passing another block moves the smaller of the two, one row at a
+    time. More than MAX_MOVES moves means a reset is better."""
+    top = _moves_from_top(current, order)
+    last = len(current) - 1
+    bottom = [(last - source, last - target) for source, target in _moves_from_top(current[::-1], order[::-1])]
+    return min(top, bottom, key=len)
+
+
+def _moves_from_top(current: list[Any], order: list[Any]) -> list[tuple[int, int]]:
+    """Moves bringing each place, from the top, its row from below; stops past MAX_MOVES."""
+    keys, moves = list(current), []
+    for place, key in enumerate(order):
+        if keys[place] != key:
+            source = keys.index(key, place + 1)
+            keys.insert(place, keys.pop(source))
+            moves.append((source, place))
+            if len(moves) > MAX_MOVES:
+                break
+    return moves
 
 
 class DictListModel(QAbstractListModel):
@@ -100,8 +127,8 @@ class DictListModel(QAbstractListModel):
                 self.endRemoveRows()
         self._reindex()
         current = [row[self._key] for row in self._rows]
-        if current != [key for key in wanted if key in self._index]:
-            # The order changed (a job was moved): a reset is simplest and the queue is short.
+        staying = [key for key in wanted if key in self._index]
+        if current != staying and not self._move_into(current, staying):
             by_key = {row[self._key]: row for row in rows}
             self.reset(by_key[key] for key in wanted)
             return
@@ -115,6 +142,22 @@ class DictListModel(QAbstractListModel):
             else:
                 self.update(key, row)
         self.countChanged.emit()
+
+    def _move_into(self, current: list[Any], order: list[Any]) -> bool:
+        """Move rows until their keys run in `order`; False when that takes more than MAX_MOVES moves
+        (nothing moved) or Qt refuses a move (some moved), so the caller resets the model instead."""
+        plan = move_plan(current, order)
+        if len(plan) > MAX_MOVES:
+            return False
+        for source, target in plan:
+            # Qt names the row the moved one goes before, counted before the move.
+            destination = target if target < source else target + 1
+            if not self.beginMoveRows(QModelIndex(), source, source, QModelIndex(), destination):
+                return False
+            self._rows.insert(target, self._rows.pop(source))
+            self.endMoveRows()
+        self._reindex()
+        return True
 
     def update(self, key: Any, values: dict[str, Any]) -> None:
         """Change some of one row's values."""

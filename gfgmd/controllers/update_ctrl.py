@@ -173,7 +173,7 @@ class UpdateController(QObject):
 
     stateChanged = Signal()
     progressChanged = Signal()
-    # A result the user asked for (Check now) or should hear about; the window shows it as a toast.
+    # A result the user asked for (Check for updates) or should hear about; the window shows it as a toast.
     notice = Signal(str)
 
     def __init__(self, config: UpdaterConfig, parent: QObject | None = None) -> None:

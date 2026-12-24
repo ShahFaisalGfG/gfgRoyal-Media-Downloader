@@ -5,7 +5,8 @@ import QtQuick.Layouts
 
 // A part that folds away, such as the Advanced choices in Download options and Preferences: its
 // header opens and closes it (Enter or Space from the keyboard), and while it is closed a one-line
-// summary says what the hidden choices are. Screen readers hear whether it is open.
+// summary says what the hidden choices are. It slides open and shut, its choices fading in and out.
+// Screen readers hear whether it is open.
 ColumnLayout {
     id: disclosure
 
@@ -33,7 +34,7 @@ ColumnLayout {
                     size: Theme.iconSm
                     color: header.enabled ? Theme.text : Theme.textMuted
                     rotation: disclosure.expanded ? 90 : 0
-                    Behavior on rotation { NumberAnimation { duration: Theme.motionFast; easing.type: Easing.OutQuad } }
+                    Behavior on rotation { NumberAnimation { duration: Theme.motionMedium; easing.type: Theme.easeOut } }
                 }
             }
             // Screen readers hear the summary with the header while the part is closed.
@@ -45,9 +46,11 @@ ColumnLayout {
         Text {
             textFormat: Text.PlainText
             Layout.fillWidth: true
-            visible: !disclosure.expanded && disclosure.summary.length > 0
+            visible: opacity > 0
+            opacity: !disclosure.expanded && disclosure.summary.length > 0 ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Theme.motionMedium } }
             text: disclosure.summary
-            font.family: Theme.fontFamily
+            font.family: Theme.fontFamilySmall
             font.pixelSize: Theme.fontCaption
             color: Theme.textMuted
             elide: Text.ElideRight
@@ -56,12 +59,24 @@ ColumnLayout {
         }
     }
 
-    ColumnLayout {
-        id: body
+    // Grows to the choices' height as it opens and shrinks to nothing as it closes; hidden once
+    // shut, so its choices take no keyboard focus.
+    Item {
+        id: holder
         Layout.fillWidth: true
-        visible: disclosure.expanded
-        opacity: disclosure.expanded ? 1 : 0
-        spacing: Theme.spaceSm
-        Behavior on opacity { NumberAnimation { duration: Theme.motionMedium } }
+        Layout.preferredHeight: disclosure.expanded ? body.implicitHeight : 0
+        Behavior on Layout.preferredHeight {
+            NumberAnimation { id: slide; duration: Theme.motionMedium; easing.type: Theme.easeOut }
+        }
+        visible: holder.Layout.preferredHeight > 0 || slide.running
+        clip: slide.running
+
+        ColumnLayout {
+            id: body
+            width: holder.width
+            opacity: disclosure.expanded ? 1 : 0
+            spacing: Theme.spaceSm
+            Behavior on opacity { NumberAnimation { duration: Theme.motionMedium } }
+        }
     }
 }

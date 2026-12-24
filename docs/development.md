@@ -1,0 +1,48 @@
+# Development
+
+This page covers running gfgRoyal Media Downloader from source, the tests and checks, building the installers, versions, and signing releases.
+
+[Back to the README](../README.md)
+
+## Running from Source
+
+```powershell
+git clone https://github.com/ShahFaisalGfG/gfgRoyal-Media-Downloader.git
+cd gfgRoyal-Media-Downloader
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python -m gfgmd
+```
+
+Running from source keeps settings next to the code and the library and tools in `build\local`, so it never touches an installed copy.
+
+## Tests, Checks, and Builds
+
+| Command | What it does |
+|---|---|
+| `python -m pytest` | Every test, with Qt offscreen (`$env:QT_QPA_PLATFORM = "offscreen"`); a fake yt-dlp and a fake gallery-dl mean no test contacts a site |
+| `python -m pytest tests/core tests/test_cli.py` | The engine and command line only (no PySide6 needed, also on Linux) |
+| `pyright gfgmd` | Type check |
+| `pyside6-qmllint -I gfgmd/qml -I gfgmd/qml/components <files>` | QML lint |
+| `python scripts/make_icons.py` | Redraw the app's and the extension's icons |
+| `python scripts/make_icon_fonts.py` | Cut Fluent System Icons down to the outlined and filled icons the gfgRoyal apps show for a chosen tab or option (needs `pip install fonttools`) |
+| `python scripts/render_screenshots.py` | Every screen, rendered offscreen into `build/renders` (`--theme`, `--size`, `--only`); `--readme` refreshes the README's `screenshots/` |
+| `./scripts/build.ps1` | Both installers and the portable exe (needs Inno Setup 6) |
+
+The companion extension is in `companion/` (Node.js 22): `npm install`, `npm run build`, `npm run typecheck`, `npm run lint`, `npm test`, and `npm run test:e2e`.
+
+Versions follow [Semantic Versioning](https://semver.org/); the version lives in `pyproject.toml`, and a `v<version>` tag builds and publishes a release with its notes from `release_notes/`. Every exe the build makes carries the app's name as its product name and the version from `pyproject.toml`.
+
+## Signing Releases
+
+The release workflow signs through SignPath when the repository has the variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, and `SIGNPATH_POLICY_SLUG` and the secret `SIGNPATH_API_TOKEN`; without them it publishes unsigned files. Each release makes two signing requests, and each waits up to two hours for approval in SignPath:
+
+1. The app's programs (`gfgRoyal-Media-Downloader.exe`, `gfgmd.exe`, and the companion's host), before the installers are built from them.
+2. Both installers and the portable exe.
+
+The SignPath project takes its artifact configurations from `.signpath/artifact-configurations/`: `programs.xml` under the slug `programs` and `packages.xml` under `packages`. Both accept a file only when its product name is the app's and its product version is the release's.
+
+## Contributing
+
+Report a bug or suggest a feature by [opening an issue](https://github.com/ShahFaisalGfG/gfgRoyal-Media-Downloader/issues). The [Roadmap](../README.md#roadmap) lists what is planned.

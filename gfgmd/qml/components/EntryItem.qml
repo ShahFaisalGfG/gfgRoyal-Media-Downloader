@@ -3,9 +3,13 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
+import "MediaKind.js" as MediaKind
+
 // One video (or song) of a playlist, under its download in the queue: its number, thumbnail, title,
 // and how it is doing, in words with an icon as well as color. The one downloading shows its
-// progress; a saved one can be played.
+// progress; a saved one plays on a double-click or its thumbnail's Play. Its own button acts on it
+// alone: Pause while it downloads or waits, Resume once paused, Download first while it waits, and
+// Try again once it couldn't download.
 Rectangle {
     id: entry
 
@@ -27,9 +31,16 @@ Rectangle {
     required property string detail
     required property string lastFile
     required property string format
+    required property var facts
+    required property string duration
+    required property bool canPauseItem
+    required property bool canResumeItem
+    required property bool canFirstItem
+    required property bool canRetryItem
     property bool current: false
 
     readonly property bool _active: entry.entryState === "active"
+    readonly property string _noun: MediaKind.noun(entry.kind)
     readonly property color _tone: {
         switch (entry.entryState) {
         case "done":     return Theme.success
@@ -49,26 +60,32 @@ Rectangle {
         case "skipped":  return "skip"
         case "deferred": return "clock"
         case "active":   return "download"
+        case "held":     return "pause"
         default:         return "clock"
         }
     }
 
-    implicitHeight: 50
-    radius: Theme.radius
-    color: hover.hovered || entry.current ? Theme.surfaceHover : "transparent"
-    border.width: entry.current && entry.ListView.view && entry.ListView.view.activeFocus ? 2 : 0
-    border.color: Theme.focusRing
+    implicitHeight: Math.max(Theme.rowEntry, texts.implicitHeight + 2 * Theme.spaceSm)
+    color: "transparent"
 
     Accessible.role: Accessible.ListItem
-    Accessible.name: (entry.kind === "audio" ? "Song " : "Video ") + entry.number + ", " + entry.title + ", "
+    Accessible.name: MediaKind.noun(entry.kind).charAt(0).toUpperCase() + MediaKind.noun(entry.kind).slice(1) + " "
+        + entry.number + ", " + entry.title + ", "
         + entry.statusText + (entry.detail ? ", " + entry.detail : "")
 
     HoverHandler { id: hover }
 
+    RowBackground {
+        anchors.fill: parent
+        z: -2
+        hovered: hover.hovered
+        focused: entry.current && !!entry.ListView.view && entry.ListView.view.activeFocus
+    }
+
     RowLayout {
         anchors.fill: parent
         // Indented under its download's thumbnail, so the rows read as that download's.
-        anchors.leftMargin: Theme.spaceSm + 40
+        anchors.leftMargin: Theme.spaceSm + Theme.indent
         anchors.rightMargin: Theme.spaceSm
         spacing: Theme.spaceSm
 
@@ -77,20 +94,24 @@ Rectangle {
             Layout.preferredWidth: 28
             text: entry.number
             horizontalAlignment: Text.AlignRight
-            font.family: Theme.fontFamily
+            font.family: Theme.fontFamilySmall
             font.pixelSize: Theme.fontCaption
             color: Theme.textMuted
             Accessible.ignored: true
         }
         Thumb {
-            Layout.preferredWidth: 64
-            Layout.preferredHeight: 36
+            Layout.preferredWidth: Theme.thumbSmallWidth
+            Layout.preferredHeight: Theme.thumbSmallHeight
             source: entry.thumbnail
             kind: entry.kind
-            label: entry.format
+            duration: entry.duration
+            playable: entry.lastFile.length > 0
+            onPlayRequested: entry.playRequested(entry.jobId, entry.lastFile)
         }
         ColumnLayout {
+            id: texts
             Layout.fillWidth: true
+            Layout.alignment: Qt.AlignVCenter
             spacing: 2
 
             Text {
@@ -99,7 +120,10 @@ Rectangle {
                 text: entry.title
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontBody
-                color: entry.entryState === "pending" || entry.entryState === "skipped" ? Theme.textMuted : Theme.text
+                // Not saved and not on its way: dimmed.
+                color: ["pending", "held", "skipped"].indexOf(entry.entryState) >= 0 ? Theme.textMuted : Theme.text
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
                 elide: Text.ElideRight
                 ToolTip.visible: titleHover.hovered && truncated
                 ToolTip.text: entry.title
@@ -112,29 +136,36 @@ Rectangle {
 
                 Icon {
                     name: entry._icon
-                    size: Theme.iconXs
+                    size: Theme.iconSm
                     color: entry._tone
                 }
                 Text {
                     textFormat: Text.PlainText
                     text: entry.statusText
-                    font.family: Theme.fontFamily
+                    font.family: Theme.fontFamilySmall
                     font.pixelSize: Theme.fontCaption
                     font.weight: entry._active ? Font.DemiBold : Font.Normal
                     color: entry._tone
+                }
+                // A saved file's facts (format, length, size, CC, lyrics) in place of a bare "Saved".
+                FactsRow {
+                    Layout.leftMargin: Theme.spaceXs
+                    visible: entry.facts.length > 0
+                    facts: entry.facts
                 }
                 Text {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     visible: entry.detail.length > 0
                     text: "·  " + entry.detail
-                    font.family: Theme.fontFamily
+                    font.family: Theme.fontFamilySmall
                     font.pixelSize: Theme.fontCaption
                     color: Theme.textMuted
                     elide: Text.ElideRight
                 }
                 Item { Layout.fillWidth: true; visible: entry.detail.length === 0 }
             }
+            // Shown only for the video downloading; it takes no room on the rest of the list.
             ProgressBar {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 3
@@ -148,12 +179,36 @@ Rectangle {
         }
 
         AppButton {
-            visible: entry.lastFile.length > 0
+            visible: entry.canFirstItem
+            kind: "ghost"
+            compact: true
+            iconName: "up"
+            toolTipText: "Download this " + entry._noun + " first"
+            onClicked: queueController.firstEntry(entry.jobId, entry.itemId)
+        }
+        AppButton {
+            visible: entry.canPauseItem
+            kind: "ghost"
+            compact: true
+            iconName: "pause"
+            toolTipText: "Pause this " + entry._noun + "; the rest of the list goes on"
+            onClicked: queueController.pauseEntry(entry.jobId, entry.itemId)
+        }
+        AppButton {
+            visible: entry.canResumeItem
             kind: "ghost"
             compact: true
             iconName: "play"
-            toolTipText: entry.kind === "audio" ? "Play this song" : "Play this video"
-            onClicked: entry.playRequested(entry.jobId, entry.lastFile)
+            toolTipText: "Resume this " + entry._noun
+            onClicked: queueController.resumeEntry(entry.jobId, entry.itemId)
+        }
+        AppButton {
+            visible: entry.canRetryItem
+            kind: "ghost"
+            compact: true
+            iconName: "refresh"
+            toolTipText: "Try this " + entry._noun + " again"
+            onClicked: queueController.retryEntry(entry.jobId, entry.itemId)
         }
         AppButton {
             kind: "ghost"

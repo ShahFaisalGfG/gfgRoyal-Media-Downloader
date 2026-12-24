@@ -2,15 +2,19 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "MediaTime.js" as MediaTime
 
 // Download options: a link's details and the choices for downloading it, starting from the Video
 // or Audio defaults in Preferences. The everyday choices come first (quality and file type, or the
 // audio format and quality; subtitles; dubbed tracks; lyrics); compatibility, where subtitles go,
 // what goes inside the file, the cover's shape, and SponsorBlock fold away under Advanced. A video
 // inside a playlist chooses between itself and the playlist; a playlist or channel lists its videos
-// as they are read. Several links share one set of choices.
+// as they are read. A picture link shows its first pictures instead of the choices, and a post that
+// can hold pictures offers to save them too. Several links share one set of choices.
 Rectangle {
     id: panel
+    Accessible.role: Accessible.Pane
+    Accessible.name: "Download options"
 
     // "video" or "audio": the Video | Audio switch beside the link box.
     property string kind: "video"
@@ -21,10 +25,13 @@ Rectangle {
     // The subtitle languages ticked (a video's own codes, or plain language codes for a list).
     property var subtitleCodes: []
     property bool _subtitlesEdited: false
+    // The highest quality asked for: a video offered only lower shows as Best, and keeps the limit.
+    property int heightLimit: 0
     // Advanced stays open or closed for the session.
     property bool advancedOpen: false
 
-    readonly property bool audio: panel.kind === "audio"
+    // A Spotify link's songs are audio whatever the Video | Audio switch says.
+    readonly property bool audio: panel.kind === "audio" || analyzeController.songsOnly
     readonly property bool lossless: prefsController.losslessAudio.indexOf(audioBox.currentValue) >= 0
     // A list's videos (or several links) differ, so their choices can't name one video's tracks.
     readonly property bool many: analyzeController.isPlaylist || analyzeController.linkCount > 0
@@ -35,6 +42,15 @@ Rectangle {
     // Lyrics captions in the song's own language first, then the subtitle languages from Preferences.
     readonly property string lyricLangs: (analyzeController.language ? analyzeController.language + ".*," : "")
         + panel._pref("formats.subtitle_langs")
+    // One video that isn't live can be downloaded in part; a typed time that can't be read is -1.
+    readonly property bool canPart: !panel.many && analyzeController.duration > 0 && !analyzeController.songsOnly
+        && analyzeController.liveStatus !== "is_live" && analyzeController.liveStatus !== "is_upcoming"
+    readonly property real partFrom: partStart.text.trim().length > 0 ? MediaTime.parse(partStart.text) : 0
+    readonly property real partTo: partEnd.text.trim().length > 0 ? MediaTime.parse(partEnd.text) : analyzeController.duration
+    readonly property bool partSet: panel.canPart && (partStart.text.trim().length > 0 || partEnd.text.trim().length > 0)
+    readonly property string partError: !panel.partSet ? ""
+        : panel.partFrom < 0 || panel.partTo < 0 ? "Type times such as 1:30, or 1:02:30 with hours."
+        : panel.partTo <= panel.partFrom ? "The part has to end after it starts." : ""
 
     signal closed()
     // The link was added to the queue with these choices.
@@ -44,7 +60,7 @@ Rectangle {
 
     // Fill the controls from the Video and Audio defaults in Preferences.
     function reset() {
-        heightBox.value = panel._pref("formats.max_height")
+        panel.heightLimit = panel._pref("formats.max_height")
         containerBox.value = panel._pref("formats.container")
         codecBox.value = panel._pref("formats.codec_profile")
         audioBox.value = panel._pref("formats.audio_format")
@@ -59,12 +75,18 @@ Rectangle {
         autoSubs.checked = panel._pref("formats.auto_subtitles")
         sponsorBox.value = panel._pref("formats.sponsorblock")
         fromStart.checked = panel._pref("downloads.live_from_start")
+        exactCut.checked = panel._pref("formats.exact_cut")
+        savePhotos.checked = panel._pref("downloads.save_photos")
+        atOnceBox.value = 1
+        partStart.text = ""
+        partEnd.text = ""
         panel._resetEmbeds()
         panel._subtitlesEdited = false
         panel._resetSubtitles()
     }
-    // Video and audio each have their own "Save in the file" defaults.
+    // Video and audio each have their own "Save in the file" and chapter defaults.
     function _resetEmbeds() {
+        splitSwitch.checked = panel._pref(panel.audio ? "formats.audio_split_chapters" : "formats.split_chapters")
         embedThumb.checked = panel._pref(panel.audio ? "formats.audio_embed_cover" : "formats.embed_thumbnail")
         embedMeta.checked = panel._pref(panel.audio ? "formats.audio_embed_metadata" : "formats.embed_metadata")
         embedChapters.checked = panel._pref(panel.audio ? "formats.audio_embed_chapters" : "formats.embed_chapters")
@@ -107,6 +129,8 @@ Rectangle {
     function options() {
         var audio = panel.audio
         var extra = audio ? [] : panel.extraLangs()
+        // Until a video's own subtitles are read, the defaults stand in for them, as with Smart Mode.
+        var pending = !audio && !panel.many && !analyzeController.complete
         var codes = audio ? [] : panel.subtitleCodes
         var tracks = analyzeController.subtitleTracks
         // A video's own list names exact tracks (machine-made ones need automatic captions); a list's
@@ -115,8 +139,8 @@ Rectangle {
         var automatic = panel.many ? autoSubs.checked
             : codes.some(code => tracks.some(track => track.code === code && track.kind !== "creator"))
         return {
-            "kind": panel.kind,
-            "max_height": heightBox.currentValue,
+            "kind": audio ? "audio" : "video",
+            "max_height": panel.heightLimit,
             // Several audio tracks need MP4 or MKV; a WebM choice becomes MKV.
             "container": extra.length > 0 && containerBox.currentValue === "webm" ? "mkv" : containerBox.currentValue,
             "codec_profile": codecBox.currentValue,
@@ -126,33 +150,59 @@ Rectangle {
             "audio_quality": qualityBox.currentValue,
             "cover": coverBox.currentValue,
             "lyrics": lyricsSwitch.checked,
-            "subtitles": codes.length > 0 ? placementBox.currentValue : "none",
+            "subtitles": pending ? panel._pref("formats.subtitles") : codes.length > 0 ? placementBox.currentValue : "none",
             "subtitle_format": subFormatBox.currentValue,
             "subtitle_langs": audio ? panel.lyricLangs
                 : languages.length > 0 ? languages.join(",") : panel._pref("formats.subtitle_langs"),
-            "auto_subtitles": audio ? panel._pref("formats.auto_subtitles") : automatic,
+            "auto_subtitles": audio || pending ? panel._pref("formats.auto_subtitles") : automatic,
             "embed_thumbnail": embedThumb.checked,
             "embed_metadata": embedMeta.checked,
             "embed_chapters": embedChapters.checked,
             "sponsorblock": analyzeController.siteKey === "youtube" || analyzeController.linkCount > 0
                 ? sponsorBox.currentValue : "off",
             "live_from_start": analyzeController.liveStatus === "is_live" && fromStart.checked,
+            "section_start": panel.partSet ? partStart.text.trim() : "",
+            "section_end": panel.partSet ? partEnd.text.trim() : "",
+            "exact_cut": exactCut.checked,
+            "split_chapters": (chaptersRow.visible || !analyzeController.complete) && !panel.partSet && splitSwitch.checked,
+            "save_photos": savePhotos.checked,
+            "videos_at_once": atOnceRow.visible ? atOnceBox.currentValue : 1,
         }
+    }
+
+    // A chapter's times as the Part fields take them.
+    function pickChapter(index) {
+        var chapter = analyzeController.chapters[index]
+        if (!chapter) {
+            partStart.text = ""
+            partEnd.text = ""
+            return
+        }
+        partStart.text = MediaTime.format(chapter.start * 1000)
+        partEnd.text = MediaTime.format(chapter.end * 1000)
     }
 
     // What Advanced holds, in a few words, while it is folded.
     function _advancedSummary() {
         var parts = []
+        // A part chosen here shows in the summary, so it isn't missed while Advanced is folded.
+        if (panel.partSet) {
+            parts.push(panel.partError.length > 0 ? "Part: check its times"
+                : "Part " + MediaTime.format(panel.partFrom * 1000) + " to " + MediaTime.format(panel.partTo * 1000)
+                  + (exactCut.checked ? ", exact cut" : ""))
+        }
         if (!panel.audio) {
             parts.push(codecBox.currentText.split(" (")[0])
-            if (panel.hasSubtitles) parts.push("subtitles " + placementBox.currentText.toLowerCase())
+            if (panel.hasSubtitles) parts.push("Subtitles " + placementBox.currentText.toLowerCase())
         } else if (embedThumb.checked) {
-            parts.push(coverBox.currentValue === "square" ? "square cover" : "cover in its own shape")
+            parts.push(coverBox.currentValue === "square" ? "Square cover" : "Cover in its own shape")
         }
         var inside = [embedThumb.checked ? (panel.audio ? "cover" : "thumbnail") : "",
                       embedMeta.checked ? "details" : "", embedChapters.checked ? "chapters" : ""]
             .filter(part => part.length > 0)
-        parts.push(inside.length > 0 ? inside.join(", ") + " in the file" : "nothing extra in the file")
+        // Each part starts with a capital, so the list's first word takes it.
+        if (inside.length > 0) inside[0] = inside[0].charAt(0).toUpperCase() + inside[0].slice(1)
+        parts.push(inside.length > 0 ? inside.join(", ") + " in the file" : "Nothing extra in the file")
         if (sponsorRow.visible) parts.push("SponsorBlock " + (sponsorBox.currentValue === "off" ? "off"
                                                              : sponsorBox.currentValue === "mark" ? "marks sponsors" : "cuts sponsors"))
         return parts.join("  ·  ")
@@ -192,7 +242,7 @@ Rectangle {
     // action row stays pinned below the scrolling part. A Flickable rather than a ScrollView: the
     // content's width must not depend on whether the scroll bar shows. A ScrollView narrows its content
     // for the bar, so rows that wrap taller or shorter can make the bar show or hide again. The bar
-    // draws over a gutter kept free on the right instead.
+    // sits in a lane kept free on the right instead (Theme.scrollLane).
     Flickable {
         id: scroller
         anchors.left: parent.left
@@ -200,19 +250,48 @@ Rectangle {
         anchors.top: parent.top
         anchors.bottom: actions.visible ? actions.top : parent.bottom
         anchors.margins: Theme.spaceLg
-        anchors.rightMargin: Theme.spaceSm
+        anchors.rightMargin: Theme.spaceXs
         anchors.bottomMargin: actions.visible ? Theme.spaceMd : Theme.spaceLg
         contentWidth: width
         contentHeight: column.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        ScrollBar.vertical: AppScrollBar {}
 
         ColumnLayout {
             id: column
-            // Always the same width, whether or not the bar shows: a fixed gutter holds the bar.
-            width: scroller.width - (Theme.spaceLg - Theme.spaceSm)
+            // Always the same width, whether or not the bar shows: the lane holds the bar.
+            width: scroller.width - Theme.scrollLane
             spacing: Theme.spaceMd
+
+            // The panel's name, which the tooltips and the README use, and its close button.
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.bottomMargin: -Theme.spaceXs
+                spacing: Theme.spaceSm
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    text: "Download options"
+                    font.family: Theme.fontFamilySmall
+                    font.pixelSize: Theme.fontCaption
+                    font.weight: Font.DemiBold
+                    color: Theme.textMuted
+                    Accessible.role: Accessible.Heading
+                    Accessible.name: text
+                }
+                AppButton {
+                    id: closeButton
+                    kind: "ghost"
+                    compact: true
+                    iconName: "close"
+                    toolTipText: "Close the options (Esc)"
+                    onClicked: {
+                        analyzeController.clear()
+                        panel.closed()
+                    }
+                }
+            }
 
             // Details
             RowLayout {
@@ -225,7 +304,7 @@ Rectangle {
                     visible: analyzeController.linkCount === 0
                     source: analyzeController.thumbnail
                     // Follows the Video | Audio switch: audio previews the song's square cover.
-                    kind: panel.audio ? "audio"
+                    kind: analyzeController.photos ? "photo" : panel.audio ? "audio"
                         : analyzeController.liveStatus === "is_live" || analyzeController.liveStatus === "is_upcoming"
                         ? "live" : "video"
                 }
@@ -250,7 +329,7 @@ Rectangle {
                         text: [analyzeController.uploader, analyzeController.siteLabel,
                                analyzeController.busy ? analyzeController.status : "", analyzeController.details]
                                 .filter(part => part.length > 0).join("  ·  ")
-                        font.family: Theme.fontFamily
+                        font.family: Theme.fontFamilySmall
                         font.pixelSize: Theme.fontCaption
                         color: Theme.textMuted
                         elide: Text.ElideRight
@@ -270,24 +349,7 @@ Rectangle {
                             tone: "warning"
                         }
                     }
-                    BusyIndicator {
-                        visible: analyzeController.busy
-                        running: visible
-                        implicitWidth: 28
-                        implicitHeight: 28
-                    }
-                }
-                AppButton {
-                    id: closeButton
-                    Layout.alignment: Qt.AlignTop
-                    kind: "ghost"
-                    compact: true
-                    iconName: "close"
-                    toolTipText: "Close the options (Esc)"
-                    onClicked: {
-                        analyzeController.clear()
-                        panel.closed()
-                    }
+                    Spinner { running: analyzeController.busy; size: 24 }
                 }
             }
 
@@ -296,7 +358,7 @@ Rectangle {
                 Layout.fillWidth: true
                 visible: analyzeController.inPlaylist
                 label: "Download"
-                labelWidth: 110
+                labelWidth: Theme.labelWidth
                 SegmentedChoice {
                     accessibleName: "Download this video or its whole playlist"
                     value: analyzeController.scope
@@ -308,10 +370,45 @@ Rectangle {
                 }
             }
 
+            // A picture link: its first pictures. They all save as they are, so there is nothing to choose.
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: analyzeController.photos
+                spacing: Theme.spaceSm
+
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: Theme.spaceSm
+                    Repeater {
+                        model: analyzeController.pictures
+                        delegate: Thumb {
+                            required property var modelData
+                            width: 96
+                            height: 72
+                            source: modelData.preview
+                            kind: "photo"
+                            badge: false
+                            Accessible.role: Accessible.Graphic
+                            Accessible.name: modelData.name
+                        }
+                    }
+                }
+                Text {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    text: "Saves into " + prefsController.photoFolder
+                    font.family: Theme.fontFamilySmall
+                    font.pixelSize: Theme.fontCaption
+                    color: Theme.textMuted
+                    wrapMode: Text.WordWrap
+                }
+            }
+
             // Everyday choices
             GridLayout {
+                id: everyday
                 Layout.fillWidth: true
-                visible: analyzeController.hasResult
+                visible: analyzeController.hasResult && !analyzeController.photos
                 columns: width > 760 ? 2 : 1
                 // Equal columns: sized by their content, the rows (which stack their labels when narrow)
                 // and the column widths would keep resizing each other.
@@ -322,14 +419,18 @@ Rectangle {
                 FormRow {
                     Layout.fillWidth: true
                     label: panel.audio ? "Audio format" : "Quality"
-                    labelWidth: 110
+                    labelWidth: Theme.labelWidth
                     StyledComboBox {
                         id: heightBox
                         Layout.fillWidth: true
                         visible: !panel.audio
                         model: analyzeController.heightOptions
-                        accessibleName: "Highest quality"
-                        onActivated: analyzeController.refreshArchived(panel.options())
+                        value: model.some(option => option.code === panel.heightLimit) ? panel.heightLimit : 0
+                        accessibleName: "Quality"
+                        onActivated: {
+                            panel.heightLimit = currentValue
+                            analyzeController.refreshArchived(panel.options())
+                        }
                     }
                     StyledComboBox {
                         id: audioBox
@@ -344,7 +445,7 @@ Rectangle {
                     Layout.fillWidth: true
                     visible: panel.audio && !panel.lossless
                     label: "Audio quality"
-                    labelWidth: 110
+                    labelWidth: Theme.labelWidth
                     StyledComboBox {
                         id: qualityBox
                         Layout.fillWidth: true
@@ -357,20 +458,17 @@ Rectangle {
                     Layout.fillWidth: true
                     visible: panel.audio
                     label: "Lyrics"
-                    labelWidth: 110
+                    labelWidth: Theme.labelWidth
                     AppSwitch {
                         id: lyricsSwitch
                         accessibleName: "Save lyrics"
-                        toolTipText: "Save lyrics that follow along with the song, from the site's captions"
-                            + (panel._pref("formats.lyrics_online") ? " or a free online lyrics service" : "")
-                            + "; the audio player shows them line by line"
                     }
                 }
                 FormRow {
                     Layout.fillWidth: true
                     visible: !panel.audio
                     label: "File type"
-                    labelWidth: 110
+                    labelWidth: Theme.labelWidth
                     StyledComboBox {
                         id: containerBox
                         Layout.fillWidth: true
@@ -382,15 +480,15 @@ Rectangle {
                     Layout.fillWidth: true
                     visible: !panel.audio
                     label: "Subtitles"
-                    labelWidth: 110
+                    labelWidth: Theme.labelWidth
                     LanguagePicker {
                         id: subtitlesPicker
                         Layout.fillWidth: true
                         enabled: panel.subtitleModel.length > 0
                         model: panel.subtitleModel
                         codes: panel.subtitleCodes
-                        emptyText: panel.subtitleModel.length === 0 && analyzeController.ready
-                            ? "This video has no subtitles" : "No subtitles"
+                        emptyText: panel.subtitleModel.length > 0 ? "No subtitles"
+                            : analyzeController.complete ? "This video has no subtitles" : "Reading subtitles..."
                         accessibleName: "Subtitles"
                         onEdited: function (codes) {
                             panel._subtitlesEdited = true
@@ -402,7 +500,7 @@ Rectangle {
                     Layout.fillWidth: true
                     visible: !panel.audio && (analyzeController.audioTracks.length > 1 || panel.many)
                     label: "Audio tracks"
-                    labelWidth: 110
+                    labelWidth: Theme.labelWidth
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: Theme.spaceXs
@@ -438,14 +536,14 @@ Rectangle {
                             visible: tracksBox.currentValue === "languages" && analyzeController.audioTracks.length <= 1
                             placeholderText: "es, fr"
                             accessibleName: "Extra audio languages"
-                            toolTipText: "Short language codes separated by commas, such as es for Spanish; a video without them keeps its original language"
+                            toolTipText: "Language codes separated by commas"
                         }
                         Text {
                             textFormat: Text.PlainText
                             Layout.fillWidth: true
                             visible: tracksBox.currentValue !== "original" && containerBox.currentValue === "webm"
-                            text: "Videos with more than one language are saved as MKV."
-                            font.family: Theme.fontFamily
+                            text: "Saved as MKV."
+                            font.family: Theme.fontFamilySmall
                             font.pixelSize: Theme.fontCaption
                             color: Theme.textMuted
                             wrapMode: Text.WordWrap
@@ -456,11 +554,54 @@ Rectangle {
                     Layout.fillWidth: true
                     visible: analyzeController.liveStatus === "is_live"
                     label: "Live stream"
-                    labelWidth: 110
+                    labelWidth: Theme.labelWidth
                     AppSwitch {
                         id: fromStart
                         accessibleName: "Record from the start"
-                        toolTipText: "Record from the beginning of the stream (where the site allows) instead of from now"
+                    }
+                }
+                // One file per chapter: for a video with chapters, or a list, where each video uses its own.
+                FormRow {
+                    id: chaptersRow
+                    Layout.fillWidth: true
+                    visible: analyzeController.liveStatus !== "is_live" && analyzeController.liveStatus !== "is_upcoming"
+                        && !analyzeController.songsOnly && (panel.many || analyzeController.chapters.length > 0)
+                    label: "Chapters"
+                    hint: panel.audio ? "One song per chapter" : "One file per chapter"
+                    labelWidth: Theme.labelWidth
+                    AppSwitch {
+                        id: splitSwitch
+                        enabled: !panel.partSet
+                        accessibleName: panel.audio ? "Save one song per chapter" : "Save one file per chapter"
+                        toolTipText: panel.partSet ? "Not with a part of the video" : "In a folder named after the video"
+                    }
+                }
+                // A list's videos side by side, for this download only (its ⋯ menu in Downloads changes it later).
+                FormRow {
+                    id: atOnceRow
+                    Layout.fillWidth: true
+                    visible: analyzeController.isPlaylist && analyzeController.selectable && !analyzeController.songsOnly
+                    label: panel.audio ? "Songs at once" : "Videos at once"
+                    hint: "For this list only"
+                    labelWidth: Theme.labelWidth
+                    StyledComboBox {
+                        id: atOnceBox
+                        Layout.fillWidth: true
+                        model: queueController.videosAtOnceChoices
+                        accessibleName: atOnceRow.label
+                    }
+                }
+                // A post on Instagram, X, Reddit, ...: its pictures save after its videos.
+                FormRow {
+                    Layout.fillWidth: true
+                    visible: analyzeController.postPictures && !panel.audio
+                    label: "Pictures"
+                    hint: "Also save the post's pictures"
+                    labelWidth: Theme.labelWidth
+                    AppSwitch {
+                        id: savePhotos
+                        accessibleName: "Also save the post's pictures"
+                        toolTipText: "Into " + prefsController.photoFolder
                     }
                 }
             }
@@ -468,36 +609,117 @@ Rectangle {
             // Advanced choices, folded away with a summary of what they are set to.
             Disclosure {
                 Layout.fillWidth: true
-                visible: analyzeController.hasResult
+                visible: analyzeController.hasResult && !analyzeController.photos
                 expanded: panel.advancedOpen
                 onExpandedChanged: panel.advancedOpen = expanded
                 summary: panel._advancedSummary()
 
                 GridLayout {
+                    id: advancedGrid
                     Layout.fillWidth: true
                     columns: width > 760 ? 2 : 1
                     uniformCellWidths: true
                     columnSpacing: Theme.spaceXl
                     rowSpacing: Theme.spaceSm
 
+                    // Only part of the video: from and to (empty means the start and the end), or a chapter.
+                    FormRow {
+                        Layout.fillWidth: true
+                        Layout.columnSpan: advancedGrid.columns
+                        visible: panel.canPart
+                        label: "Part"
+                        labelWidth: Theme.labelWidth
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: Theme.spaceXs
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.spaceSm
+                                StyledComboBox {
+                                    id: chapterBox
+                                    Layout.preferredWidth: 220
+                                    visible: analyzeController.chapters.length > 0
+                                    model: [{"label": "The whole video", "code": -1}].concat(analyzeController.chapters.map(
+                                        (chapter, index) => ({"label": MediaTime.format(chapter.start * 1000) + "  " + chapter.title,
+                                                              "code": index})))
+                                    accessibleName: "Chapter to download"
+                                    onActivated: panel.pickChapter(currentValue)
+                                }
+                                StyledTextField {
+                                    id: partStart
+                                    Layout.preferredWidth: 96
+                                    placeholderText: "0:00"
+                                    accessibleName: "Part from"
+                                    errorText: panel.partFrom < 0 ? " " : ""
+                                }
+                                Text {
+                                    textFormat: Text.PlainText
+                                    text: "to"
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.fontBody
+                                    color: Theme.textMuted
+                                    Accessible.ignored: true
+                                }
+                                StyledTextField {
+                                    id: partEnd
+                                    Layout.preferredWidth: 96
+                                    placeholderText: MediaTime.format(analyzeController.duration * 1000)
+                                    accessibleName: "Part until"
+                                    errorText: panel.partTo < 0 ? " " : ""
+                                }
+                                AppButton {
+                                    kind: "ghost"
+                                    compact: true
+                                    visible: panel.partSet
+                                    text: "Whole video"
+                                    onClicked: {
+                                        partStart.text = ""
+                                        partEnd.text = ""
+                                        chapterBox.currentIndex = 0
+                                    }
+                                }
+                                Item { Layout.fillWidth: true }
+                            }
+                            Text {
+                                textFormat: Text.PlainText
+                                Layout.fillWidth: true
+                                visible: panel.partError.length > 0
+                                text: panel.partError
+                                font.family: Theme.fontFamilySmall
+                                font.pixelSize: Theme.fontCaption
+                                color: Theme.danger
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+                    }
+                    FormRow {
+                        Layout.fillWidth: true
+                        visible: panel.partSet
+                        label: "Exact cut"
+                        labelWidth: Theme.labelWidth
+                        AppSwitch {
+                            id: exactCut
+                            accessibleName: "Cut the part at the exact times"
+                            toolTipText: "Slower: the part is converted again"
+                        }
+                    }
                     FormRow {
                         Layout.fillWidth: true
                         visible: !panel.audio
                         label: "Compatibility"
-                        labelWidth: 110
+                        labelWidth: Theme.labelWidth
                         StyledComboBox {
                             id: codecBox
                             Layout.fillWidth: true
                             model: prefsController.options.codec
                             accessibleName: "Compatibility"
-                            toolTipText: "Balanced takes the highest resolution; Plays everywhere picks what every player handles; Best quality may not play on older devices"
                         }
                     }
                     FormRow {
                         Layout.fillWidth: true
                         visible: !panel.audio && panel.hasSubtitles
                         label: "Subtitle placement"
-                        labelWidth: 110
+                        labelWidth: Theme.labelWidth
                         StyledComboBox {
                             id: placementBox
                             Layout.fillWidth: true
@@ -509,31 +731,30 @@ Rectangle {
                         Layout.fillWidth: true
                         visible: !panel.audio && panel.hasSubtitles && placementBox.currentValue !== "embed"
                         label: "Subtitle file type"
-                        labelWidth: 110
+                        labelWidth: Theme.labelWidth
                         StyledComboBox {
                             id: subFormatBox
                             Layout.fillWidth: true
                             model: prefsController.options.subtitleFormat
                             accessibleName: "Subtitle file type"
-                            toolTipText: "SRT works in most players; VTT keeps more of the text styling"
                         }
                     }
                     FormRow {
                         Layout.fillWidth: true
                         visible: !panel.audio && panel.many && panel.hasSubtitles
                         label: "Automatic captions"
-                        labelWidth: 110
+                        labelWidth: Theme.labelWidth
                         AppSwitch {
                             id: autoSubs
                             accessibleName: "Use automatic captions"
-                            toolTipText: "Take the site's machine-made captions for a video without written subtitles in these languages"
+                            toolTipText: "For videos without written subtitles"
                         }
                     }
                     FormRow {
                         Layout.fillWidth: true
                         visible: panel.audio && embedThumb.checked
                         label: "Cover shape"
-                        labelWidth: 110
+                        labelWidth: Theme.labelWidth
                         StyledComboBox {
                             id: coverBox
                             Layout.fillWidth: true
@@ -544,11 +765,11 @@ Rectangle {
                     FormRow {
                         Layout.fillWidth: true
                         label: "Save in the file"
-                        labelWidth: 110
+                        labelWidth: Theme.labelWidth
                         RowLayout {
                             spacing: Theme.spaceLg
                             AppCheckBox { id: embedThumb; text: panel.audio ? "Cover" : "Thumbnail" }
-                            AppCheckBox { id: embedMeta; text: "Details"; toolTipText: "Title, uploader, date, and description inside the file" }
+                            AppCheckBox { id: embedMeta; text: "Details"; toolTipText: "Title, uploader, date, and description" }
                             AppCheckBox { id: embedChapters; text: "Chapters" }
                         }
                     }
@@ -557,13 +778,13 @@ Rectangle {
                         Layout.fillWidth: true
                         visible: analyzeController.siteKey === "youtube" || analyzeController.linkCount > 0
                         label: "SponsorBlock"
-                        labelWidth: 110
+                        labelWidth: Theme.labelWidth
                         StyledComboBox {
                             id: sponsorBox
                             Layout.fillWidth: true
                             model: prefsController.options.sponsorblock
                             accessibleName: "SponsorBlock"
-                            toolTipText: "Mark or cut sponsor messages and reminders that SponsorBlock's community has tagged (YouTube)"
+                            toolTipText: "Sponsor messages the community has tagged"
                         }
                     }
                 }
@@ -573,8 +794,21 @@ Rectangle {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: analyzeController.liveStatus === "is_upcoming"
-                text: "The stream hasn't started yet. It waits in Downloads and starts recording when the stream begins."
-                font.family: Theme.fontFamily
+                text: "Recording starts when the stream does."
+                font.family: Theme.fontFamilySmall
+                font.pixelSize: Theme.fontCaption
+                color: Theme.textMuted
+                wrapMode: Text.WordWrap
+            }
+
+            Text {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: analyzeController.songsOnly
+                    ? "Downloaded from YouTube, matched by title, artist, and length. " + analyzeController.listNote
+                    : ""
+                font.family: Theme.fontFamilySmall
                 font.pixelSize: Theme.fontCaption
                 color: Theme.textMuted
                 wrapMode: Text.WordWrap
@@ -591,8 +825,8 @@ Rectangle {
                 Layout.fillWidth: true
                 visible: analyzeController.isPlaylist && !analyzeController.selectable
                 // A channel's tabs, or a signed-in account's own playlists: lists of lists.
-                text: "Each playlist here downloads whole, into a folder of its own."
-                font.family: Theme.fontFamily
+                text: "Each playlist downloads into its own folder."
+                font.family: Theme.fontFamilySmall
                 font.pixelSize: Theme.fontCaption
                 color: Theme.textMuted
                 wrapMode: Text.WordWrap
@@ -613,8 +847,8 @@ Rectangle {
             textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: !analyzeController.ready
-            text: "Download is ready once every video is listed."
-            font.family: Theme.fontFamily
+            text: "Listing the videos..."
+            font.family: Theme.fontFamilySmall
             font.pixelSize: Theme.fontCaption
             color: Theme.textMuted
             elide: Text.ElideRight

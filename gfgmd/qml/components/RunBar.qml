@@ -9,8 +9,14 @@ Rectangle {
     id: bar
 
     property var updates: null
+    // Whether the Downloads page shows: its rows have progress bars of their own.
+    property bool onDownloads: false
 
     readonly property bool _busy: queueController.runningCount > 0
+    // Too narrow for every button's text.
+    readonly property bool _narrow: bar.width < 960
+    // Something downloads or waits to: what Pause all and the choice of what happens after are about.
+    readonly property bool _unfinished: bar._busy || queueController.waitingCount > 0 || queueController.paused
     readonly property string _status: {
         var parts = []
         if (queueController.holdText.length > 0)
@@ -60,7 +66,7 @@ Rectangle {
             }
             ProgressBar {
                 Layout.fillWidth: true
-                visible: bar._busy
+                visible: bar._busy && !bar.onDownloads
                 from: 0
                 to: 1
                 value: queueController.progress
@@ -69,6 +75,7 @@ Rectangle {
             UpdateNotice {
                 Layout.fillWidth: true
                 controller: bar.updates
+                waitNote: "Available once your downloads finish"
                 visible: !bar._busy && bar.updates !== null && bar.updates.bannerVisible
             }
         }
@@ -80,24 +87,46 @@ Rectangle {
             onClicked: queueController.startNow()
         }
 
+        Text {
+            textFormat: Text.PlainText
+            visible: whenDoneBox.visible
+            text: "When done"
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.fontBody
+            color: Theme.textMuted
+            Accessible.ignored: true
+        }
         StyledComboBox {
+            id: whenDoneBox
             Layout.preferredWidth: 170
+            Layout.leftMargin: -Theme.spaceSm
+            visible: bar._unfinished || queueController.whenDone !== "nothing"
             model: prefsController.options.whenDone
             value: queueController.whenDone
             accessibleName: "When the downloads finish"
-            toolTipText: "What happens once every download is finished; a 60-second countdown lets you cancel"
             onActivated: queueController.setWhenDone(currentValue)
         }
 
         AppButton {
+            visible: bar.onDownloads && queueController.finishedCount > 0
             kind: "ghost"
-            text: "Open folder"
+            text: "Clear finished"
+            iconName: "clear"
+            toolTipText: "The files stay in the Library"
+            onClicked: queueController.clearFinished()
+        }
+
+        AppButton {
+            kind: "ghost"
+            text: bar._narrow ? "" : "Open folder"
             iconName: "folderOpen"
             toolTipText: "Open " + queueController.lastFolder
+            Accessible.name: "Open folder"
             onClicked: appController.openPath(queueController.lastFolder)
         }
 
         AppButton {
+            visible: bar._unfinished
             kind: queueController.paused ? "primary" : "secondary"
             text: queueController.paused ? "Resume all" : "Pause all"
             iconName: queueController.paused ? "play" : "pause"

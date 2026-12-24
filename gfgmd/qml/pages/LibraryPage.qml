@@ -8,7 +8,7 @@ import QtQml.Models
 import "../components"
 import "../components/ListMenu.js" as ListMenu
 
-// Everything downloaded, newest first: search, filter by type and site, play, show in folder,
+// Everything downloaded, newest first: search, filter by type and site, play or view, show in folder,
 // download again, or move files to the Recycle Bin. A playlist's or channel's files make one group
 // row that opens into them, in the playlist's order.
 Item {
@@ -103,17 +103,9 @@ Item {
             StyledTextField {
                 id: search
                 Layout.fillWidth: true
-                placeholderText: "Search titles, channels, and file names"
+                placeholderText: "Search the library"
                 accessibleName: "Search the library"
                 onTextChanged: filterTimer.restart()
-            }
-            StyledComboBox {
-                Layout.preferredWidth: 150
-                model: [{"label": "Videos and audio", "code": ""}, {"label": "Videos", "code": "video"},
-                        {"label": "Audio", "code": "audio"}]
-                value: page.kindFilter
-                accessibleName: "Type"
-                onActivated: { page.kindFilter = currentValue; page.applyFilters() }
             }
             StyledComboBox {
                 Layout.preferredWidth: 170
@@ -125,65 +117,77 @@ Item {
             AppButton {
                 text: "Play all"
                 iconName: "play"
-                toolTipText: "Play the songs (or, with Videos chosen, the videos) the list shows, newest first"
                 enabled: libraryController.total > 0
                 onClicked: page.playAll()
             }
             AppButton {
                 kind: "ghost"
                 iconName: "refresh"
-                toolTipText: "Reload the list"
+                toolTipText: "Refresh"
                 onClicked: libraryController.reload()
             }
         }
 
         Timer { id: filterTimer; interval: 250; onTriggered: page.applyFilters() }
 
-        Text {
-            textFormat: Text.PlainText
-            visible: selection.count === 0
-            text: libraryController.total + (libraryController.total === 1 ? " file" : " files")
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.fontCaption
-            color: Theme.textMuted
-        }
-
-        SelectionBar {
+        // The categories (All, Videos, Audio, Pictures, each with its count), or, while files are
+        // picked, what to do with them; one strip of steady height, so the list doesn't jump.
+        Item {
             Layout.fillWidth: true
-            visible: selection.count > 0
-            count: selection.count
-            total: libraryController.total
-            onSelectAllRequested: page.selectAll()
-            onClearRequested: selection.clear()
+            implicitHeight: Math.max(categories.implicitHeight, selectionBar.implicitHeight)
 
-            AppButton {
-                kind: "ghost"
+            SegmentedChoice {
+                id: categories
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                visible: selection.count === 0
                 compact: true
-                text: "Play"
-                iconName: "play"
-                onClicked: page.playList(libraryController.pathsOf(selection.ids))
+                accessibleName: "Show"
+                options: libraryController.categories
+                value: page.kindFilter
+                onActivated: function (code) { page.kindFilter = code; page.applyFilters() }
             }
-            AppButton {
-                kind: "ghost"
-                compact: true
-                text: "Extract audio"
-                iconName: "audio"
-                onClicked: extractDialog.forVideos(selection.ids, selection.count === 1 ? "1 file" : selection.count + " files")
-            }
-            AppButton {
-                kind: "ghost"
-                compact: true
-                text: "Remove"
-                iconName: "clear"
-                toolTipText: "Takes them off the library; the files stay on this PC"
-                onClicked: page.removePicked()
-            }
-            AppButton {
-                kind: "danger"
-                compact: true
-                text: "Recycle Bin"
-                iconName: "delete"
-                onClicked: deleteDialog.ask(selection.ids)
+
+            SelectionBar {
+                id: selectionBar
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                visible: selection.count > 0
+                count: selection.count
+                total: libraryController.total
+                onSelectAllRequested: page.selectAll()
+                onClearRequested: selection.clear()
+
+                AppButton {
+                    kind: "ghost"
+                    compact: true
+                    text: "Play"
+                    iconName: "play"
+                    onClicked: page.playList(libraryController.pathsOf(selection.ids))
+                }
+                AppButton {
+                    kind: "ghost"
+                    compact: true
+                    text: "Extract audio"
+                    iconName: "audio"
+                    onClicked: extractDialog.forVideos(selection.ids, selection.count === 1 ? "1 file" : selection.count + " files")
+                }
+                AppButton {
+                    kind: "ghost"
+                    compact: true
+                    text: "Remove"
+                    iconName: "clear"
+                    toolTipText: "The files stay on this PC"
+                    onClicked: page.removePicked()
+                }
+                AppButton {
+                    kind: "danger"
+                    compact: true
+                    text: "Recycle Bin"
+                    iconName: "delete"
+                    onClicked: deleteDialog.ask(selection.ids)
+                }
             }
         }
 
@@ -193,13 +197,13 @@ Item {
             Layout.fillHeight: true
             clip: true
             model: libraryController.model
-            spacing: 2
+            spacing: Theme.spaceXs
             reuseItems: true
             cacheBuffer: 600
             boundsBehavior: Flickable.StopAtBounds
             keyNavigationEnabled: true
             activeFocusOnTab: true
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            ScrollBar.vertical: AppScrollBar {}
             Accessible.role: Accessible.List
             Accessible.name: "Library"
             // The Menu key and Shift+F10 (a context-menu request on Windows) open the current row's menu, at the row.
@@ -229,10 +233,14 @@ Item {
                 else if (row.historyId !== undefined) page.removeFiles([row.historyId])
             }
             // Ctrl+A picks every file the filters show, Ctrl+Space the current one, and Esc lets go.
+            // Space plays and pauses the song in the audio bar, as in music players.
             Keys.onPressed: function (event) {
                 var current = libraryController.model.get(view.currentIndex)
                 if (event.matches(StandardKey.SelectAll)) {
                     page.selectAll()
+                    event.accepted = true
+                } else if (event.key === Qt.Key_Space && event.modifiers === Qt.NoModifier && playerController.hasAudio) {
+                    playerController.togglePlayRequested()
                     event.accepted = true
                 } else if (event.key === Qt.Key_Space && (event.modifiers & Qt.ControlModifier)) {
                     if (current.rowType === "group") page.toggleGroup(current.groupKey, view.currentIndex)
@@ -260,7 +268,7 @@ Item {
 
                     LibraryGroupItem {
                         id: groupRow
-                        width: view.width
+                        width: view.width - Theme.scrollLane
                         current: ListView.isCurrentItem
                         selected: { selection.ids; return page.groupPicked(groupRow.groupKey) }
                         selecting: selection.count > 0
@@ -276,7 +284,7 @@ Item {
 
                     LibraryFileItem {
                         id: fileRow
-                        width: view.width
+                        width: view.width - Theme.scrollLane
                         current: ListView.isCurrentItem
                         selected: selection.contains(fileRow.historyId)
                         selecting: selection.count > 0
@@ -295,8 +303,8 @@ Item {
                 visible: view.count === 0
                 iconName: "library"
                 title: search.text.length > 0 || page.kindFilter || page.siteFilter ? "No files match" : "No files yet"
-                text: search.text.length > 0 || page.kindFilter || page.siteFilter ? "Try other search words or filters."
-                    : "Finished downloads appear here, newest first."
+                text: search.text.length > 0 || page.kindFilter || page.siteFilter ? "Try other words or filters."
+                    : "Finished downloads appear here."
             }
         }
     }
@@ -317,7 +325,7 @@ Item {
             menu.openAt(at || null)
         }
         AppMenuItem {
-            text: "Open in another player"
+            text: menu.kind === "photo" ? "Open in another app" : "Open in another player"
             enabled: !menu.missing
             onTriggered: appController.openPath(libraryController.pathOf(menu.historyId))
         }
@@ -355,7 +363,7 @@ Item {
             groupMenu.folder = folder
             groupMenu.openAt(at || null)
         }
-        AppMenuItem { text: "Play all"; onTriggered: page.playGroup(groupMenu.groupKey) }
+        AppMenuItem { text: groupMenu.kind === "photo" ? "View all" : "Play all"; onTriggered: page.playGroup(groupMenu.groupKey) }
         AppMenuItem { text: "Open folder"; onTriggered: appController.openPath(groupMenu.folder) }
         AppMenuItem {
             text: "Extract audio"
@@ -395,7 +403,7 @@ Item {
         Text {
             textFormat: Text.PlainText
             width: parent.width
-            text: "They leave the library's list; the files stay where they are on your PC."
+            text: "The files stay on this PC."
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontBody
             color: Theme.text

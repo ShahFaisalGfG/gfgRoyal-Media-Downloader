@@ -15,32 +15,44 @@ from typing import Any
 
 from PySide6.QtCore import Property, QModelIndex, QObject, QPersistentModelIndex, QTimer, Signal, Slot
 
+from gfgmd.controllers.queue_rows import record_facts
 from gfgmd.core.naming import format_label, group_of
 from gfgmd.core.sources import source_from_url
 from gfgmd.models.list_model import DictListModel
 from gfgmd.services.context import AppContext
 from gfgmd.services.recycle import failure_notice, recycle_saved
-from gfgmd.utils.format import format_bytes, format_duration, media_noun
+from gfgmd.utils.format import count_media, format_bytes, format_duration
 from gfgmd.utils.logging import write_log
+from gfgmd.utils.paths import file_url
 
 PAGE = 100
 # The most files the players get as a playlist from the library (newest first).
 PLAYLIST_LIMIT = 500
 ROLES = ("rowKey", "rowType", "historyId", "groupKey", "title", "uploader", "site", "kind", "path", "fileName",
          "sizeText", "dateText", "durationText", "qualityText", "url", "missing", "thumbnail", "format", "number",
-         "countText", "fileCount", "expanded", "inGroup")
+         "countText", "fileCount", "expanded", "inGroup", "facts")
 _BLANK: dict[str, Any] = {
     "rowKey": "", "rowType": "file", "historyId": 0, "groupKey": "", "title": "", "uploader": "", "site": "",
     "kind": "video", "path": "", "fileName": "", "sizeText": "", "dateText": "", "durationText": "",
     "qualityText": "", "url": "", "missing": False, "thumbnail": "", "format": "", "number": 0, "countText": "",
-    "fileCount": 0, "expanded": False, "inGroup": False,
+    "fileCount": 0, "expanded": False, "inGroup": False, "facts": [],
 }
 
 _Index = QModelIndex | QPersistentModelIndex
+# The Library's categories, as tabs above its list: (label, kind filter, icon); All is the default.
+_CATEGORIES = (("All", "", "library"), ("Videos", "video", "video"), ("Audio", "audio", "audio"),
+               ("Pictures", "photo", "photo"))
 
 
 def _date(timestamp: float) -> str:
     return datetime.fromtimestamp(timestamp).strftime("%d %b %Y, %H:%M")
+
+
+def _thumbnail(record: dict[str, Any]) -> str:
+    """The row's picture: a saved picture shows itself (its file:// address), anything else its thumbnail."""
+    if record["kind"] == "photo":
+        return file_url(str(record["filepath"]))
+    return str(record["thumbnail"] or "")
 
 
 def _row(record: dict[str, Any], site_label: str, group_key: str = "", number: int = 0) -> dict[str, Any]:
@@ -55,23 +67,26 @@ def _row(record: dict[str, Any], site_label: str, group_key: str = "", number: i
         "dateText": _date(record["finished"]),
         "durationText": format_duration(record["duration"]) if record["duration"] else "",
         "qualityText": f"{record['height']}p" if record["height"] else "",
-        "url": record["url"], "missing": not os.path.exists(path), "thumbnail": record["thumbnail"],
+        "url": record["url"], "missing": not os.path.exists(path), "thumbnail": _thumbnail(record),
         "format": format_label(path), "number": number, "inGroup": bool(group_key),
+        # Kind and format, length, size, CC, lyrics, each with its icon (as Downloads shows them).
+        "facts": record_facts(record),
     }
 
 
 def _group_row(key: str, records: list[dict[str, Any]], site_label: str, expanded: bool) -> dict[str, Any]:
-    """A playlist or channel folder's row: its name, how many songs and videos, and its newest cover."""
+    """A playlist's, channel's, or post's folder row: its name, how many songs, videos, and pictures,
+    and its newest cover (a picture's own)."""
     newest = max(records, key=lambda record: record["finished"])
-    songs = sum(1 for record in records if record["kind"] == "audio")
-    videos = len(records) - songs
-    counts = [f"{n} {media_noun(kind, n)}" for n, kind in ((songs, "audio"), (videos, "video")) if n]
+    kinds = {kind: sum(1 for record in records if record["kind"] == kind) for kind in ("audio", "video", "photo")}
+    counts = [count_media(number, kind) for kind, number in kinds.items() if number]
+    only = [kind for kind, number in kinds.items() if number]
     return {
         **_BLANK,
         "rowKey": f"g:{key}", "rowType": "group", "groupKey": key,
         "title": next((str(record["group_title"]) for record in records if record["group_title"]), "Playlist"),
-        "site": site_label, "kind": "audio" if songs and not videos else "video",
-        "path": str(Path(newest["filepath"]).parent), "thumbnail": newest["thumbnail"],
+        "site": site_label, "kind": only[0] if len(only) == 1 else "video",
+        "path": str(Path(newest["filepath"]).parent), "thumbnail": _thumbnail(newest),
         "dateText": _date(newest["finished"]), "countText": " and ".join(counts), "fileCount": len(records),
         "expanded": expanded,
     }
@@ -186,7 +201,10 @@ class LibraryController(QObject):
         self._reload_timer.setSingleShot(True)
         self._reload_timer.setInterval(800)
         self._reload_timer.timeout.connect(self.reload)
+        # How many files each category holds with today's search and site.
+        self._counts: dict[str, int] = {}
         self._model.reload()
+        self._count_kinds()
 
     def _fill_groups(self) -> None:
         """Work out the playlist or channel folder of files saved before the Library grouped them.
@@ -217,6 +235,17 @@ class LibraryController(QObject):
         return self._model.total
 
     @Property(list, notify=changed)
+    def categories(self) -> list[dict[str, Any]]:
+        """The categories as tabs ({label, code, icon}), each label with how many files the search
+        and site match ("Videos 29")."""
+        return [{"label": f"{label} {self._counts.get(code, 0)}", "code": code, "icon": icon}
+                for label, code, icon in _CATEGORIES]
+
+    def _count_kinds(self) -> None:
+        store = self._context.store
+        self._counts = {code: store.history_count(self._query, code, self._site) for _label, code, _icon in _CATEGORIES}
+
+    @Property(list, notify=changed)
     def siteOptions(self) -> list[dict[str, str]]:
         options = [{"label": "All sites", "code": ""}]
         for site in self._context.store.history_sites():
@@ -228,12 +257,14 @@ class LibraryController(QObject):
         """Show files matching the search text, type (video, audio), and site."""
         self._query, self._kind, self._site = query.strip(), kind, site
         self._model.set_filters(self._query, self._kind, self._site)
+        self._count_kinds()
         self.changed.emit()
 
     @Slot()
     def reload(self) -> None:
         self._fill_groups()
         self._model.reload()
+        self._count_kinds()
         self.changed.emit()
 
     def file_saved(self, _history_id: int, _path: str) -> None:

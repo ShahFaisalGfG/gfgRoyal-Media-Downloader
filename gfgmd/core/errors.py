@@ -59,6 +59,11 @@ CATEGORIES = {category.key: category for category in (
     Category("cookies_stale", Policy.STOP, "Your sign-in to this site has expired. Sign in again.", "signin"),
     Category("bot_check", Policy.UPDATE, "The site wants to check that you aren't a bot. Signing in to the site "
              "usually fixes this.", "signin"),
+    Category("refused", Policy.UPDATE, "The site refused this request. Try again later."),
+    Category("limited_or_private", Policy.STOP, "The site won't show this without an account right now. Try again "
+             "later, or sign in.", "signin"),
+    Category("reload", Policy.RETRY, "The site didn't answer properly; trying again.",
+             final_message="The site didn't answer properly. Try again in a moment."),
     Category("rate_limited", Policy.RETRY, "The site is getting too many downloads from you, so the app is waiting "
              "before trying again.", final_message="The site turned away too many downloads. Try again later."),
     Category("private", Policy.SKIP, "This is private."),
@@ -86,6 +91,11 @@ CATEGORIES = {category.key: category for category in (
              final_message="Another program kept the file open. Close it and try again."),
     Category("tools", Policy.STOP, "The download tools are missing or damaged. Update them, then try again.",
              "repair_tools"),
+    Category("no_match", Policy.SKIP, "No matching song was found on YouTube."),
+    Category("spotify_unreadable", Policy.STOP, "Spotify's page couldn't be read. Update the download tools, then "
+             "try again.", "update_tools"),
+    Category("gallery_missing", Policy.STOP, "Saving pictures needs gallery-dl, one of the download tools, "
+             "which isn't installed yet.", "repair_tools"),
     Category("upcoming", Policy.STOP, "This stream hasn't started yet. Try again once it starts, or choose to wait "
              "for it."),
     Category("postprocess", Policy.RETRY, "The file couldn't be finished after downloading; trying again.",
@@ -108,8 +118,11 @@ CATEGORIES = {category.key: category for category in (
 
 # Ordered: the first matching rule wins, so specific messages come before general ones.
 _RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple((key, re.compile(pattern, re.IGNORECASE)) for key, pattern in (
+    ("rate_limited", r"session has been rate-limited|content isn.?t available, try again later"),
+    ("limited_or_private", r"rate-limit reached or login required"),
+    ("reload", r"page needs to be reloaded|failed to extract any player response|attempting impersonation"),
     ("cookies_stale", r"cookies are no longer valid|cookies? (?:have|has) (?:been )?rotated"),
-    ("bot_check", r"not a bot|confirm you.?re not a bot"),
+    ("bot_check", r"not a bot|captcha"),
     ("auth_required", r"sign in to confirm your age|age.restricted|members.only|join this channel|"
                       r"available to this channel.s members|"
                       r"login required|log in to|requires? (?:a )?(?:login|authentication|subscription)|"
@@ -140,7 +153,8 @@ _RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple((key, re.compile(pattern
     # A connection cut or blocked on the way (seen with TikTok, which some networks block): yt-dlp
     # words these like its own bugs ("please report this issue"), but updating it doesn't help.
     ("network", r"curl: \(\d+\)|ssl_connect|connection closed abruptly|read timed out"),
-    ("bot_check", r"HTTP Error 403"),
+    # Without the site's own words for a bot check, a refusal is only that: no sign-in is known to fix it.
+    ("refused", r"HTTP Error 403"),
     ("extractor_broken", r"unable to extract|please report this issue|unable to download (?:api )?json|"
                          r"failed to parse json|signature extraction failed|nsig extraction failed"),
     ("postprocess", r"conversion failed|postprocessing:|error merging|ffmpeg exited with code"),

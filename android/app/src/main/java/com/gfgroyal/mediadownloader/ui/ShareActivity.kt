@@ -1,0 +1,76 @@
+package com.gfgroyal.mediadownloader.ui
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.gfgroyal.kit.GfgSnackbarHost
+import com.gfgroyal.mediadownloader.app
+import com.gfgroyal.mediadownloader.ui.theme.MediaDownloaderTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * The "Download" entry in other apps' share sheets: the link's qualities in the link sheet, over the app
+ * that shared it. Choosing one (or closing the sheet) goes back to that app.
+ */
+class ShareActivity : ComponentActivity() {
+    private val model: MainViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        val shared = listOfNotNull(intent?.getStringExtra(Intent.EXTRA_TEXT), intent?.getStringExtra(Intent.EXTRA_SUBJECT)).joinToString("\n")
+        val fresh = savedInstanceState == null
+        setContent { MediaDownloaderTheme { ShareScreen(model, shared, fresh, ::finish) } }
+    }
+}
+
+// How long a message stays before the sharing app has the screen again, and how long to wait for one.
+private const val MESSAGE_MILLIS = 1_600L
+private const val SETTLE_MILLIS = 600L
+
+/** The link sheet for [shared] on a see-through screen; [onDone] once it is closed and its message shown. */
+@Composable
+private fun ShareScreen(model: MainViewModel, shared: String, fresh: Boolean, onDone: () -> Unit) {
+    val link by model.linkState.collectAsStateWithLifecycle()
+    val asking by model.storageNeeded.collectAsStateWithLifecycle()
+    val adding by model.adding.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(Unit) {
+        model.messages.collect { message ->
+            withTimeoutOrNull(MESSAGE_MILLIS) { snackbar.showSnackbar(message) }
+            if (model.linkState.value is LinkState.Idle) onDone()
+        }
+    }
+    LaunchedEffect(Unit) { if (fresh) model.readShared(shared) }
+    LaunchedEffect(link, asking, adding) {
+        if (link !is LinkState.Idle || asking || adding) return@LaunchedEffect
+        delay(SETTLE_MILLIS)
+        // Asked of the model, not the screen: while the screen is slow to draw, it still shows how things were.
+        val idle = model.linkState.value is LinkState.Idle && !model.storageNeeded.value && !model.adding.value
+        if (idle && snackbar.currentSnackbarData == null) onDone()
+    }
+    Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDone)) {
+        GfgSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 24.dp))
+    }
+    if (link !is LinkState.Idle) LinkSheet(model, link, overApp = true)
+    StoragePermission(model)
+}

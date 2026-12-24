@@ -1,0 +1,72 @@
+{
+ "clean_stem": {
+  "Talk [aaaaaaaaaaa] (requested-1080p)": "Talk",
+  "2024-01-02 - Song [x_y-z] (requested-audio-mp3)": "2024-01-02 - Song",
+  "Clip (720p)": "Clip (720p)",
+  "001 - Episode [Urdu Dubbed] [bbbbbbbbbbb] (requested-best-mkv)": "001 - Episode [Urdu Dubbed]",
+  "Part (1m23s-end) [id1] (requested-720p-part)": "Part (1m23s-end)"
+ },
+ "format_label": [
+  {
+   "path": "/Music/Song.mp3",
+   "options": null,
+   "label": "MP3"
+  },
+  {
+   "path": "",
+   "options": {
+    "kind": "audio",
+    "audio_format": "vorbis"
+   },
+   "label": "OGG"
+  },
+  {
+   "path": "",
+   "options": {
+    "kind": "audio",
+    "audio_format": "best"
+   },
+   "label": ""
+  },
+  {
+   "path": "",
+   "options": {
+    "kind": "video",
+    "container": "mkv"
+   },
+   "label": "MKV"
+  },
+  {
+   "path": "/Videos/Talk (1080p).webm",
+   "options": {
+    "kind": "video",
+    "container": "mp4"
+   },
+   "label": "WEBM"
+  }
+ ],
+ "titles": {
+  "https://soundcloud.com/band/world-on-fire-1": "World on fire 1",
+  "https://www.youtube.com/watch?v=dQw4w9WgXcQ": "",
+  "https://api.soundcloud.com/tracks/75206121": "",
+  "": "",
+  "https://example.com/caf%C3%A9-del-mar_2": "Café del mar 2"
+ },
+ "times": {
+  "90": 90.0,
+  "1:30": 90.0,
+  "1:02:30": 3750.0,
+  "1:30.5": 90.5,
+  "1:60": "Type times as minutes and seconds, such as 1:30, or with hours, such as 1:02:30.",
+  "x": "Type times as minutes and seconds, such as 1:30, or with hours, such as 1:02:30.",
+  "1:2:3:4": "Type times as minutes and seconds, such as 1:30, or with hours, such as 1:02:30.",
+  "": "Type times as minutes and seconds, such as 1:30, or with hours, such as 1:02:30."
+ },
+ "clock": {
+  "45": "45s",
+  "83": "1m23s",
+  "3723": "1h02m03s",
+  "0": "0s",
+  "359999": "99h59m59s"
+ }
+}

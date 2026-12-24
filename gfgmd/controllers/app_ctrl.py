@@ -10,7 +10,7 @@ from PySide6.QtCore import Property, QObject, QPoint, QRect, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import QSystemTrayIcon
 
-from gfgmd.config.defaults import AppInfo
+from gfgmd.config.defaults import AppInfo, UpdateInfo
 from gfgmd.core.sources import as_link, check_url
 from gfgmd.utils.logging import write_log
 from gfgmd.utils.settings import load_settings, take_read_error
@@ -118,6 +118,21 @@ class AppController(QObject):
     @Property(str, constant=True)
     def appAuthor(self) -> str:
         return AppInfo.APP_AUTHOR
+
+    @Property(str, constant=True)
+    def privacyUrl(self) -> str:
+        """The privacy policy on the project's site."""
+        return UpdateInfo.PRIVACY_URL
+
+    @Property(str, constant=True)
+    def licensesUrl(self) -> str:
+        """The licences of the app and the software it includes."""
+        return UpdateInfo.LICENSES_URL
+
+    @Property(str, constant=True)
+    def issuesUrl(self) -> str:
+        """Where to report a problem."""
+        return UpdateInfo.ISSUES_URL
 
     @Property(bool, constant=True)
     def trayAvailable(self) -> bool:

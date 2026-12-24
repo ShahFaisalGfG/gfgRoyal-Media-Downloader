@@ -1,12 +1,12 @@
 // qmllint disable unqualified
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Window
 import QtMultimedia
 
 import "components"
+import "components/PlayerKeys.js" as PlayerKeys
 
 // The video player: its own window, so downloads stay in view. Controls hide while the video plays
 // and the pointer rests, unless one of them has keyboard focus; they come back on any movement or
@@ -47,12 +47,6 @@ AppWindow {
     function setVolume(volume) {
         playerController.setVolume(Math.max(0, Math.min(1, volume)))
         if (playerController.muted && volume > 0) playerController.setMuted(false)
-        playerWin.showControls()
-    }
-    function stepSpeed(step) {
-        var speeds = playerController.speeds
-        var index = speeds.indexOf(playerController.speed)
-        playerController.setSpeed(speeds[Math.max(0, Math.min(speeds.length - 1, (index < 0 ? 3 : index) + step))])
         playerWin.showControls()
     }
     function savePosition() {
@@ -167,7 +161,7 @@ AppWindow {
         z: 200
         focus: true
 
-        Rectangle { anchors.fill: parent; color: "#000000" }
+        Rectangle { anchors.fill: parent; color: Theme.videoBackdrop }
 
         VideoOutput {
             id: videoOut
@@ -208,7 +202,7 @@ AppWindow {
             font.weight: Font.DemiBold
             color: Theme.overlayText
             style: Text.Outline
-            styleColor: "#000000"
+            styleColor: Theme.videoBackdrop
         }
 
         ColumnLayout {
@@ -253,9 +247,9 @@ AppWindow {
             visible: playerWin.controlsShown || opacity > 0
             Behavior on opacity { NumberAnimation { duration: Theme.motionMedium } }
             gradient: Gradient {
-                GradientStop { position: 0.0; color: "#00000000" }
-                GradientStop { position: 0.35; color: "#99000000" }
-                GradientStop { position: 1.0; color: "#cc000000" }
+                GradientStop { position: 0.0; color: "transparent" }
+                GradientStop { position: 0.35; color: Theme.scrimTop }
+                GradientStop { position: 1.0; color: Theme.scrimBottom }
             }
             HoverHandler { id: controlsHover }
 
@@ -293,8 +287,9 @@ AppWindow {
                         toolTipText: playerController.muted ? "Unmute (M)" : "Mute (M)"
                         onClicked: playerController.setMuted(!playerController.muted)
                     }
-                    Slider {
+                    AppSlider {
                         Layout.preferredWidth: 96
+                        light: true
                         from: 0
                         to: 1
                         value: playerController.muted ? 0 : playerController.volume
@@ -307,7 +302,7 @@ AppWindow {
                         Layout.fillWidth: true
                         text: playerWin.title
                         elide: Text.ElideRight
-                        font.family: Theme.fontFamily
+                        font.family: Theme.fontFamilySmall
                         font.pixelSize: Theme.fontCaption
                         color: Theme.overlayText
                         visible: playerWin.full
@@ -354,30 +349,33 @@ AppWindow {
             }
         }
 
+        // The players' shortcuts (PlayerKeys.js), shared with the audio bar.
         Keys.onPressed: function (event) {
             var handled = true
-            switch (event.key) {
-            case Qt.Key_Space: case Qt.Key_K: case Qt.Key_MediaTogglePlayPause: case Qt.Key_MediaPlay:
-                playerWin.playing ? player.pause() : player.play(); break
-            case Qt.Key_J: playerWin.seekBy(-10000); break
-            case Qt.Key_L: playerWin.seekBy(10000); break
-            case Qt.Key_Left: playerWin.seekBy(-5000); break
-            case Qt.Key_Right: playerWin.seekBy(5000); break
-            case Qt.Key_Up: playerWin.setVolume(playerController.volume + 0.05); break
-            case Qt.Key_Down: playerWin.setVolume(playerController.volume - 0.05); break
-            case Qt.Key_M: playerController.setMuted(!playerController.muted); break
-            case Qt.Key_F: playerWin.toggleFull(); break
-            case Qt.Key_Escape: if (playerWin.full) playerWin.showNormal(); else handled = false; break
-            case Qt.Key_C: subtitleMenu.cycle(); break
-            case Qt.Key_BracketLeft: playerWin.stepSpeed(-1); break
-            case Qt.Key_BracketRight: playerWin.stepSpeed(1); break
-            case Qt.Key_N: case Qt.Key_MediaNext: playerController.stepVideo(1); break
-            case Qt.Key_P: case Qt.Key_MediaPrevious: playerController.stepVideo(-1); break
-            case Qt.Key_Home: player.position = 0; break
-            case Qt.Key_End: player.position = Math.max(0, player.duration - 1000); break
-            // Show the hidden controls first, then let Tab move focus into them.
-            case Qt.Key_Tab: case Qt.Key_Backtab: playerWin.showControls(); handled = false; break
-            default: handled = false
+            var action = PlayerKeys.action(event.key)
+            switch (action) {
+            case "toggle": playerWin.playing ? player.pause() : player.play(); break
+            case "back10": case "forward10": case "back5": case "forward5":
+                playerWin.seekBy(PlayerKeys.seekStep(action)); break
+            case "louder": playerController.nudgeVolume(0.05); break
+            case "quieter": playerController.nudgeVolume(-0.05); break
+            case "mute": playerController.setMuted(!playerController.muted); break
+            case "fullscreen": playerWin.toggleFull(); break
+            case "subtitles": subtitleMenu.cycle(); break
+            case "slower": playerController.stepSpeed(-1); break
+            case "faster": playerController.stepSpeed(1); break
+            case "next": playerController.stepVideo(1); break
+            case "previous": playerController.stepVideo(-1); break
+            case "start": player.position = 0; break
+            case "end": player.position = Math.max(0, player.duration - 1000); break
+            default:
+                handled = false
+                if (event.key === Qt.Key_Escape && playerWin.full) {
+                    playerWin.showNormal()
+                    handled = true
+                } else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+                    playerWin.showControls()  // show the hidden controls, then let Tab move into them
+                }
             }
             if (handled) {
                 playerWin.showControls()
@@ -424,50 +422,6 @@ AppWindow {
         onChosen: function (index) { subtitleMenu.pick(index) }
     }
 
-    // The control-bar buttons: icon or text, light over the video, with a checked state.
-    component PlayerButton: AbstractButton {
-        id: button
-        property string iconName: ""
-        property string toolTipText: ""
-        implicitWidth: button.text.length > 0 ? label.implicitWidth + 20 : 36
-        implicitHeight: 36
-        focusPolicy: Qt.TabFocus
-        hoverEnabled: true
-        opacity: button.enabled ? 1 : 0.4
-        Accessible.role: Accessible.Button
-        Accessible.name: button.toolTipText
-        Accessible.checkable: button.checkable
-        Accessible.checked: button.checked
-        ToolTip.visible: button.toolTipText.length > 0 && (button.hovered || button.visualFocus)
-        ToolTip.text: button.toolTipText
-        ToolTip.delay: 500
-        background: Rectangle {
-            radius: Theme.radius
-            color: button.down ? Theme.overlayPressed : button.checked ? Theme.overlayChecked
-                : button.hovered ? Theme.overlayHover : "transparent"
-            border.width: button.visualFocus ? 2 : 0
-            border.color: Theme.overlayText
-        }
-        contentItem: Item {
-            Icon {
-                anchors.centerIn: parent
-                visible: button.text.length === 0
-                name: button.iconName
-                size: Theme.iconLg
-                color: button.checked ? Theme.overlayAccent : Theme.overlayText
-            }
-            Text {
-                id: label
-                textFormat: Text.PlainText
-                anchors.centerIn: parent
-                visible: button.text.length > 0
-                text: button.text
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontCaption
-                font.weight: Font.DemiBold
-                color: Theme.overlayText
-            }
-        }
-        onClicked: playerWin.showControls()
-    }
+    // The control-bar buttons; a click keeps the controls shown.
+    component PlayerButton: OverlayButton { onClicked: playerWin.showControls() }
 }

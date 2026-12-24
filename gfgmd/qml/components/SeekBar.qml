@@ -23,21 +23,21 @@ RowLayout {
     Text {
         textFormat: Text.PlainText
         text: MediaTime.format(slider.pressed ? slider.value : bar.position)
-        font.family: Theme.fontFamily
+        font.family: Theme.fontFamilySmall
         font.pixelSize: Theme.fontCaption
         font.features: { "tnum": 1 }
         color: bar._text
         Accessible.ignored: true
     }
 
-    Slider {
+    AppSlider {
         id: slider
         Layout.fillWidth: true
+        light: bar.light
         from: 0
         to: Math.max(1, bar.duration)
         enabled: bar.seekable && bar.duration > 0
         focusPolicy: Qt.TabFocus
-        hoverEnabled: true
         Accessible.name: "Position"
         // The slider's own value is in milliseconds; screen readers get the time as the labels show it.
         Accessible.description: MediaTime.format(slider.value) + " of " + MediaTime.format(bar.duration)
@@ -63,7 +63,7 @@ RowLayout {
     Text {
         textFormat: Text.PlainText
         text: MediaTime.format(bar.duration)
-        font.family: Theme.fontFamily
+        font.family: Theme.fontFamilySmall
         font.pixelSize: Theme.fontCaption
         font.features: { "tnum": 1 }
         color: bar._text

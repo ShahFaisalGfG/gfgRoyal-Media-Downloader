@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 
 from gfgmd.core import analyze as analyze_module
-from gfgmd.core.analyze import AnalyzeError, analyze, analyze_list, audio_tracks, estimate_size, items_spec, parse_info
+from gfgmd.core.analyze import AnalyzeError, analyze, analyze_list, audio_tracks, chosen_size, estimate_size, items_spec, parse_info
 from gfgmd.core.options import DownloadOptions
 from gfgmd.core.runner import run_to_completion
 from gfgmd.core.tools import ToolSet
@@ -104,3 +104,19 @@ def test_a_list_read_that_fails_is_classified(fake_ytdlp: list[str], tmp_path: P
         with pytest.raises(AnalyzeError) as error:
             analyze_list("https://fake.test/private", TOOLS, tmp_path)
     assert error.value.failure.category.key == "private"
+
+
+def test_the_size_beside_a_quality_is_the_one_downloaded() -> None:
+    """Plain files come before pieces and the preferred codec before larger files, with the sound that
+    goes with them; a file that holds both counts alone."""
+    def video(height: int, codec: str, size: int, protocol: str = "https") -> dict:
+        return {"vcodec": codec, "acodec": "none", "height": height, "width": height * 2, "filesize": size, "protocol": protocol}
+
+    sound = [{"vcodec": "none", "acodec": "opus", "filesize": 900}, {"vcodec": "none", "acodec": "mp4a.40.2", "filesize": 500},
+             {"format_id": "140-drc", "vcodec": "none", "acodec": "mp4a.40.2", "filesize": 800}]
+    formats = [video(1080, "avc1.64", 9000, "m3u8_native"), video(1080, "avc1.64", 4000), video(1080, "vp9", 6000),
+               video(1080, "av01.0", 3000), video(720, "vp9", 2000), *sound]
+    assert chosen_size(formats, 1080) == 4500 and chosen_size(formats, 1080, "best") == 3500
+    assert chosen_size(formats, 720) == 2500 and chosen_size(formats, 480) == 0
+    both = [{"vcodec": "avc1", "acodec": "mp4a", "height": 720, "filesize": 7000}]
+    assert chosen_size([*both, *sound], 720) == 7000 and chosen_size([{**both[0], "filesize": None}], 720) == 0

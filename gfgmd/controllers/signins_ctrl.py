@@ -4,9 +4,9 @@
 # members-only, private playlists, Instagram and Facebook posts). Cookies stay encrypted on this PC
 # (see core/auth.py); each download gets a short-lived copy of only its own site's cookies.
 #
-# The everyday way in is a browser window: the user's default browser (or Edge) opens the site's
-# sign-in page on a profile of its own; the user signs in and clicks Done here, and the app closes
-# that window and reads the sign-in. A YouTube sign-in is then checked by opening Watch later.
+# The everyday way in is a browser window: Google Chrome (or the user's default browser) opens the
+# site's sign-in page on a profile of its own; the user signs in and clicks Done here, and the app
+# closes that window and reads the sign-in. A YouTube sign-in is then checked by opening Watch later.
 
 from __future__ import annotations
 
@@ -22,13 +22,15 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from gfgmd.core.auth import Cookie, drop_expired, for_site, import_cookies, session_expiry, signed_in
 from gfgmd.core.command import Auth, account_check_command
 from gfgmd.core.errors import classify
-from gfgmd.core.jobs import Runner
+from gfgmd.core.runner import Runner
 from gfgmd.core.runner import run_to_completion
 from gfgmd.core.secret_store import SecretError
 from gfgmd.core.sites import SITES, Site, resolve_site
 from gfgmd.core.sources import check_url
 from gfgmd.models.list_model import DictListModel
 from gfgmd.services.browser_signin import (
+    CLOSE_TIMEOUT_S,
+    FIRST_CHOICE,
     Browser,
     SignInError,
     close_window,
@@ -90,7 +92,7 @@ class SignInsController(QObject):
 
     @Property(list, constant=True)
     def browsers(self) -> list[dict[str, str]]:
-        """Installed browsers that can open a sign-in window, the Windows default first."""
+        """Installed browsers that can open a sign-in window, Chrome first, then the Windows default."""
         default = default_browser_key()
         return [{"label": browser.label + (" (your default)" if browser.key == default else ""), "code": browser.key}
                 for browser in self._browsers]
@@ -174,7 +176,7 @@ class SignInsController(QObject):
             process = open_window(browser, self._profile(site.key, browser.key), site.login_url)
         except SignInError as error:
             write_log(f"Opening the {site.label} sign-in window failed: {error}", "critical")
-            self.notice.emit(f"{browser.label} couldn't be opened. Try another browser under Other ways.")
+            self.notice.emit(f"{browser.label} couldn't be opened. Try another browser under Other ways to sign in.")
             return
         self._windows[site.key] = (process, browser)
         self._watch.start()
@@ -220,24 +222,36 @@ class SignInsController(QObject):
         self._busy.add(site_key)
         self._sync()
 
-        def read() -> list[Cookie]:
-            if process is not None:
-                close_window(process, browser, profile)
-            return read_cookies(browser, profile)
+        def read() -> tuple[list[Cookie], bool]:
+            closed = close_window(process, browser, profile) if process is not None else True
+            return read_cookies(browser, profile), closed
 
         # The reason is in the log already (the task runner writes it).
         unreadable = (f"The app couldn't read your sign-in from {browser.label}. Close any windows opened for "
-                      "this sign-in, then try again.")
-        self._runner.start(read, on_done=lambda cookies, s=site, b=browser: self._browser_done(s, b, cookies),
+                      f"this sign-in, then try again.{self._other_browser_hint(browser)}")
+        self._runner.start(read, on_done=lambda result, s=site, b=browser: self._browser_done(s, b, *result),
                            on_error=lambda _message, k=site_key: self._fail(k, unreadable))
 
-    def _browser_done(self, site: Site, browser: Browser, cookies: list[Cookie]) -> None:
+    def _browser_done(self, site: Site, browser: Browser, cookies: list[Cookie], closed: bool = True) -> None:
         mine = drop_expired(for_site(cookies, site))
         if not signed_in(mine, site):
+            # Cookie names only, never their values: enough to tell a sign-in that never happened from
+            # one the browser didn't save.
+            names = ", ".join(sorted({cookie.name for cookie in mine})) or "none"
+            ended = "" if closed else f"; {browser.label} didn't close within {CLOSE_TIMEOUT_S:.0f} s and was ended"
+            write_log(f"The {browser.label} window saved no {site.label} sign-in: {len(cookies)} cookies, "
+                      f"{len(mine)} for the site ({names}){ended}", "critical")
             self._fail(site.key, f"The app found no {site.label} sign-in. Click Sign in, sign in to the site, "
-                                 "then click Done.")
+                                 f"then click Done.{self._other_browser_hint(browser)}")
             return
         self._save(site, mine, "browser", browser.key)
+
+    def _other_browser_hint(self, browser: Browser) -> str:
+        """Points to Chrome under Other ways to sign in after another browser's sign-in failed, when Chrome is installed."""
+        chrome = next((b for b in self._browsers if b.key == FIRST_CHOICE), None)
+        if chrome is None or browser.key == chrome.key:
+            return ""
+        return f" If it keeps failing, choose {chrome.label} under Other ways to sign in."
 
     @Slot(str)
     def refresh(self, site_key: str) -> None:
@@ -362,7 +376,7 @@ class SignInsController(QObject):
 
     def _sync(self) -> None:
         accounts = {account["site"]: account for account in self._context.store.accounts()}
-        sites = list(SITES) + list(self._extra.values())
+        sites = [site for site in SITES if site.signs_in] + list(self._extra.values())
         sites += [self._context.site(key) for key in accounts if key not in {s.key for s in sites}]
         rows = []
         for site in sites:

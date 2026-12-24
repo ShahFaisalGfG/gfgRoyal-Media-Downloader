@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
+from gfgmd.core.gpu import cut_args
 from gfgmd.core.options import DownloadOptions
 from gfgmd.core.platform import hide_folder
 from gfgmd.core.sources import CHANNEL_TABS, Source
@@ -23,8 +24,13 @@ from gfgmd.core.tools import ToolSet
 # The start of the lines the app asks yt-dlp to print. Each run uses its own random one (run_marker),
 # so a site's title that yt-dlp prints in its messages can't pass for one of them.
 MARKER = "@@gfgr:"
+# The folder --split-chapters writes a video's chapters to, beside the whole file, followed by its ID;
+# the app moves them to a folder named after the video once it is saved.
+CHAPTERS_FOLDER = ".chapters-"
 # The archive file of a Download again, in the job's folder (see RunPaths.session_archive).
 SESSION_ARCHIVE = "session-archive.txt"
+# The archive of a download saved into a gfgLock vault, kept in its job's folder (removed with the job).
+VAULT_ARCHIVE = "vault-archive.txt"
 # More links than this go through a batch file, which keeps the command line short.
 MAX_INLINE_URLS = 50
 # --match-filters entries beyond this are dropped; the skipped items then fail fast and are skipped again.
@@ -33,8 +39,10 @@ MAX_SKIP_FILTERS = 200
 # An item line's filename is where the video will be saved, known before it downloads.
 _ITEM_FIELDS = ("id,extractor_key,title,uploader,channel,duration,live_status,playlist_title,"
                 "playlist_index,n_entries,format_id,webpage_url,filename,thumbnail,release_timestamp")
+# requested_subtitles: the subtitle languages yt-dlp fetched for the file (saved beside or inside it).
 _FILE_FIELDS = ("id,extractor_key,title,filepath,height,width,vcodec,acodec,webpage_url,duration,uploader,"
-                "channel,playlist_title,playlist_index,thumbnail,artist,creator,track,album")
+                "channel,playlist_title,playlist_index,thumbnail,artist,creator,track,album,chapters,"
+                "requested_subtitles")
 _ENTRY_FIELDS = ("id,url,title,duration,live_status,availability,release_timestamp,timestamp,"
                  "playlist_index,ie_key,channel,uploader")
 _DOWNLOAD_PROGRESS = (
@@ -49,11 +57,17 @@ _STAGES = {"video", "after_move", "playlist", "before_dl", "pre_process", "after
 # Each order ranks "lang" before any audio field, so the audio track in the video's original language
 # wins over dubbed ones. yt-dlp always ranks its own "ie_pref" first, which keeps watermarked TikTok
 # formats last.
+# "balanced" takes a video's plain files first: they start at once and their size is known.
 SORT_PROFILES = {
-    "balanced": "lang,res,proto:m3u8,vcodec:h264,acodec:aac",
+    "balanced": "lang,res,proto:https,vcodec:h264,acodec:aac",
     "compatible": "vcodec:h264,lang,quality,res,fps,hdr:12,acodec:aac",
     "best": "lang,res,fps,hdr:12",
 }
+# "balanced" after plain files failed: the streams that come in pieces, from other servers.
+_PIECES_SORT = "lang,res,proto:m3u8,vcodec:h264,acodec:aac"
+# yt-dlp's name for the YouTube client whose links need no JavaScript challenge, which takes seconds.
+_QUICK_CLIENT = "youtube:player_client=visionos"
+_QUICK_MAX_HEIGHT = 2160
 # Audio-only downloads: the original language, then the highest bitrate and sample rate.
 AUDIO_SORT = "lang,abr,asr"
 # The best audio that isn't YouTube's "stable volume" copy (format IDs ending "-drc"), whose squeezed
@@ -130,6 +144,12 @@ class RunPaths:
         """The videos a Download again saved so far, so a pause, a restart, or a retry doesn't fetch
         them a second time; the queue clears it when Download again starts over."""
         return self.job_dir / SESSION_ARCHIVE
+
+    @property
+    def details(self) -> Path:
+        """The link's details as already read, for one attempt to download from; gone once it ends, as
+        they can hold the site's cookies."""
+        return self.job_dir / "details.json"
 
     @property
     def lists(self) -> Path:
@@ -259,13 +279,14 @@ def _with_audio(video: str, combined: str, options: DownloadOptions) -> str:
     return f"{video}+{FULL_AUDIO}{extra}/{plain}"
 
 
-def format_sort(options: DownloadOptions) -> str:
-    """The -S order that breaks ties between formats the selector allows."""
+def format_sort(options: DownloadOptions, pieces: bool = False) -> str:
+    """The -S order that breaks ties between formats the selector allows. `pieces` puts streams that
+    come in pieces ahead of plain files in the balanced order (for a try after those failed)."""
     if options.kind == "audio":
         return AUDIO_SORT
     if options.container == "webm":
         return "lang,res,vcodec:vp9,acodec:opus"
-    return SORT_PROFILES[options.codec_profile]
+    return _PIECES_SORT if pieces and options.codec_profile == "balanced" else SORT_PROFILES[options.codec_profile]
 
 
 def folder_template(source: Source) -> str:
@@ -300,14 +321,28 @@ def output_template(source: Source, options: DownloadOptions, folder: str = "") 
     downloaded by its own link, carry no playlist name.
     """
     prefix = _FILENAME_PREFIX[options.filename_style]
-    where = "/".join(escape_template(folder_name(part)) for part in folder.split("/")) if folder \
+    # A part's times are in its name, so two parts of one video don't overwrite each other.
+    part = f" ({options.section_label})" if options.has_section else ""
+    return f"{_output_folder(source, folder)}/{prefix}%(title).100B{part} [%(id).64B] (requested-{options.profile}).%(ext)s"
+
+
+def chapter_template(source: Source, options: DownloadOptions, folder: str = "") -> str:
+    """Where --split-chapters writes each chapter: a folder of the video's own beside the whole file,
+    named by its ID so the app finds it when yt-dlp reports the whole file (it prints nothing for the
+    chapters), and numbered by the chapter's place in the video."""
+    return (f"{_output_folder(source, folder)}/{CHAPTERS_FOLDER}%(id).64B/%(section_number)03d "
+            f"%(section_title).100B [%(id).64B] (requested-{options.profile}).%(ext)s")
+
+
+def _output_folder(source: Source, folder: str) -> str:
+    """The download's folder as a template: `folder` named outright, or from the video's details."""
+    return "/".join(escape_template(folder_name(part)) for part in folder.split("/")) if folder \
         else folder_template(source)
-    return f"{where}/{prefix}%(title).100B [%(id).64B] (requested-{options.profile}).%(ext)s"
 
 
-def media_args(source: Source, options: DownloadOptions) -> list[str]:
+def media_args(source: Source, options: DownloadOptions, pieces: bool = False) -> list[str]:
     """Format, container, subtitle, lyrics, and embedding options."""
-    args = ["--format", format_selector(options), "--format-sort", format_sort(options)]
+    args = ["--format", format_selector(options), "--format-sort", format_sort(options, pieces)]
     if options.kind == "audio":
         args += _audio_args(source, options)
     else:
@@ -324,19 +359,27 @@ def media_args(source: Source, options: DownloadOptions) -> list[str]:
     # several tracks always get it.
     if options.embed_metadata or options.multi_audio:
         args.append("--embed-metadata")
-    if options.embed_chapters:
+    # A part or a chapter's file would carry the whole video's chapter marks, at the wrong times.
+    if options.embed_chapters and not options.has_section and not options.split_chapters:
         args.append("--embed-chapters")
     if source.site == "facebook":
         args += ["--replace-in-metadata", "title", _FACEBOOK_COUNTS, ""]
     if options.sponsorblock != "off" and source.site == "youtube":
-        flag = "--sponsorblock-mark" if options.sponsorblock == "mark" else "--sponsorblock-remove"
-        args += [flag, ",".join(options.sponsorblock_categories)]
+        # SponsorBlock's times are the whole video's, so a part can only have them marked, not cut out.
+        cut = options.sponsorblock == "remove" and not options.has_section
+        args += ["--sponsorblock-remove" if cut else "--sponsorblock-mark", ",".join(options.sponsorblock_categories)]
     return args
 
 
 def cuts_segments(source: Source, options: DownloadOptions) -> bool:
     """True when SponsorBlock cuts parts out, which shifts every caption and lyric timing after them."""
-    return options.sponsorblock == "remove" and source.site == "youtube"
+    return options.sponsorblock == "remove" and source.site == "youtube" and not options.has_section
+
+
+def keeps_caption_timings(source: Source, options: DownloadOptions) -> bool:
+    """True when the saved file starts where the video does and keeps its length, so the site's
+    captions line up with it: not a part, not a chapter, and nothing cut out."""
+    return not (cuts_segments(source, options) or options.has_section or options.split_chapters)
 
 
 def _audio_args(source: Source, options: DownloadOptions) -> list[str]:
@@ -357,9 +400,10 @@ def _audio_args(source: Source, options: DownloadOptions) -> list[str]:
             args += ["--postprocessor-args", SQUARE_COVER]
     if options.embed_metadata:
         args += ["--replace-in-metadata", "uploader", ARTIST_SUFFIX, "", "--parse-metadata", _TITLE_TAGS]
-    if options.lyrics and not cuts_segments(source, options):
+    if options.lyrics and keeps_caption_timings(source, options):
         # Captions become timed lyrics (.lrc) beside the audio; the lyrics step names and checks them.
-        # Cut segments would shift every line, so those downloads look lyrics up by length instead.
+        # Cut segments would shift every line, so those downloads look lyrics up by length instead;
+        # a chapter's song is looked up on its own, and a part gets none.
         args.append("--write-subs")
         if options.auto_subtitles:
             args.append("--write-auto-subs")
@@ -426,14 +470,69 @@ def skip_filter(skip_ids: Sequence[str]) -> list[str]:
     return ["--match-filters", " & ".join(f"id!={item}" for item in ids[:MAX_SKIP_FILTERS])]
 
 
+def items_hold(items: str, number: int) -> bool:
+    """Whether a --playlist-items choice ("" for every video, or such as "1:5,8" or a run's "2::3")
+    takes this playlist number; a part counted from the end is never taken to."""
+    if not items.strip():
+        return True
+    for part in (piece.strip().replace("-", ":", 1) for piece in items.split(",")):
+        start, colon, rest = part.partition(":")
+        stop, _, step = rest.partition(":")
+        try:
+            first = int(start) if start else 1
+            last = int(stop) if stop else None
+            every = int(step) if step else 1
+        except ValueError:
+            continue
+        if not colon:
+            last = first
+        if first > 0 and every > 0 and (last is None or last > 0) and first <= number \
+                and (last is None or number <= last) and (number - first) % every == 0:
+            return True
+    return False
+
+
+def items_first(items: str, first: Sequence[int]) -> str:
+    """A --playlist-items choice that downloads the playlist numbers in `first`, in that order, before
+    the rest of `items` ("" for every video); numbers the choice doesn't take are left out. yt-dlp keeps
+    the order given, fetches each video once, and still names each by its own number."""
+    wanted = [str(number) for number in dict.fromkeys(first) if number > 0 and items_hold(items, number)]
+    return ",".join([*wanted, items.strip() or "1:"]) if wanted else items
+
+
+def first_links(urls: Sequence[str], first: Sequence[str]) -> tuple[str, ...]:
+    """A list of links with those in `first` (in that order) ahead of the rest; others are left out."""
+    ahead = [url for url in dict.fromkeys(first) if url in urls]
+    return (*ahead, *(url for url in urls if url not in ahead))
+
+
+def staging_folder(paths: RunPaths, pieces: bool = False) -> Path:
+    """Where an attempt writes its partial files. Streams in pieces have a folder of their own: yt-dlp
+    would go on with a plain file's partial from another stream of the same name, and spoil it."""
+    return paths.incomplete / "pieces" if pieces else paths.incomplete
+
+
+def quick_read(source: Source, options: DownloadOptions, signed_in: bool) -> bool:
+    """True when a download can first try the YouTube client that needs no JavaScript challenge: one
+    video, signed out, in its original language, at a quality that client is known to offer."""
+    return (source.site == "youtube" and source.kind in ("video", "short") and not signed_in
+            and options.audio_tracks == "original" and not options.live_from_start and not options.wait_for_video
+            and (options.kind == "audio" or 0 < options.max_height <= _QUICK_MAX_HEIGHT))
+
+
 def download_command(url: str, source: Source, options: DownloadOptions, tools: ToolSet, paths: RunPaths,
                      auth: Auth | None = None, skip_ids: Sequence[str] = (), urls: Sequence[str] = (),
-                     folder: str = "", marker: str = MARKER) -> list[str]:
+                     folder: str = "", marker: str = MARKER, video_encoder: str = "", details: str = "",
+                     quick: bool = False, pieces: bool = False) -> list[str]:
     """One download attempt: resumable, archived, and reporting progress as JSON lines.
 
     `urls`, when given, are downloaded in place of `url` (a subscription's new uploads); over
     MAX_INLINE_URLS they go through a batch file the caller writes (see url_args). `folder` names the
     folder outright (see output_template). `marker` starts the lines the app reads (see run_marker).
+    `video_encoder` is the graphics card encoder an Exact cut encodes with (see core/gpu.py).
+    `details` names a file with the link's details as already read, which yt-dlp downloads from without
+    reading the link again; `quick` reads YouTube only as the client that needs no JavaScript challenge.
+    `pieces` prefers streams that come in pieces (see format_sort).
     """
     root = paths.root
     command = base_args(tools, paths.cache_dir) + retry_args() + [
@@ -443,16 +542,18 @@ def download_command(url: str, source: Source, options: DownloadOptions, tools: 
         "--continue",
         "--part",
         "--no-overwrites",
-        # Downloading again past the archive still keeps one, for this run only, so a restart after a
-        # stall doesn't fetch what the run already saved.
-        "--download-archive", str(paths.session_archive if options.ignore_archive else paths.archive),
+        *_archive_args(options, paths),
         "--paths", str(root),
-        "--paths", f"temp:{paths.incomplete}",
+        "--paths", f"temp:{staging_folder(paths, pieces)}",
         "--output", output_template(source, options, folder),
         "--http-chunk-size", "8M",
         "--concurrent-fragments", str(options.fragments),
     ]
-    command += media_args(source, options)
+    if quick:
+        command += ["--extractor-args", _QUICK_CLIENT]
+    if options.split_chapters:
+        command += ["--split-chapters", "--output", f"chapter:{chapter_template(source, options, folder)}"]
+    command += media_args(source, options, pieces)
     if options.kind == "audio":
         # ffmpeg's own progress, written as it converts; forward slashes, since yt-dlp splits these
         # arguments like a shell, and quotes for the spaces in the app's data folder.
@@ -465,10 +566,35 @@ def download_command(url: str, source: Source, options: DownloadOptions, tools: 
         command.append("--live-from-start")
     if options.wait_for_video:
         command += ["--wait-for-video", "15-120"]
+    if options.has_section:
+        start, end = options.section
+        command += ["--download-sections", f"*{start:g}-{'inf' if end is None else f'{end:g}'}"]
+        if options.exact_cut:
+            command.append("--force-keyframes-at-cuts")
+            if gpu_cut(options):
+                command += cut_args(video_encoder)
     command += skip_filter(skip_ids)
     command += structured_output_args(paths.journal, marker)
     command += playlist_list_args(paths.lists)
+    if details:
+        return command + ["--load-info-json", details]
     return command + (url_args(urls, paths.job_dir)[0] if urls else ["--", url])
+
+
+def gpu_cut(options: DownloadOptions) -> bool:
+    """Whether the download encodes video again (an Exact cut of a Part) into a file a graphics card's
+    H.264 encoder can write: an MP4 or MKV video, not WebM, which holds no H.264."""
+    return options.has_section and options.exact_cut and options.kind == "video" and options.container != "webm"
+
+
+def _archive_args(options: DownloadOptions, paths: RunPaths) -> list[str]:
+    """The download archive: the job's own, or one for this run only when downloading again past it
+    (so a restart after a stall doesn't fetch what the run already saved). A part keeps none: yt-dlp
+    would record the whole video as downloaded, and another part, or the whole video later, would be
+    skipped."""
+    if options.has_section:
+        return ["--no-download-archive"]
+    return ["--download-archive", str(paths.session_archive if options.ignore_archive else paths.archive)]
 
 
 def analyze_command(url: str, tools: ToolSet, cache_dir: Path, auth: Auth | None = None,
@@ -487,14 +613,15 @@ def analyze_command(url: str, tools: ToolSet, cache_dir: Path, auth: Auth | None
 
 
 # What a list's read prints for each of its videos, and for the list itself once it is read.
-_LIST_ENTRY_FIELDS = f"{_ENTRY_FIELDS},thumbnails,_type"
+_LIST_ENTRY_FIELDS = f"{_ENTRY_FIELDS},thumbnails,_type,view_count"
 _LIST_FIELDS = "id,title,uploader,channel,playlist_uploader,webpage_url,extractor_key,thumbnails"
 
 
 def list_command(url: str, tools: ToolSet, cache_dir: Path, auth: Auth | None = None,
-                 options: DownloadOptions | None = None, marker: str = MARKER) -> list[str]:
+                 options: DownloadOptions | None = None, marker: str = MARKER, limit: int = 0) -> list[str]:
     """Read a playlist's or channel's videos flat as they arrive, without downloading: one marked
-    line per video ("entry"), then the list's own details ("pl") once its last page is read."""
+    line per video ("entry"), then the list's own details ("pl") once its last page is read.
+    `limit` reads only that many videos (0: every one)."""
     command = base_args(tools, cache_dir) + [
         "--flat-playlist",
         "--lazy-playlist",
@@ -503,6 +630,8 @@ def list_command(url: str, tools: ToolSet, cache_dir: Path, auth: Auth | None = 
         *print_arg("video", f"{marker}entry %(.{{{_LIST_ENTRY_FIELDS}}})j"),
         *print_arg("playlist", f"{marker}pl %(.{{{_LIST_FIELDS}}})j"),
     ]
+    if limit:
+        command += ["--playlist-items", f"1:{limit}"]
     if options is not None:
         command += network_args(options)
     command += auth_args(auth)

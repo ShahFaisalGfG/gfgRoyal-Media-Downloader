@@ -3,8 +3,8 @@ import QtQuick.Controls
 
 // The round box on a list row's thumbnail that picks the row for actions on several at once. It
 // shows while the row is hovered or is the keyboard's current row, or anything is picked, and stays
-// filled while the row is picked. Put it inside the row's Thumb; it sits on the thumbnail's top-left
-// corner.
+// filled while the row is picked. Put it inside the row's Thumb; it sits on the card's top-left corner
+// (a song's square card, too).
 Item {
     id: mark
 
@@ -17,10 +17,15 @@ Item {
 
     anchors.left: parent.left
     anchors.top: parent.top
-    anchors.margins: 4
+    anchors.margins: Theme.spaceXs
     width: 18
     height: 18
-    visible: mark.shown || mark.checked
+    // Fades in and out with the row's hover, and grows a touch under the pointer.
+    opacity: mark.shown || mark.checked ? 1 : 0
+    visible: opacity > 0
+    scale: markHover.hovered ? Theme.iconHoverScale : 1
+    Behavior on opacity { NumberAnimation { duration: Theme.motionFast } }
+    Behavior on scale { NumberAnimation { duration: Theme.motionMedium; easing.type: Theme.easeSpring } }
     Accessible.role: Accessible.CheckBox
     Accessible.name: "Select " + mark.itemName
     Accessible.checked: mark.checked
@@ -31,7 +36,8 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: width / 2
-        color: mark.checked ? Theme.accentFill : Theme.mediaBadge
+        color: mark.checked ? (markHover.hovered ? Theme.accentHover : Theme.accentFill)
+            : markHover.hovered ? Qt.lighter(Theme.mediaBadge, 1.6) : Theme.mediaBadge
         border.width: 1.5
         border.color: Theme.mediaBadgeText
         Behavior on color { ColorAnimation { duration: Theme.motionFast } }
@@ -44,7 +50,7 @@ Item {
         size: Theme.iconXs
         color: Theme.mediaBadgeText
         Behavior on opacity { NumberAnimation { duration: Theme.motionFast } }
-        Behavior on scale { NumberAnimation { duration: Theme.motionMedium; easing.type: Easing.OutBack } }
+        Behavior on scale { NumberAnimation { duration: Theme.motionMedium; easing.type: Theme.easeSpring } }
     }
     // A passive handler for the tooltip, which leaves the row's own hover undisturbed.
     HoverHandler { id: markHover }

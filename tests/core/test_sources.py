@@ -2,7 +2,7 @@
 
 import pytest
 
-from gfgmd.core.sources import Source, as_link, canonical_url, single_video, source_from_url, video_link
+from gfgmd.core.sources import Source, as_link, canonical_url, is_mix, single_video, source_from_url, video_link
 
 VIDEO_ID = "jNQXAC9IVRw"
 
@@ -198,3 +198,10 @@ def test_a_plain_playlist_names_no_video():
 
 def test_a_video_link_with_a_broken_list_is_that_video():
     assert source_from_url(f"https://www.youtube.com/watch?v={VIDEO_ID}&list=") == Source("video", VIDEO_ID)
+
+
+def test_a_youtube_mix_is_told_from_lists_that_end() -> None:
+    assert is_mix(source_from_url("https://www.youtube.com/watch?v=aaaaaaaaaaa&list=RDaaaaaaaaaaa"))
+    for url in ("https://www.youtube.com/playlist?list=RDCLAK5uy_test", "https://www.youtube.com/playlist?list=PLtest123",
+                "https://www.youtube.com/watch?v=aaaaaaaaaaa"):
+        assert not is_mix(source_from_url(url))

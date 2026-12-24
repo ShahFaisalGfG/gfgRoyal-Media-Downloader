@@ -65,7 +65,7 @@ def test_the_download_buttons_preset_becomes_the_smart_mode_defaults():
     defaults = get_default_settings()
     built_in = {"downloads": {"preset": "video-best"}, "formats": {"container": "mp4", "codec_profile": "compatible"}}
     migrated = settings.merge_settings(defaults, settings.drop_invalid(settings.migrate(built_in), defaults))
-    assert migrated["downloads"]["kind"] == "video" and "preset" not in migrated["downloads"]
+    assert migrated["downloads"]["kind"] == "auto" and "preset" not in migrated["downloads"]  # then Auto (below)
     assert (migrated["formats"]["container"], migrated["formats"]["codec_profile"]) == ("mkv", "best")
     saved = {"downloads": {"preset": "user-7"},
              "presets": [{"id": "user-7", "label": "Mine", "kind": "audio", "audio_format": "opus"}]}
@@ -73,7 +73,19 @@ def test_the_download_buttons_preset_becomes_the_smart_mode_defaults():
     assert migrated["downloads"]["kind"] == "audio" and migrated["formats"]["audio_format"] == "opus"
     assert "presets" not in migrated
     gone = settings.migrate({"downloads": {"preset": "video-1080"}})
-    assert gone["downloads"]["kind"] == "video" and gone["formats"]["codec_profile"] == "balanced"
+    assert gone["downloads"]["kind"] == "auto" and gone["formats"]["codec_profile"] == "balanced"
+
+
+def test_save_as_moves_from_the_old_video_start_to_auto_once():
+    """The old switch started on Video, so a saved Video becomes Auto; Audio was chosen, so it stays.
+    After that, a Video chosen with Auto on offer stays Video."""
+    defaults = get_default_settings()
+    old_video = settings.migrate({"downloads": {"kind": "video"}})
+    assert old_video["downloads"] == {"kind": "auto", "save_as_auto": True}
+    assert settings.migrate({"downloads": {"kind": "audio"}})["downloads"]["kind"] == "audio"
+    chosen = settings.migrate({"downloads": {"kind": "video", "save_as_auto": True}})
+    assert chosen["downloads"]["kind"] == "video"
+    assert defaults["downloads"]["kind"] == "auto" and defaults["downloads"]["save_as_auto"] is True
 
 
 def test_audio_gets_its_own_save_in_the_file_choices():
@@ -83,7 +95,7 @@ def test_audio_gets_its_own_save_in_the_file_choices():
     assert "audio_embed_metadata" not in old["formats"]
     current = settings.migrate({"formats": {"embed_thumbnail": False, "audio_embed_cover": True}})
     assert current["formats"]["audio_embed_cover"] is True
-    assert settings.migrate({"downloads": {"kind": "video", "preset": "audio-mp3"}})["downloads"]["kind"] == "video"
+    assert settings.migrate({"downloads": {"kind": "audio", "preset": "video-best"}})["downloads"]["kind"] == "audio"
 
 
 def test_damaged_file_resets_once(isolated_data):

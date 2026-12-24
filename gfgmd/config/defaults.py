@@ -13,7 +13,7 @@ class AppInfo:
     APP_NAME = "gfgRoyal Media Downloader"
     # The name used where spaces get in the way: executables, release files, and mutexes.
     FILE_NAME = "gfgRoyal-Media-Downloader"
-    APP_VERSION = "1.0.0"
+    APP_VERSION = "1.0.1"
     APP_AUTHOR = "Shah Faisal"
     APP_DESCRIPTION = "Download and play videos, music, playlists, Shorts, and live streams from YouTube and other sites"
     CLI_NAME = "gfgmd"
@@ -23,6 +23,9 @@ class UpdateInfo:
     """Where updates come from, and the keys that sign them (scripts/sign_update.py)."""
 
     REPO_URL = "https://github.com/ShahFaisalGfG/gfgRoyal-Media-Downloader"
+    PRIVACY_URL = f"{REPO_URL}/blob/main/PRIVACY.md"
+    LICENSES_URL = f"{REPO_URL}/blob/main/THIRD_PARTY_NOTICES.md"
+    ISSUES_URL = f"{REPO_URL}/issues/new"
     # The public half of each release signing key, exactly as `openssl ec -pubout` prints it. The
     # release workflow refuses to sign with a key that is not listed here, and the app refuses an
     # update whose signature no listed key verifies. The private half lives in Doppler (project
@@ -180,6 +183,23 @@ class FormatDefaults:
     ]
 
 
+class GfgLockInfo:
+    """gfgLock, which keeps vaults: where the Vault tab downloads it from, and the key its releases are
+    signed with (gfgLock's own UpdateInfo.PUBLIC_KEYS; its update.json lists each file's SHA-256)."""
+
+    APP = "gfgLock"
+    REPO_URL = "https://github.com/ShahFaisalGfG/gfgLock"
+    # Vaults and the `gfglock vault` commands arrived in 3.2.2.
+    MIN_VERSION = "3.2.2"
+    PUBLIC_KEYS: tuple[str, ...] = (
+        """-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWS0lnkKLld14J3FV6CEax5JfeBap
+ytmtA7WdH052ZQuqMKUmPEcBn+GK67An11Ny+SJ32MKvMaB3X206A+ofVg==
+-----END PUBLIC KEY-----
+""",
+    )
+
+
 class DownloadDefaults:
     """Queue, speed, and retry defaults; 0 means Automatic where a knob offers it."""
 
@@ -190,6 +210,9 @@ class DownloadDefaults:
     # measures the user's own connection (Preferences > Downloads).
     AUTO_FRAGMENTS = 8
     MAX_FRAGMENTS = 16
+    # "Videos at once": how many of one list's videos may download side by side, set per download
+    # (see core/lanes.py); sites tolerate a few runs of the same list.
+    MAX_VIDEOS_AT_ONCE = 4
     RETRY_DELAY = 10
     MAX_RETRY_DELAY = 300
     # The folder under Videos (and under Music for audio) that downloads go to by default.
@@ -203,10 +226,13 @@ class DownloadDefaults:
         ("Playlist number - Title", "index-title"),
     ]
     FILENAME_STYLES = [code for _, code in FILENAME_OPTIONS]
-    # The Video | Audio switch beside the link box: which of the Smart Mode defaults a download uses.
+    # "Save as" beside the search box: Auto picks from each link (core/gallery.py kind_for); the
+    # others choose the Video defaults, the Audio defaults, or a post's pictures for every link.
     KIND_OPTIONS = [
+        ("Auto", "auto"),
         ("Video", "video"),
         ("Audio", "audio"),
+        ("Pictures", "photo"),
     ]
     KINDS = [code for _, code in KIND_OPTIONS]
     # A link to one video inside a playlist ("watch?v=...&list=..."): ask, or the remembered answer.
@@ -243,12 +269,13 @@ class ScheduleDefaults:
 
 
 class ToolDefaults:
-    """Where yt-dlp, FFmpeg, and Deno come from, and which yt-dlp releases to follow."""
+    """Where the download tools (yt-dlp, FFmpeg, Deno, gallery-dl, spotDL) come from, and which yt-dlp
+    releases to follow."""
 
     SOURCE_OPTIONS = [
-        ("Kept up to date by the app (recommended)", "managed"),
-        ("Programs already installed on this PC", "path"),
-        ("Programs I choose", "custom"),
+        ("Managed by the app", "managed"),
+        ("Installed on this PC", "path"),
+        ("Chosen by you", "custom"),
     ]
     SOURCES = [code for _, code in SOURCE_OPTIONS]
     CHANNEL_OPTIONS = [
@@ -267,10 +294,17 @@ def get_default_settings() -> Dict[str, Any]:
             "folder": "",
             # "" uses Music\gfgRoyal Media Downloader for audio downloads.
             "audio_folder": "",
+            # "" uses Pictures\gfgRoyal Media Downloader for pictures from posts.
+            "photo_folder": "",
+            # A post's pictures are saved along with its videos (gallery-dl), and picture-only posts too.
+            "save_photos": True,
             # Smart Mode: Download downloads at once with the Video or Audio defaults below ("formats");
-            # off, it opens Download options first. "kind" is the Video | Audio switch's choice.
+            # off, it opens Download options first. "kind" is the "Save as" choice (KIND_OPTIONS).
             "smart_mode": True,
-            "kind": "video",
+            "kind": "auto",
+            # Set once "kind" was carried over to Auto (utils/settings.py migrate), so a Video chosen
+            # later stays Video.
+            "save_as_auto": True,
             # A video inside a playlist: "ask", or the remembered "video" or "playlist".
             "playlist_links": "ask",
             # Download options' "Record from the start" for a live stream it has read (a download that
@@ -283,9 +317,17 @@ def get_default_settings() -> Dict[str, Any]:
             "retry_delay": DownloadDefaults.RETRY_DELAY,
             "filename_style": "title-quality",
             "keep_awake": True,
+            # Keep the PC responsive: the download tools leave one processor thread free, and their
+            # finishing steps (joining, converting, writing into the file) run one at a time.
+            "keep_responsive": True,
             # Finished and cancelled downloads leave the Downloads list when the app closes; the
             # Library keeps their files, and failed or unfinished downloads stay to be resumed.
             "clear_finished_on_exit": True,
+            # A gfgLock vault new downloads are sealed into (its id; "" keeps them in the folders above),
+            # its name for the screen, and its key's fingerprint, pinned when it was chosen.
+            "vault": "",
+            "vault_name": "",
+            "vault_pin": "",
         },
         "formats": {
             # The Smart Mode defaults and Download options' starting choices. Video:
@@ -315,6 +357,11 @@ def get_default_settings() -> Dict[str, Any]:
             "audio_embed_cover": True,
             "audio_embed_metadata": True,
             "audio_embed_chapters": True,
+            # One file per chapter of a video that has chapters, for videos and for songs (an album).
+            "split_chapters": False,
+            "audio_split_chapters": False,
+            # A part of a video is cut at the exact times (re-encoding it) instead of at keyframes.
+            "exact_cut": False,
             # SponsorBlock applies to video and audio alike.
             "sponsorblock": "off",
             "sponsorblock_categories": ["sponsor", "selfpromo", "interaction"],
@@ -343,6 +390,8 @@ def get_default_settings() -> Dict[str, Any]:
             "ytdlp_path": "",
             "ffmpeg_path": "",
             "deno_path": "",
+            "gallery_dl_path": "",
+            "spotdl_path": "",
         },
         "player": {
             "volume": 0.8,

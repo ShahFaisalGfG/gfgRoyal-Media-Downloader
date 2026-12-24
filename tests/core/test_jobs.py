@@ -3,6 +3,7 @@
 import json
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,7 +15,7 @@ from gfgmd.core.command import Auth, RunPaths
 from gfgmd.core.jobs import JobExecutor, JobSpec
 from gfgmd.core.options import DownloadOptions
 from gfgmd.core.runner import run_to_completion
-from gfgmd.core.sources import Source
+from gfgmd.core.sources import Source, source_from_url
 from gfgmd.core.tools import ToolSet
 
 TOOLS = ToolSet("FAKE-YT-DLP", "ffmpeg", "ffprobe", "deno")
@@ -29,6 +30,10 @@ def make_spec(tmp_path: Path, scenario: str, kind: str = "video", **changes) -> 
     return JobSpec(f"https://fake.test/{scenario}", source, options, paths, retry_delay=1, **changes)
 
 
+# A signed-in download goes the usual way from its first attempt (see JobExecutor._shortcuts).
+SIGNED_IN = Auth(cookies_file="cookies.txt")
+
+
 def fake_runner(prefix: list[str]):
     def run(command, on_line, stop):
         return run_to_completion(prefix + command[1:], on_line, stop)
@@ -39,6 +44,28 @@ def fake_runner(prefix: list[str]):
 def fixed_quality():
     with patch.object(naming, "video_quality", return_value=720):
         yield
+
+
+def test_a_video_split_into_chapters_saves_one_named_and_tagged_file_each(fake_ytdlp: list[str],
+                                                                          tmp_path: Path) -> None:
+    """The chapters land in a folder named after the video, numbered and titled; the whole file goes."""
+    spec = replace(make_spec(tmp_path, "chapters"), options=DownloadOptions(split_chapters=True))
+    seen: list[tuple[str, str]] = []
+    tagged: list[tuple[str, dict]] = []
+    with patch("gfgmd.core.jobs.retag", side_effect=lambda path, tags, *rest: tagged.append((path.name, tags)) or True):
+        result = JobExecutor(spec, lambda: TOOLS, on_file=lambda info, path: seen.append((info["title"], path.name)),
+                             runner=fake_runner(fake_ytdlp)).run()
+    root = spec.paths.root
+    assert result.state == "done" and len(result.files) == 3
+    assert sorted(path.name for path in (root / "Album Live").iterdir()) == [
+        "01 Intro (720p).mp4", "02 First Song (720p).mp4", "03 Encore_ Last_Song (720p).mp4"]
+    # The file name is made safe; the song's title and the tags keep the chapter's own words.
+    assert [title for title, _ in seen] == ["Intro", "First Song", "Encore: Last/Song"]
+    assert tagged[1] == ("02 First Song (720p).mp4", {"title": "First Song", "track": "2/3", "album": "Album Live"})
+    assert tagged[2][1]["title"] == "Encore: Last/Song"
+    # Neither the whole file nor the staging folder is left behind.
+    assert [path.name for path in root.iterdir() if not path.name.startswith(".")] == ["Album Live"]
+    assert not list(root.glob(".chapters-*"))
 
 
 def test_lines_posing_as_the_apps_are_ignored(fake_ytdlp: list[str], tmp_path: Path) -> None:
@@ -239,15 +266,102 @@ def test_success_renames_and_reports(fake_ytdlp: list[str], tmp_path: Path) -> N
 def test_network_failure_retries_with_backoff(fake_ytdlp: list[str], tmp_path: Path) -> None:
     """Retry a temporary failure after the backoff delay, then succeed."""
     waits: list[float] = []
-    executor = JobExecutor(make_spec(tmp_path, "flaky"), lambda: TOOLS, runner=fake_runner(fake_ytdlp))
+    executor = JobExecutor(make_spec(tmp_path, "flaky", auth=SIGNED_IN), lambda: TOOLS, runner=fake_runner(fake_ytdlp))
     result = executor.run(sleep=lambda seconds: waits.append(seconds) or False)
     assert result.state == "done" and result.attempts == 2
     assert waits == [1]
 
 
+def runs_of(fake_ytdlp: list[str]) -> list[list[str]]:
+    """The arguments of each yt-dlp run so far."""
+    state = Path(fake_ytdlp[fake_ytdlp.index("--fake-state") + 1])
+    return [json.loads(line) for line in (state / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+def known(scenario: str, **changes) -> dict:
+    """A video's details as read for Download options."""
+    return {"id": "aaaaaaaaaaa", "webpage_url": f"https://fake.test/{scenario}", "formats": [{"format_id": "137"}],
+            **changes}
+
+
+def test_a_download_starts_from_the_details_already_read(fake_ytdlp: list[str], tmp_path: Path) -> None:
+    """yt-dlp is given the details instead of the link; the file is gone afterwards (it can hold cookies)."""
+    spec = make_spec(tmp_path, "ok")
+    result = JobExecutor(spec, lambda: TOOLS, runner=fake_runner(fake_ytdlp), details=lambda: known("ok")).run()
+    runs = runs_of(fake_ytdlp)
+    assert result.state == "done" and result.attempts == 1 and len(runs) == 1
+    assert "--load-info-json" in runs[0] and "--" not in runs[0] and not spec.paths.details.exists()
+
+
+def test_failed_shortcuts_give_way_to_the_usual_way_at_once(fake_ytdlp: list[str], tmp_path: Path) -> None:
+    """Out-of-date details, then a refused quick client: neither waits, counts as a try, or shows an error."""
+    events: list = []
+    waits: list[float] = []
+    spec = make_spec(tmp_path, "shortcuts", max_attempts=1)
+    executor = JobExecutor(spec, lambda: TOOLS, runner=fake_runner(fake_ytdlp), on_event=events.append,
+                           details=lambda: known("shortcuts"))
+    result = executor.run(sleep=lambda seconds: waits.append(seconds) or False)
+    details, quick, usual = runs_of(fake_ytdlp)
+    assert result.state == "done" and result.attempts == 1 and waits == []
+    assert "--load-info-json" in details and "youtube:player_client=visionos" not in details
+    assert "youtube:player_client=visionos" in quick and quick[-1] == usual[-1] == spec.url
+    assert "--extractor-args" not in usual
+    assert [event.kind for event in events if "not a bot" in event.text] == ["warning", "warning"]
+    assert not any(kind == "state" for kind, _ in executor.take_updates())
+
+
+def test_an_error_the_usual_way_cannot_fix_is_reported_from_a_shortcut(fake_ytdlp: list[str], tmp_path: Path) -> None:
+    """A full disk stops the download on its first attempt, shortcut or not."""
+    events: list = []
+    result = JobExecutor(make_spec(tmp_path, "disk"), lambda: TOOLS, runner=fake_runner(fake_ytdlp),
+                         on_event=events.append, details=lambda: known("disk")).run(sleep=lambda seconds: False)
+    assert result.state == "disk_full" and len(runs_of(fake_ytdlp)) == 1
+    assert "error" in [event.kind for event in events]
+
+
+def test_details_a_download_cannot_start_from_are_left_out(fake_ytdlp: list[str], tmp_path: Path) -> None:
+    """A live video's or a list's details are read anew; a copy-protected video ends the download."""
+    from gfgmd.core.analyze import AnalyzeError
+    from gfgmd.core.errors import CATEGORIES, Failure
+    for number, info in enumerate((None, known("ok", is_live=True), known("ok", _type="playlist"), known("ok", formats=[]))):
+        spec = make_spec(tmp_path / str(number), "ok", auth=SIGNED_IN)
+        JobExecutor(spec, lambda: TOOLS, runner=fake_runner(fake_ytdlp), details=lambda found=info: found).run()
+    assert all("--load-info-json" not in run for run in runs_of(fake_ytdlp))
+
+    def protected():
+        raise AnalyzeError(Failure(CATEGORIES["drm"], "copy-protected"))
+    before = len(runs_of(fake_ytdlp))
+    result = JobExecutor(make_spec(tmp_path, "ok"), lambda: TOOLS, runner=fake_runner(fake_ytdlp), details=protected).run()
+    assert result.state == "failed" and result.failure is not None and result.failure.category.key == "drm"
+    assert len(runs_of(fake_ytdlp)) == before
+
+
+def test_a_refused_plain_file_gives_way_to_streams_in_pieces(fake_ytdlp: list[str], tmp_path: Path) -> None:
+    """The next try prefers the streams in pieces, staged in a folder of their own."""
+    result = JobExecutor(make_spec(tmp_path, "refused", auth=SIGNED_IN), lambda: TOOLS,
+                         runner=fake_runner(fake_ytdlp)).run(sleep=lambda seconds: False)
+    first, second = runs_of(fake_ytdlp)
+    assert result.state == "done" and result.attempts == 2
+    assert "lang,res,proto:https,vcodec:h264,acodec:aac" in first and "lang,res,proto:m3u8,vcodec:h264,acodec:aac" in second
+    staged = [next(arg for arg in run if arg.startswith("temp:")) for run in (first, second)]
+    assert staged[0].endswith(".incomplete") and Path(staged[1][5:]).name == "pieces"
+
+
+def test_a_server_that_never_answers_gives_way_at_once(fake_ytdlp: list[str], tmp_path: Path) -> None:
+    """The quick client's server doesn't answer: the usual way takes other streams right away, not after
+    the 90 seconds a stalled download is given."""
+    waits: list[float] = []
+    started = time.monotonic()
+    result = JobExecutor(make_spec(tmp_path, "unanswered"), lambda: TOOLS,
+                         runner=fake_runner(fake_ytdlp)).run(sleep=lambda seconds: waits.append(seconds) or False)
+    quick, usual = runs_of(fake_ytdlp)
+    assert result.state == "done" and result.attempts == 1 and waits == [] and time.monotonic() - started < 30
+    assert "youtube:player_client=visionos" in quick and "lang,res,proto:m3u8,vcodec:h264,acodec:aac" in usual
+
+
 def test_attempt_limit(fake_ytdlp: list[str], tmp_path: Path) -> None:
     """Give up after max_attempts temporary failures."""
-    spec = make_spec(tmp_path, "flaky", max_attempts=1)
+    spec = make_spec(tmp_path, "flaky", max_attempts=1, auth=SIGNED_IN)
     result = JobExecutor(spec, lambda: TOOLS, runner=fake_runner(fake_ytdlp)).run(sleep=lambda s: False)
     assert result.state == "failed" and result.attempts == 1
     assert result.failure is not None and result.failure.category.key == "network"
@@ -309,7 +423,7 @@ def test_stop_during_download(fake_ytdlp: list[str], tmp_path: Path) -> None:
 
 def test_stop_during_retry_wait(fake_ytdlp: list[str], tmp_path: Path) -> None:
     """Stop cuts the wait between attempts short."""
-    executor = JobExecutor(make_spec(tmp_path, "flaky"), lambda: TOOLS, runner=fake_runner(fake_ytdlp))
+    executor = JobExecutor(make_spec(tmp_path, "flaky", auth=SIGNED_IN), lambda: TOOLS, runner=fake_runner(fake_ytdlp))
 
     def wait(seconds: float) -> bool:
         executor.stop()
@@ -408,3 +522,11 @@ def test_an_empty_list_says_so() -> None:
     from gfgmd.core.jobs import JobResult
     assert JobResult("done").message == "There was nothing to download: the list is empty"
     assert JobResult("done", archived=2).message == "All 2 were downloaded before"
+
+
+def test_a_mix_downloads_its_first_videos_unless_some_were_picked(tmp_path: Path) -> None:
+    mix = source_from_url("https://www.youtube.com/playlist?list=RDaaaaaaaaaaa")
+    paths = make_spec(tmp_path, "x").paths
+    assert JobSpec("u", mix, DownloadOptions(), paths).options.items == "1:50"
+    assert JobSpec("u", mix, DownloadOptions(items="3,7"), paths).options.items == "3,7"
+    assert JobSpec("u", source_from_url("https://www.youtube.com/playlist?list=PLtest123"), DownloadOptions(), paths).options.items == ""

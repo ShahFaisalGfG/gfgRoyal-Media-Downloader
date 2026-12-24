@@ -3,6 +3,8 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
+import "MediaKind.js" as MediaKind
+
 // One download in the queue: thumbnail, title, where it stands, and its buttons. Status is always
 // spelled out in text with an icon, never by color alone; a failure that the user can fix offers
 // its fix as a button (sign in, update the tools, choose another folder). A playlist's button shows
@@ -36,10 +38,13 @@ Rectangle {
     required property bool canPause
     required property bool canResume
     required property bool canRetry
+    required property bool canFirst
     required property int entryCount
     required property bool expanded
     required property string lastFile
     required property string format
+    required property var facts
+    required property string duration
     property bool current: false
     property bool selected: false
     // Some download is picked, so every row shows its mark.
@@ -74,19 +79,25 @@ Rectangle {
         : job.action === "update_tools" || job.action === "repair_tools" ? "Update tools"
         : job.action === "choose_folder" ? "Choose folder" : ""
 
-    implicitHeight: 76
-    radius: Theme.radius
-    color: job.selected ? Theme.accentSoft : hover.hovered || job.current ? Theme.surfaceHover : "transparent"
-    border.width: job._focused ? 2 : 0
-    border.color: Theme.focusRing
+    implicitHeight: Math.max(Theme.rowJob, texts.implicitHeight + 2 * Theme.spaceSm)
+    color: "transparent"
 
     Accessible.role: Accessible.ListItem
-    Accessible.name: job.title + ", " + (job.kind === "audio" ? "audio" : "video") + ", " + job.statusText
+    Accessible.name: job.title + ", " + MediaKind.noun(job.kind) + ", " + job.statusText
         + (job.detail ? ", " + job.detail : "")
     Accessible.selectable: true
     Accessible.selected: job.selected
 
     HoverHandler { id: hover }
+
+    RowBackground {
+        anchors.fill: parent
+        z: -2
+        hovered: hover.hovered
+        focused: job._focused
+        selected: job.selected
+        card: true
+    }
 
     RowLayout {
         anchors.fill: parent
@@ -95,11 +106,16 @@ Rectangle {
         spacing: Theme.spaceMd
 
         Thumb {
-            Layout.preferredWidth: 96
-            Layout.preferredHeight: 54
+            Layout.preferredWidth: Theme.thumbLargeWidth
+            Layout.preferredHeight: Theme.thumbLargeHeight
             source: job.thumbnail
             kind: job.kind
-            label: job.format
+            duration: job.duration
+            // A playlist, channel, or several links: a stack, with its count.
+            stack: job.entryCount > 0
+            count: job.entryCount
+            playable: job.jobState === "done" && job.lastFile.length > 0
+            onPlayRequested: job.entryCount > 0 ? job.playAllRequested(job.jobId) : playerController.play(job.lastFile)
 
             SelectMark {
                 checked: job.selected
@@ -110,7 +126,9 @@ Rectangle {
         }
 
         ColumnLayout {
+            id: texts
             Layout.fillWidth: true
+            Layout.alignment: Qt.AlignVCenter
             spacing: 3
 
             Text {
@@ -121,6 +139,8 @@ Rectangle {
                 font.pixelSize: Theme.fontBody
                 font.weight: Font.DemiBold
                 color: Theme.text
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
                 elide: Text.ElideRight
                 ToolTip.visible: titleHover.hovered && truncated
                 ToolTip.text: job.title
@@ -139,16 +159,23 @@ Rectangle {
                 Text {
                     textFormat: Text.PlainText
                     text: job.statusText
-                    font.family: Theme.fontFamily
+                    font.family: Theme.fontFamilySmall
                     font.pixelSize: Theme.fontCaption
                     font.weight: Font.DemiBold
                     color: job._tone
                 }
+                // A finished file's facts; its message ("1 video saved") would only repeat them.
+                FactsRow {
+                    Layout.leftMargin: Theme.spaceXs
+                    visible: job.facts.length > 0
+                    facts: job.facts
+                }
                 Text {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
+                    visible: job.facts.length === 0
                     text: [job.itemText, job.detail].filter(part => part.length > 0).join("  ·  ")
-                    font.family: Theme.fontFamily
+                    font.family: Theme.fontFamilySmall
                     font.pixelSize: Theme.fontCaption
                     color: job.jobState === "failed" ? Theme.danger : Theme.textMuted
                     elide: Text.ElideRight
@@ -158,10 +185,12 @@ Rectangle {
                     HoverHandler { id: detailHover }
                 }
             }
+            // Keeps its room while hidden, so the text above doesn't move when a download starts or ends.
             ProgressBar {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 4
-                visible: job._running
+                opacity: job._running ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Theme.motionMedium } }
                 from: 0
                 to: 1
                 value: Math.max(0, job.progress)
@@ -180,10 +209,19 @@ Rectangle {
             visible: job.entryCount > 0
             kind: "ghost"
             compact: true
-            text: job.entryCount + (job.kind === "audio" ? " songs" : " videos")
+            text: MediaKind.count(job.entryCount, job.kind)
             iconName: job.expanded ? "chevronDown" : "chevronRight"
             Accessible.name: (job.expanded ? "Hide the " : "Show the ") + text
             onClicked: job.expandToggled(job.jobId, !job.expanded)
+        }
+        // In the same order as a playlist video's buttons (EntryItem): Download first, then Pause or Resume.
+        AppButton {
+            visible: job.canFirst
+            kind: "ghost"
+            compact: true
+            iconName: "up"
+            toolTipText: "Download first"
+            onClicked: queueController.downloadFirst(job.jobId)
         }
         AppButton {
             visible: job.canPause
@@ -202,14 +240,6 @@ Rectangle {
             onClicked: queueController.resume(job.jobId)
         }
         AppButton {
-            visible: job.jobState === "done" && job.lastFile.length > 0
-            kind: "ghost"
-            compact: true
-            iconName: "play"
-            toolTipText: "Play what this download saved"
-            onClicked: job.entryCount > 0 ? job.playAllRequested(job.jobId) : playerController.play(job.lastFile)
-        }
-        AppButton {
             visible: job.canRetry && job.jobState !== "done"
             kind: "ghost"
             compact: true
@@ -221,7 +251,7 @@ Rectangle {
             kind: "ghost"
             compact: true
             iconName: "more"
-            toolTipText: "More actions for this download"
+            toolTipText: "More actions"
             onClicked: job.menuRequested(job.jobId)
         }
     }
@@ -235,6 +265,11 @@ Rectangle {
             if (mouse.button === Qt.RightButton) job.menuRequested(job.jobId)
             else if (mouse.modifiers & Qt.ControlModifier) job.selectToggled(job.jobId, job.index)
             else if (mouse.modifiers & Qt.ShiftModifier) job.rangeRequested(job.index)
+        }
+        // What it saved plays on a double-click, as on its thumbnail's Play.
+        onDoubleClicked: function (mouse) {
+            if (mouse.button === Qt.LeftButton && job.jobState === "done" && job.lastFile.length > 0)
+                job.entryCount > 0 ? job.playAllRequested(job.jobId) : playerController.play(job.lastFile)
         }
     }
 }

@@ -1,0 +1,266 @@
+[
+ {
+  "text": "[youtube] abc: Private video. Sign in if you've been granted access to this video",
+  "signed_in": true,
+  "single": false,
+  "key": "private",
+  "policy": "SKIP",
+  "action": ""
+ },
+ {
+  "text": "[youtube] abc: Video unavailable. This video has been removed by the uploader",
+  "signed_in": true,
+  "single": false,
+  "key": "removed",
+  "policy": "SKIP",
+  "action": ""
+ },
+ {
+  "text": "[youtube] abc: Sign in to confirm your age. This video may be inappropriate",
+  "signed_in": true,
+  "single": false,
+  "key": "auth_required",
+  "policy": "STOP",
+  "action": "signin"
+ },
+ {
+  "text": "[youtube] abc: Sign in to confirm you're not a bot. Use --cookies-from-browser",
+  "signed_in": true,
+  "single": false,
+  "key": "bot_check",
+  "policy": "UPDATE",
+  "action": "signin"
+ },
+ {
+  "text": "[youtube] abc: The provided YouTube account cookies are no longer valid",
+  "signed_in": true,
+  "single": false,
+  "key": "cookies_stale",
+  "policy": "STOP",
+  "action": "signin"
+ },
+ {
+  "text": "[youtube] abc: This video is available to this channel's members on level: Tier",
+  "signed_in": true,
+  "single": false,
+  "key": "auth_required",
+  "policy": "STOP",
+  "action": "signin"
+ },
+ {
+  "text": "[youtube] abc: The uploader has not made this video available in your country",
+  "signed_in": true,
+  "single": false,
+  "key": "geo",
+  "policy": "SKIP",
+  "action": ""
+ },
+ {
+  "text": "[generic] abc: This video is DRM protected",
+  "signed_in": true,
+  "single": false,
+  "key": "drm",
+  "policy": "SKIP",
+  "action": ""
+ },
+ {
+  "text": "[youtube] abc: Requested format is not available. Use --list-formats",
+  "signed_in": true,
+  "single": false,
+  "key": "format",
+  "policy": "SKIP",
+  "action": ""
+ },
+ {
+  "text": "Unsupported URL: https://example.com/",
+  "signed_in": true,
+  "single": false,
+  "key": "unsupported",
+  "policy": "STOP",
+  "action": ""
+ },
+ {
+  "text": "unable to download video data: HTTP Error 429: Too Many Requests",
+  "signed_in": true,
+  "single": false,
+  "key": "rate_limited",
+  "policy": "RETRY",
+  "action": ""
+ },
+ {
+  "text": "unable to download video data: HTTP Error 403: Forbidden",
+  "signed_in": true,
+  "single": false,
+  "key": "bot_check",
+  "policy": "UPDATE",
+  "action": "signin"
+ },
+ {
+  "text": "unable to write data: [Errno 28] No space left on device",
+  "signed_in": true,
+  "single": false,
+  "key": "disk_full",
+  "policy": "PAUSE_QUEUE",
+  "action": "choose_folder"
+ },
+ {
+  "text": "[WinError 5] Access is denied: 'C:\\Videos\\x.part'",
+  "signed_in": true,
+  "single": false,
+  "key": "access_denied",
+  "policy": "STOP",
+  "action": "choose_folder"
+ },
+ {
+  "text": "[WinError 32] The process cannot access the file because it is being used by another process",
+  "signed_in": true,
+  "single": false,
+  "key": "file_locked",
+  "policy": "RETRY",
+  "action": ""
+ },
+ {
+  "text": "[youtube] abc: Unable to extract initial player response; please report this issue",
+  "signed_in": true,
+  "single": false,
+  "key": "extractor_broken",
+  "policy": "UPDATE",
+  "action": "update_tools"
+ },
+ {
+  "text": "Postprocessing: Conversion failed!",
+  "signed_in": true,
+  "single": false,
+  "key": "postprocess",
+  "policy": "RETRY",
+  "action": ""
+ },
+ {
+  "text": "[youtube] abc: Unable to download webpage: <urlopen error [Errno 11001] getaddrinfo failed>",
+  "signed_in": true,
+  "single": false,
+  "key": "network",
+  "policy": "RETRY",
+  "action": ""
+ },
+ {
+  "text": "[youtube] abc: This live event will begin in 3 hours.",
+  "signed_in": true,
+  "single": false,
+  "key": "upcoming",
+  "policy": "STOP",
+  "action": ""
+ },
+ {
+  "text": "ffmpeg not found. Please install or provide the path",
+  "signed_in": true,
+  "single": false,
+  "key": "tools",
+  "policy": "STOP",
+  "action": "repair_tools"
+ },
+ {
+  "text": "something nobody has seen before",
+  "signed_in": true,
+  "single": false,
+  "key": "unknown",
+  "policy": "RETRY",
+  "action": "update_tools"
+ },
+ {
+  "text": "[dailymotion] x5kesuj: No video formats found!; please report this issue on https://github.com",
+  "signed_in": true,
+  "single": false,
+  "key": "no_formats",
+  "policy": "SKIP",
+  "action": ""
+ },
+ {
+  "text": "[youtube:tab] @jawed: This channel does not have a shorts tab",
+  "signed_in": true,
+  "single": false,
+  "key": "empty_tab",
+  "policy": "SKIP",
+  "action": ""
+ },
+ {
+  "text": "[youtube] jfKfPfyJRdk: This live stream recording is not available.",
+  "signed_in": true,
+  "single": false,
+  "key": "removed",
+  "policy": "SKIP",
+  "action": ""
+ },
+ {
+  "text": "ERROR: [youtube:tab] PLx: YouTube said: The playlist does not exist.",
+  "signed_in": false,
+  "single": false,
+  "key": "private_signin",
+  "policy": "STOP",
+  "action": "signin"
+ },
+ {
+  "text": "ERROR: [youtube:tab] PLx: YouTube said: The playlist does not exist.",
+  "signed_in": true,
+  "single": false,
+  "key": "removed",
+  "policy": "SKIP",
+  "action": ""
+ },
+ {
+  "text": "ERROR: [youtube] abc: Private video. Sign in if you've been granted access",
+  "signed_in": false,
+  "single": true,
+  "key": "private_signin",
+  "policy": "STOP",
+  "action": "signin"
+ },
+ {
+  "text": "ERROR: [youtube] abc: Private video. Sign in if you've been granted access",
+  "signed_in": false,
+  "single": false,
+  "key": "private",
+  "policy": "SKIP",
+  "action": ""
+ },
+ {
+  "text": "ERROR: [youtube] abc: Private video. Sign in if you've been granted access",
+  "signed_in": true,
+  "single": true,
+  "key": "private",
+  "policy": "SKIP",
+  "action": ""
+ },
+ {
+  "text": "ERROR: [Instagram] Cabc: There is no video in this post",
+  "signed_in": false,
+  "single": true,
+  "key": "no_video",
+  "policy": "SKIP",
+  "action": ""
+ },
+ {
+  "text": "ERROR: [twitter] 123: No video could be found in this tweet",
+  "signed_in": true,
+  "single": true,
+  "key": "no_video",
+  "policy": "SKIP",
+  "action": ""
+ },
+ {
+  "text": "ERROR: [TikTok] 1: Unable to download webpage: curl: (35) BoringSSL SSL_connect: Connection closed abruptly; please report this issue",
+  "signed_in": true,
+  "single": false,
+  "key": "network",
+  "policy": "RETRY",
+  "action": ""
+ },
+ {
+  "text": "ERROR: [youtube] x: n challenge solving failed",
+  "signed_in": true,
+  "single": false,
+  "key": "tools",
+  "policy": "STOP",
+  "action": "repair_tools"
+ }
+]

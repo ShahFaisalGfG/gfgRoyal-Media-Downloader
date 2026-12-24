@@ -57,6 +57,21 @@ class EntryModel(DictListModel):
         self.append([self._row(entry) for entry in new if not text or text in entry.title.casefold()])
         self.selectionChanged.emit()
 
+    def refresh(self, entries: Iterable[Entry]) -> None:
+        """Show what was learned about entries already listed (their own titles, lengths, thumbnails)."""
+        known = {entry.id: entry for entry in entries if entry.id in self._checked}
+        if not known:
+            return
+        self._entries = [known.get(entry.id, entry) for entry in self._entries]
+        if self._filter:
+            self._show()  # a new title may match the filter, or stop matching it
+            return
+        for entry in known.values():
+            row = self._row(entry)
+            self.update(entry.id, {"title": row["title"], "durationText": row["durationText"],
+                                   "thumbnail": row["thumbnail"]})
+        self.selectionChanged.emit()  # the chosen videos' total length
+
     def set_archived(self, archived: set[str]) -> None:
         """Mark entries already downloaded with the chosen format."""
         self._archived = archived

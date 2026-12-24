@@ -37,7 +37,7 @@ ColumnLayout {
         AppButton {
             kind: "ghost"
             text: "New only"
-            toolTipText: "Check only videos you haven't downloaded with these choices"
+            toolTipText: "Not downloaded yet"
             onClicked: list.model.checkNew()
         }
     }
@@ -47,7 +47,7 @@ ColumnLayout {
         Text {
             textFormat: Text.PlainText
             text: "Numbers"
-            font.family: Theme.fontFamily
+            font.family: Theme.fontFamilySmall
             font.pixelSize: Theme.fontCaption
             color: Theme.textMuted
         }
@@ -92,7 +92,7 @@ ColumnLayout {
             textFormat: Text.PlainText
             text: list.model.selectedCount + " of " + list.model.totalCount + " chosen"
                 + (list.model.selectedDuration ? "  ·  " + list.model.selectedDuration : "")
-            font.family: Theme.fontFamily
+            font.family: Theme.fontFamilySmall
             font.pixelSize: Theme.fontCaption
             font.weight: Font.DemiBold
             color: Theme.text
@@ -111,7 +111,7 @@ ColumnLayout {
         reuseItems: true
         cacheBuffer: 400
         boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+        ScrollBar.vertical: AppScrollBar {}
         // One Tab stop: Up and Down move between videos, Page Up and Page Down by a page, Home and End
         // to the ends, and Space checks or clears the current one.
         keyNavigationEnabled: true
@@ -143,12 +143,10 @@ ColumnLayout {
             required property bool archived
             required property bool unavailable
 
-            width: view.width
+            // Room on the right for the scroll bar, which would otherwise cover each row's length.
+            width: view.width - Theme.scrollLane
             height: view.rowHeight
-            color: entryHover.hovered || ListView.isCurrentItem ? Theme.surfaceHover : "transparent"
-            radius: Theme.radius
-            border.width: ListView.isCurrentItem && view.activeFocus ? 2 : 0
-            border.color: Theme.focusRing
+            color: "transparent"
             // The row is the check box for screen readers; the box drawn inside it is skipped.
             Accessible.role: Accessible.CheckBox
             Accessible.name: entry.title
@@ -159,6 +157,12 @@ ColumnLayout {
             Accessible.onPressAction: list.model.toggle(entry.index)
             Accessible.onToggleAction: list.model.toggle(entry.index)
             HoverHandler { id: entryHover }
+
+            RowBackground {
+                anchors.fill: parent
+                hovered: entryHover.hovered
+                focused: entry.ListView.isCurrentItem && view.activeFocus
+            }
 
             RowLayout {
                 anchors.fill: parent
@@ -175,7 +179,7 @@ ColumnLayout {
                     textFormat: Text.PlainText
                     Layout.preferredWidth: 40
                     text: entry.position
-                    font.family: Theme.fontFamily
+                    font.family: Theme.fontFamilySmall
                     font.pixelSize: Theme.fontCaption
                     color: Theme.textMuted
                     horizontalAlignment: Text.AlignRight
@@ -194,7 +198,7 @@ ColumnLayout {
                 Text {
                     textFormat: Text.PlainText
                     text: entry.durationText
-                    font.family: Theme.fontFamily
+                    font.family: Theme.fontFamilySmall
                     font.pixelSize: Theme.fontCaption
                     color: Theme.textMuted
                 }

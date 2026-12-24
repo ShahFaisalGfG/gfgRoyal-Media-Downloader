@@ -27,7 +27,7 @@ T.ToolTip {
     bottomPadding: 6
     leftPadding: 9
     rightPadding: 9
-    font.family: Theme.fontFamily
+    font.family: Theme.fontFamilySmall
     font.pixelSize: Theme.fontCaption
 
     closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutsideParent | T.Popup.CloseOnReleaseOutsideParent

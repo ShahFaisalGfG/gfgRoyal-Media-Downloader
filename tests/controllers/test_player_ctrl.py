@@ -219,3 +219,74 @@ def test_release_files_closes_the_video_and_the_song_playing(player, tmp_path):
     assert not player.hasAudio and player.queue.count == 0
     player.closeVideo()  # the window's own close afterwards changes nothing
     assert changes == [""]
+
+
+def test_pictures_open_in_the_photo_viewer_with_their_neighbours(player, tmp_path):
+    """A picture opens the viewer with the list's other pictures; videos and songs keep out of it."""
+    first, clip, second, animated = files(tmp_path, "a.jpg", "clip.mp4", "b.png", "c.gif")
+    requests = []
+    player.photoRequested.connect(lambda: requests.append("photo"))
+    player.videoRequested.connect(lambda: requests.append("video"))
+    player.playFrom(second, [first, clip, second, animated])
+    assert requests == ["photo"] and player.photoPath == second
+    assert (player.photoIndex, player.photoCount) == (1, 3) and not player.photoAnimated
+    assert player.photoUrls[0].startswith("file:///") and player.photoTitle == "b"
+    player.stepPhoto(1, False)
+    assert player.photoPath == animated and player.photoAnimated
+    player.stepPhoto(1, False)  # the last picture: Next stops there, the slideshow goes round
+    assert player.photoPath == animated
+    player.stepPhoto(1, True)
+    assert player.photoPath == first
+    player.showPhoto(2)
+    assert player.photoPath == animated and player.photoHistoryId == 0
+    # A video's Previous and Next leave the pictures out.
+    player.playFrom(clip, [first, clip, second])
+    assert requests == ["photo", "video"] and not player.hasNextVideo
+
+
+def test_release_files_moves_the_viewer_on_or_closes_it(player, tmp_path):
+    first, second, third = files(tmp_path, "a.jpg", "b.jpg", "c.jpg")
+    player.viewPhotos([first, second, third], 1)
+    player.release_files([second.upper()])
+    assert player.photoPath == third and player.photoCount == 2
+    player.release_files([third])
+    assert player.photoPath == first and player.photoCount == 1
+    player.release_files([first])
+    assert player.photoPath == "" and player.photoCount == 0
+    player.closePhoto()  # the window's own close afterwards changes nothing
+    assert player.photoIndex == -1
+
+def test_volume_and_speed_keys_step_and_stop_at_the_ends(player):
+    """Up and Down, and [ and ], in both players: steps that stop at the ends; turning up unmutes."""
+    player.setVolume(0.98)
+    player.setMuted(True)
+    player.nudgeVolume(-0.05)
+    assert player.volume == pytest.approx(0.93) and player.muted  # turning down leaves it muted
+    player.nudgeVolume(0.05)
+    player.nudgeVolume(0.05)
+    assert player.volume == 1.0 and not player.muted
+    player.setSpeed(1.75)
+    player.stepSpeed(1)
+    player.stepSpeed(1)
+    assert player.speed == 2.0
+    player.stepSpeed(-3)
+    assert player.speed == 1.25
+
+
+def test_both_players_read_their_keys_from_one_map(qapp):
+    """PlayerKeys.js: the video window and the audio bar share each key's action."""
+    from PySide6.QtCore import QUrl
+    from PySide6.QtQml import QQmlComponent, QQmlEngine
+    keys = Path(__file__).parents[2] / "gfgmd" / "qml" / "components" / "PlayerKeys.js"
+    engine = QQmlEngine()
+    component = QQmlComponent(engine)
+    component.setData(("import QtQuick\nimport \"" + QUrl.fromLocalFile(str(keys)).toString() + "\" as PlayerKeys\n"
+                       "QtObject { property var actions: [Qt.Key_Space, Qt.Key_J, Qt.Key_Right, Qt.Key_Up, Qt.Key_M, "
+                       "Qt.Key_BracketRight, Qt.Key_N, Qt.Key_MediaPrevious, Qt.Key_S, Qt.Key_R, Qt.Key_Q]"
+                       ".map(PlayerKeys.action); property int back: PlayerKeys.seekStep(\"back10\") }").encode(),
+                      QUrl.fromLocalFile(str(keys.parent / "test.qml")))
+    made = component.create()
+    assert made is not None, component.errorString()
+    assert made.property("actions").toVariant() == ["toggle", "back10", "forward5", "louder", "mute", "faster", "next",
+                                        "previous", "shuffle", "repeat", ""]
+    assert made.property("back") == -10000

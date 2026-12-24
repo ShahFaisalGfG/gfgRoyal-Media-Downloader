@@ -1,0 +1,71 @@
+# gfgRoyal Media Downloader v1.0.1 - Release Notes
+
+**Released:** December 2026 · **Status:** Stable · **Platform:** Windows 10 version 1809 or later (64-bit); the `gfgmd` command line also runs on Linux
+
+---
+
+v1.0.1 adds a Windows 11 look, search, parts of videos and one file per chapter, pictures from posts and picture sites with a built-in photo viewer, and Spotify playlists, albums, and songs. The in-app updater offers it to v1.0.0; your library, settings, and sign-ins stay.
+
+---
+
+## New
+
+- **A Windows 11 look.** The pages move to a navigation pane on the left that folds to its icons in a narrow window, with **Smart Mode** and **Settings** at its foot. On Windows 11 the window shows Mica, and has Windows' own shadow, rounded corners, snapping, and Snap Layouts on its Maximize button. Controls, corners, and text follow Windows 11's sizes.
+- **Paste link and a search box.** **Paste link** downloads the link you copied; the round search box beside it searches YouTube (**Ctrl+K**), and still takes a typed or dropped link.
+- **Save as: Auto, Video, Audio, or Pictures.** **Auto**, the new default, picks from each link: video sites give video, YouTube Music and Spotify give audio, and picture sites and posts give pictures. The other choices apply to every link.
+- **Vault.** A new tab saves your downloads into a gfgLock vault: an encrypted space with its own password that opens as a drive in File Explorer when unlocked. Without gfgLock, **Download** gets the one matching this copy of the app (installer for your account, installer for every account, or portable), checks its signature, and installs it; one Windows prompt appears only for an all-users install. **Create vault** opens gfgLock to make a vault that takes downloads while it is locked and to save its recovery key; gfgLock's sealed vaults, which take nothing without their password, aren't listed. Click **Use for downloads** on a vault's card and type its password once, and each finished download (with its subtitles and lyrics) is sealed into it, even while it is locked, and kept out of the Library. Until sealed, vault downloads stay in a private folder of this app, never in your Videos or Music folders. **Unlock** and **Lock** work from the Vault tab: the password goes to gfgLock, which opens the vault as a drive without showing its window, and isn't kept.
+
+- **Search.** Type words in the search box and **Search** finds them on YouTube, or YouTube Music's songs with Audio chosen. Results show with their thumbnails, channels, lengths, and views; download one, or tick several and **Download selected**. `gfgmd search WORDS` lists them with their links (`--music`, `--limit`, `--json`).
+- **Part of a video.** **Advanced** in Download options for one video offers **Part**: From and To times, or one of the video's chapters. The file name carries the times, so several parts sit side by side. **Exact cut** converts the part to the exact times (slower); Preferences > Downloads holds its default. A video's part converts on the graphics card when the PC has one that can (NVIDIA NVENC, AMD AMF, or Intel Quick Sync, down to an Intel HD Graphics 530), about five times faster with the processor almost idle; the app tests for it once, and uses the processor otherwise. `gfgmd` takes `--section START-END` and `--exact-cut`.
+- **One file per chapter.** **Chapters** saves a chaptered video as one numbered file per chapter in a folder named after it, tagged with each chapter's title, its place, and the video's title as the album. An album video becomes its songs, each with its cover and lyrics. Preferences > Video and Audio hold its defaults; `gfgmd` takes `--split-chapters`.
+- **Pictures.** A video download of an Instagram, X, Reddit, Pinterest, TikTok, Facebook, Tumblr, or Bluesky post saves its pictures too, and a post with pictures only saves them instead of failing. Links to pixiv, DeviantArt, Imgur, ArtStation, and Flickr, and direct links to pictures, save their pictures. They go to `Pictures\gfgRoyal Media Downloader`: one picture straight in, several in a folder named after the post. Download options preview a link's pictures, and **Save the pictures in posts** (Preferences > Downloads) or `gfgmd --no-photos` turns the pictures off for posts.
+- **Photo viewer.** **View** on a picture opens it in its own window: fit, zoom with the wheel or + and -, drag to move, turn the view, slideshow, filmstrip, fullscreen, and Recycle Bin. GIFs and animated WebP pictures play.
+- **Pictures in the Library.** Pictures show themselves as thumbnails, the **Pictures** tab lists them alone, and a post's pictures group in one row.
+- **Spotify.** A Spotify playlist, album, or song link downloads each song from YouTube as audio with your Audio defaults. Songs are matched on their title, artists, and length (never more than 15 seconds off, and remixes, live versions, and covers lose out unless Spotify names them), saved as "Artist - Title" in a folder named after the list, and tagged with Spotify's title, artists, album, track number, and cover. Download options list the songs to pick from. A song with no good match is listed as skipped, by name.
+- **Videos at once.** A playlist or channel can download up to four of its videos side by side. Choose it in Download options when you add the list, or later in the list's ⋯ menu in Downloads, where it takes effect at once. It belongs to that download alone, and **Downloads at once** in Preferences still counts the list as one download. `gfgmd` takes `--videos-at-once N`.
+- **Titles for lists named by link only.** Some sites list a playlist's videos by link alone (Dailymotion, for one). Each video's title, length, and thumbnail are now read in the background, a few at a time, in Download options and in Downloads, and the list shows its first video's picture and its uploader.
+- **Two more download tools.** gallery-dl (from Codeberg) saves pictures, and spotDL reads Spotify playlists past the 100 songs Spotify's page lists. Both install with the other tools and are checked against their published checksums. The app works without them. When either is missing (after updating from v1.0.0, for example), Downloads offers it with **Download tools**, the same card and button the first start uses, and Preferences > Tools says what each is for.
+- **Keep the PC responsive** (Preferences > Downloads, on by default). The download tools leave one processor thread free for Windows. Joining video and audio, converting, and writing details into a file copy the whole file at the drive's full speed, and a few at once could leave the PC waiting on the drive; now one download at a time does them while the others keep downloading, showing **Waiting for another download to finish**. `gfgmd` does the same unless given `--full-speed`.
+
+## A polished look
+
+- **Motion.** Buttons and their icons answer the pointer: a download arrow dips, a refresh icon turns, a chevron slides, and a press sinks the button in. The page tabs' and Video | Audio's highlight slides to the new choice, menus and dialogs fade in, rows fade their hover, and Advanced folds open and shut smoothly. Everything stays still while Windows' Animation effects is off.
+- **Icons.** A chosen page tab, Preferences section, option, or toggle (Shuffle, Repeat, Loop) shows its icon filled, and outlined otherwise, with a small spring as it fills; these icons come from Microsoft's Fluent System Icons. Preferences' section icons take their title's color and answer the pointer, as does Smart Mode's bulb, which warms to gold under the pointer while Smart Mode is off.
+- **Scroll bars** are slim and rounded in the app's own colors. They widen under the pointer, fade out a moment after scrolling, and sit in a lane beside lists and pages, so they never cover a download's buttons or a Preferences card. A long list's handle stays long enough to grab.
+- **Rows.** Thumbnails are larger, with rounded corners and the video's length in a corner. Songs, and playlists or albums of songs, show a square card, their cover, in Downloads, the Library, and search results, lined up with the videos' titles. A saved file's row shows its type and quality, length, size, CC when it has subtitles, and Lyrics for a song, each with its icon, in Downloads and in the Library. A playlist's, channel's, or post's card looks like a stack with its count. Play shows on a thumbnail under the pointer, and titles take two lines.
+- **The music bar answers the keyboard.** A click anywhere on it, or Tab, gives it the keyboard, with a focus ring, and the video player's keys work on the song: Space or K to play and pause, J and L or Left and Right to go back or ahead, Up and Down for the volume, M to mute, [ and ] for the speed, P and N for the previous and next song, Home and End, and S and R for shuffle and repeat. In the Library, Space plays and pauses the song too. The Library's rows play on a double-click, Enter, or their thumbnail's Play, so they no longer carry a Play button, and a playlist's thumbnail plays it all. A playlist's, channel's, or post's group has an Open folder button beside its count, as a file has Show in folder.
+- **One button for updates.** Preferences > Tools has one button that takes the next step: **Download tools** while a tool is missing, **Check for updates**, then **Update tools** when newer versions are found, which installs just those (it used to install every tool again). Preferences > Updates and logs does the same for the app: **Check for updates**, **Update to** the new version, **Cancel download**, and **Restart to install**.
+- **A button for what each row is doing.** In Downloads, a row's button is **Pause** while it downloads or waits, **Resume** once paused, **Download first** while it waits, and **Try again** once it failed, in place of a Play button; a finished one plays on a double-click or its thumbnail's Play. A playlist's videos get them one by one: pause a video while the rest goes on, make one the next to download, or try one again. When the list has ended, Resume, Download first, and Try again queue it again for that video.
+- **What is happening comes first.** Downloads lists downloads in progress at the top, then those that failed, try again soon, or need a sign-in, then those waiting their turn, then those that ended. A playlist's videos follow suit: the ones downloading, then the ones that couldn't download or were skipped, then the ones still to come, then the saved ones, each keeping its number. Each group keeps its own order, so a finished video returns to its place among the saved ones and the waiting downloads show the order they start in. **Move up** and **Move down** act within a download's group, and rows glide to their new place instead of the list redrawing.
+- **Library tabs.** The Library opens on **All**, with **Videos**, **Audio**, and **Pictures** beside it, each with how many files it holds.
+- **The audio bar** no longer crowds its top edge: the play controls sit in its middle with a round Play button, and its sliders are slimmer.
+- **Type.** Captions and chips use Windows 11's Segoe UI Variable Small and titles its Display cut, as Windows draws its own text.
+- **Faster Download options.** A YouTube video's qualities show in a second or two, each with its size, and Download works at once; subtitles, dubbed tracks, and chapters follow. A YouTube playlist lists all its videos in a second or two. When YouTube asks to confirm you're not a bot, the link is read the usual, slower way. Only the qualities the video has are listed.
+- **Mixes end.** A YouTube mix, which YouTube goes on making without end, is read and downloaded up to its first 50 videos.
+- **Preferences** gets a **Speed** page, shorter words, and a line that says when a change is saved, and Esc closes it. **About** lists every shortcut and links to the privacy policy, the licences, and reporting a problem.
+- **Less on screen.** Pages no longer repeat their name as a title, each download has one progress bar, and the bottom bar shows **Pause all**, **When done**, and **Clear finished** only when they apply.
+- **Part** moved under **Advanced** in Download options; folded, Advanced still names the part chosen.
+
+## Fixed
+
+- A copy of the app installed with pip couldn't load its window style.
+- On PCs with many folders in PATH, the window stopped responding for a few seconds each time a link was read, while the app looked for its tools.
+- A link or file sent to the open window, from the browser extension or by opening the app again, was now and then lost on a busy PC.
+- After the tools updated, Preferences > Tools showed their old versions for several seconds while it started each tool again; it now shows the new versions at once.
+- On some PCs a sign-in made in Microsoft Edge wasn't found after **Done**. **Sign in** now opens Google Chrome whenever it is installed, ahead of your default browser; Edge and the others stay under **Other ways**, and a failed sign-in's message points to Chrome.
+- On some PCs spotDL "couldn't be installed" until tried a few times: the check that it runs gave its first start 30 seconds, while Windows Security scans a new program and spotDL unpacks itself on every start. The first start now gets up to two minutes and three tries, and the log says why a tool didn't run.
+
+## Install
+
+- `gfgRoyal-Media-Downloader_1.0.1_user_installer.exe`: for your account, no administrator rights
+- `gfgRoyal-Media-Downloader_1.0.1_system_installer.exe`: for every account on the PC
+- `gfgRoyal-Media-Downloader_1.0.1_portable.exe`: one file, keeps its data beside itself
+- `gfgRoyal-Media-Downloader_1.0.1_portable.7z`: the same, unpacked, with `gfgmd.exe`
+- `gfgRoyal-Media-Downloader-Companion_1.0.0_chrome.zip`: the companion extension, unchanged since v1.0.0, loaded unpacked until its store listing
+
+## Known limitations
+
+- A profile on a post site (an Instagram or X account) saves its videos, not its pictures; picture sites' profiles save their pictures.
+- Spotify artist and podcast links aren't supported. A playlist past 100 songs needs spotDL, which takes a few minutes to read it.
+- The companion extension isn't in the Chrome Web Store yet; load it unpacked.
+- Subscriptions are checked only while the app runs (in the tray, or after Start with Windows).

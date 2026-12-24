@@ -1,0 +1,145 @@
+package com.gfgroyal.mediadownloader.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.gfgroyal.mediadownloader.core.DownloadOptions
+import com.gfgroyal.mediadownloader.core.FormatDefaults
+import com.gfgroyal.mediadownloader.core.LANGUAGE_ORIGINAL
+import com.gfgroyal.mediadownloader.core.LANGUAGE_PHONE
+import com.gfgroyal.mediadownloader.core.ThemeDefaults
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** The choices Settings shows, and the app's own records (when yt-dlp was last checked, its version). */
+data class Preferences(
+    /** "auto" (from the link: music sites save audio), "video", or "audio". */
+    val saveAs: String = "auto",
+    val maxHeight: Int = 1080,
+    val container: String = "mp4",
+    val audioFormat: String = "mp3",
+    val audioQuality: Int = FormatDefaults.DEFAULT_AUDIO_QUALITY,
+    val subtitles: String = "none",
+    val subtitleLangs: String = "en.*",
+    val embedThumbnail: Boolean = true,
+    val embedMetadata: Boolean = true,
+    /** Songs get timed lyrics: the site's captions, else an LRCLIB lookup ([lyricsOnline]). */
+    val lyrics: Boolean = true,
+    val lyricsOnline: Boolean = true,
+    /** The gfgLock vault this app is paired with ("" for none), and whether new downloads go into it. */
+    val vaultId: String = "",
+    val vaultName: String = "",
+    val vaultFingerprint: String = "",
+    val saveToVault: Boolean = false,
+    val toolsAutoUpdate: Boolean = true,
+    val toolsChannel: String = "stable",
+    val toolsTag: String = "",
+    val toolsCheckedAt: Long = 0,
+    val appCheckedAt: Long = 0,
+    /** "system" (follow the phone's light or dark mode), "light", or "dark". */
+    val theme: String = ThemeDefaults.DEFAULT_THEME,
+    /** Debug builds only: every fallback the kit has (no blur, no motion), to test them on any phone. */
+    val forceSimpleEffects: Boolean = false,
+    /** The save folder picked in Settings (a document-tree address, "" for Download/gfgRoyal), and its name. */
+    val saveTreeUri: String = "",
+    val saveTreeName: String = "",
+    /** The video player's subtitles ("on" shows them when a video has some, "off"), and the languages it prefers (core/Playback.kt). */
+    val playerSubtitles: String = "on",
+    val playerSubtitleLanguage: String = LANGUAGE_PHONE,
+    val playerAudioLanguage: String = LANGUAGE_ORIGINAL,
+) {
+    /** The download options for one kind, from these choices. */
+    fun options(kind: String): DownloadOptions = DownloadOptions(
+        kind = kind,
+        maxHeight = maxHeight,
+        container = container,
+        audioFormat = audioFormat,
+        audioQuality = audioQuality,
+        subtitles = if (kind == "video") subtitles else "none",
+        subtitleLangs = subtitleLangs,
+        embedThumbnail = embedThumbnail,
+        embedMetadata = embedMetadata,
+        lyrics = lyrics,
+        lyricsOnline = lyricsOnline,
+        vault = if (saveToVault) vaultId else "",
+        vaultPin = if (saveToVault) vaultFingerprint else "",
+    ).validate()
+}
+
+/** Preferences kept in SharedPreferences, published as a StateFlow for the screens. */
+class Settings(context: Context) {
+    private val prefs: SharedPreferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val state = MutableStateFlow(read())
+    val flow: StateFlow<Preferences> = state.asStateFlow()
+    val current: Preferences get() = state.value
+
+    private fun read(): Preferences {
+        val defaults = Preferences()
+        return Preferences(
+            saveAs = prefs.getString("save_as", defaults.saveAs) ?: defaults.saveAs,
+            maxHeight = prefs.getInt("max_height", defaults.maxHeight),
+            container = prefs.getString("container", defaults.container) ?: defaults.container,
+            audioFormat = prefs.getString("audio_format", defaults.audioFormat) ?: defaults.audioFormat,
+            audioQuality = prefs.getInt("audio_quality", defaults.audioQuality),
+            subtitles = prefs.getString("subtitles", defaults.subtitles) ?: defaults.subtitles,
+            subtitleLangs = prefs.getString("subtitle_langs", defaults.subtitleLangs) ?: defaults.subtitleLangs,
+            embedThumbnail = prefs.getBoolean("embed_thumbnail", defaults.embedThumbnail),
+            embedMetadata = prefs.getBoolean("embed_metadata", defaults.embedMetadata),
+            lyrics = prefs.getBoolean("lyrics", defaults.lyrics),
+            lyricsOnline = prefs.getBoolean("lyrics_online", defaults.lyricsOnline),
+            vaultId = prefs.getString("vault_id", "").orEmpty(),
+            vaultName = prefs.getString("vault_name", "").orEmpty(),
+            vaultFingerprint = prefs.getString("vault_fingerprint", "").orEmpty(),
+            saveToVault = prefs.getBoolean("save_to_vault", false),
+            toolsAutoUpdate = prefs.getBoolean("tools_auto_update", defaults.toolsAutoUpdate),
+            toolsChannel = prefs.getString("tools_channel", defaults.toolsChannel) ?: defaults.toolsChannel,
+            toolsTag = prefs.getString("tools_tag", defaults.toolsTag) ?: defaults.toolsTag,
+            toolsCheckedAt = prefs.getLong("tools_checked_at", 0),
+            appCheckedAt = prefs.getLong("app_checked_at", 0),
+            theme = prefs.getString("theme", null)?.takeIf { it in ThemeDefaults.SUPPORTED_THEMES } ?: defaults.theme,
+            forceSimpleEffects = prefs.getBoolean("force_simple_effects", false),
+            saveTreeUri = prefs.getString("save_tree_uri", "").orEmpty(),
+            saveTreeName = prefs.getString("save_tree_name", "").orEmpty(),
+            playerSubtitles = prefs.getString("player_subtitles", defaults.playerSubtitles) ?: defaults.playerSubtitles,
+            playerSubtitleLanguage = prefs.getString("player_subtitle_language", defaults.playerSubtitleLanguage) ?: defaults.playerSubtitleLanguage,
+            playerAudioLanguage = prefs.getString("player_audio_language", defaults.playerAudioLanguage) ?: defaults.playerAudioLanguage,
+        ).let { saved -> if (runCatching { saved.options("video"); saved.options("audio") }.isSuccess) saved else defaults }
+    }
+
+    /** Save a change; a choice the options would refuse is not kept. */
+    fun update(change: (Preferences) -> Preferences) {
+        val next = change(state.value)
+        next.options("video")
+        next.options("audio")
+        prefs.edit()
+            .putString("save_as", next.saveAs)
+            .putInt("max_height", next.maxHeight)
+            .putString("container", next.container)
+            .putString("audio_format", next.audioFormat)
+            .putInt("audio_quality", next.audioQuality)
+            .putString("subtitles", next.subtitles)
+            .putString("subtitle_langs", next.subtitleLangs)
+            .putBoolean("embed_thumbnail", next.embedThumbnail)
+            .putBoolean("embed_metadata", next.embedMetadata)
+            .putBoolean("lyrics", next.lyrics)
+            .putBoolean("lyrics_online", next.lyricsOnline)
+            .putString("vault_id", next.vaultId)
+            .putString("vault_name", next.vaultName)
+            .putString("vault_fingerprint", next.vaultFingerprint)
+            .putBoolean("save_to_vault", next.saveToVault && next.vaultId.isNotEmpty())
+            .putBoolean("tools_auto_update", next.toolsAutoUpdate)
+            .putString("tools_channel", next.toolsChannel)
+            .putString("theme", next.theme.takeIf { it in ThemeDefaults.SUPPORTED_THEMES } ?: ThemeDefaults.DEFAULT_THEME)
+            .putBoolean("force_simple_effects", next.forceSimpleEffects)
+            .putString("save_tree_uri", next.saveTreeUri)
+            .putString("save_tree_name", next.saveTreeName)
+            .putString("player_subtitles", next.playerSubtitles)
+            .putString("player_subtitle_language", next.playerSubtitleLanguage)
+            .putString("player_audio_language", next.playerAudioLanguage)
+            .putString("tools_tag", next.toolsTag)
+            .putLong("tools_checked_at", next.toolsCheckedAt)
+            .putLong("app_checked_at", next.appCheckedAt)
+            .apply()
+        state.value = next
+    }
+}

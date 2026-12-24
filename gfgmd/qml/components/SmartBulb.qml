@@ -2,17 +2,23 @@ import QtQuick
 
 // Smart Mode's light bulb, drawn so it can light up: an outline bulb in the button's text color
 // while off, and a golden bulb with short rays while on. Turning on, the glass fills with gold, the
-// rays reach out, and the bulb pops a little; turning off, the light fades. Sized like an Icon (`size`).
+// rays reach out, and the bulb pops a little; turning off, the light fades. While off and `warm` (the
+// pointer is on its button), the outline warms toward gold, a hint that it can light. Sized like an
+// Icon (`size`).
 Canvas {
     id: bulb
 
     property bool lit: false
+    property bool warm: false
     // The outline's color while off (the button's text color).
     property color color: Theme.text
     property real size: Theme.iconMd
     // How lit it is drawn, 0 (off) to 1 (on); eases after `lit`.
     property real glow: bulb.lit ? 1 : 0
     Behavior on glow { NumberAnimation { duration: Theme.motionSlow; easing.type: Easing.OutCubic } }
+    // How far the unlit outline has warmed, 0 to 1; eases after `warm`.
+    property real warmth: bulb.warm && !bulb.lit ? 1 : 0
+    Behavior on warmth { NumberAnimation { duration: Theme.motionMedium; easing.type: Easing.OutCubic } }
 
     implicitWidth: bulb.size
     implicitHeight: bulb.size
@@ -21,6 +27,7 @@ Canvas {
 
     onLitChanged: if (bulb.lit && Theme.motion) pop.restart()
     onGlowChanged: bulb.requestPaint()
+    onWarmthChanged: bulb.requestPaint()
     onColorChanged: bulb.requestPaint()
     onWidthChanged: bulb.requestPaint()
     onHeightChanged: bulb.requestPaint()
@@ -45,7 +52,9 @@ Canvas {
         ctx.lineJoin = "round"
         var g = bulb.glow
         var gold = Theme.bulbEdge
-        var edge = String(Qt.tint(bulb.color, Qt.rgba(gold.r, gold.g, gold.b, g)))
+        // Warming tints the outline partway to gold; the glass and rays still follow the glow alone.
+        var tint = Math.max(g, 0.5 * bulb.warmth)
+        var edge = String(Qt.tint(bulb.color, Qt.rgba(gold.r, gold.g, gold.b, tint)))
         var cx = 10, cy = 8.4, r = 4.8
         // The glass: most of a circle, narrowing to the neck.
         ctx.beginPath()

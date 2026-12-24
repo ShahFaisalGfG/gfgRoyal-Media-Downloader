@@ -155,7 +155,8 @@ def migrate(raw: Any) -> Any:
     1.0.0's download presets became Smart Mode: the preset the Download button used becomes the
     Video or Audio defaults and the switch's choice, so Download keeps doing what it did. Audio got
     its own "Save in the file" choices, which start as the shared ones were, and subtitles a
-    placement kept apart from whether they download.
+    placement kept apart from whether they download. "Save as" gained Auto: a Video kept from the old
+    Video | Audio switch, where Video was simply where it started, becomes Auto once; Audio stays.
     """
     if not isinstance(raw, dict):
         return raw
@@ -172,6 +173,10 @@ def migrate(raw: Any) -> Any:
             formats[audio] = formats[shared]
     if "subtitle_placement" not in formats and formats.get("subtitles") in ("embed", "sidecar", "both"):
         formats["subtitle_placement"] = formats["subtitles"]
+    if isinstance(downloads, dict) and "save_as_auto" not in downloads:
+        if downloads.get("kind", "video") == "video":
+            downloads["kind"] = "auto"
+        downloads["save_as_auto"] = True
     return raw
 
 

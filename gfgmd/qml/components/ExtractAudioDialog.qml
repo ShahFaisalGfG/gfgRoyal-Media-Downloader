@@ -108,7 +108,7 @@ AppDialog {
             AppSwitch {
                 id: lyricsSwitch
                 accessibleName: "Save lyrics"
-                toolTipText: "Save lyrics that follow along with the song, from the video's captions; the audio player shows them line by line"
+                toolTipText: "From the video's captions"
             }
         }
         FormRow {
@@ -118,15 +118,19 @@ AppDialog {
             AppSwitch {
                 id: onlineSwitch
                 accessibleName: "Look up lyrics online"
-                toolTipText: "When the video has no captions, ask LRCLIB, a free online lyrics service; it is sent only the song's title, artist, album, and length"
+                toolTipText: "From LRCLIB, when there are no captions"
             }
         }
         Disclosure {
             Layout.fillWidth: true
-            summary: [embedCover.checked ? (coverBox.currentValue === "square" ? "square cover" : "cover in its own shape") : "",
-                      [embedCover.checked ? "cover" : "", embedDetails.checked ? "details" : "",
-                       embedChapters.checked ? "chapters" : ""].filter(part => part.length > 0).join(", ")]
-                .filter(part => part.length > 0).join("  ·  ") || "nothing extra in the file"
+            summary: {
+                // Each part starts with a capital, so the list's first word takes it.
+                var inside = [embedCover.checked ? "cover" : "", embedDetails.checked ? "details" : "",
+                              embedChapters.checked ? "chapters" : ""].filter(part => part.length > 0).join(", ")
+                return [embedCover.checked ? (coverBox.currentValue === "square" ? "Square cover" : "Cover in its own shape") : "",
+                        inside.charAt(0).toUpperCase() + inside.slice(1)]
+                    .filter(part => part.length > 0).join("  ·  ") || "Nothing extra in the file"
+            }
 
             FormRow {
                 Layout.fillWidth: true
@@ -151,15 +155,6 @@ AppDialog {
                     accessibleName: "Cover shape"
                 }
             }
-        }
-        Text {
-            textFormat: Text.PlainText
-            Layout.fillWidth: true
-            text: "The song is saved in your audio folder, inside a folder named after the playlist when the video came from one."
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.fontCaption
-            color: Theme.textMuted
-            wrapMode: Text.WordWrap
         }
     }
 }

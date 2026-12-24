@@ -1,4 +1,8 @@
-"""Run a program and every process it starts in its own session, so one signal ends them all."""
+"""Run a program and every process it starts in its own session, so one signal ends them all.
+
+A responsive group keeps one processor free (Keep the PC responsive); its processes inherit the
+affinity. Finishing steps taking turns is Windows-only, where the app runs.
+"""
 
 from __future__ import annotations
 
@@ -6,14 +10,21 @@ import os
 import signal
 import subprocess
 import sys
+from collections.abc import Callable
 from typing import Mapping, Sequence
 
 
 class ProcessGroup:
-    """One program and its descendants, started together and killed together."""
+    """One program and its descendants, started together and killed together.
 
-    def __init__(self) -> None:
+    `on_wait` and `turns` match the Windows group's; nothing waits its turn here.
+    """
+
+    def __init__(self, responsive: bool = False, on_wait: Callable[[bool], None] | None = None,
+                 turns: object | None = None) -> None:
         self.process: subprocess.Popen[bytes] | None = None
+        self.on_wait = on_wait
+        self._responsive = responsive
 
     def launch(self, argv: Sequence[str], env: Mapping[str, str] | None = None,
                cwd: str | None = None, capture: bool = True,
@@ -26,6 +37,13 @@ class ProcessGroup:
             env=dict(env) if env is not None else None, cwd=cwd, start_new_session=True, pass_fds=tuple(inherit),
         )
         self.process = process
+        if self._responsive and sys.platform != "win32" and hasattr(os, "sched_setaffinity"):
+            processors = os.sched_getaffinity(0)
+            if len(processors) > 1:
+                try:
+                    os.sched_setaffinity(process.pid, processors - {min(processors)})
+                except OSError:
+                    pass  # it ended already; nothing is left to keep off the processor
         return process
 
     def kill(self) -> None:

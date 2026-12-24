@@ -17,29 +17,38 @@ import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Property, QCoreApplication, QEventLoop, QObject, QTimer, Signal, Slot
 
 from gfgmd.config.defaults import DownloadDefaults, FormatDefaults
-from gfgmd.controllers.queue_rows import (ROLES, collection_values, entry_key, entry_row, job_key, job_row, kind_of,
-                                          running_values)
+from gfgmd.controllers.queue_rows import (ROLES, WAITING_GROUP, collection_values, entries_by_group, entry_key,
+                                          entry_row, item_controls, job_group, job_key, job_row, jobs_by_group,
+                                          kind_of, running_values, videos_at_once_values)
 from gfgmd.core.archive import archive_path, read_archive_ids
 from gfgmd.core.auth import Checkout
-from gfgmd.core.command import SESSION_ARCHIVE, Auth, RunPaths
+from gfgmd.core.captions import sidecars
+from gfgmd.core.command import SESSION_ARCHIVE, VAULT_ARCHIVE, Auth, RunPaths, folder_name
+from gfgmd.core.describe import Details, describe
 from gfgmd.core.extract import AudioExtractor, ExtractSpec
-from gfgmd.core.jobs import STALL_SECONDS, JobExecutor, JobResult, JobSpec, Runner
+from gfgmd.core.gallery import (GalleryExecutor, GallerySpec, has_photos_pass, kind_for, merge_results, photos_only,
+                                pictures_follow)
+from gfgmd.core.jobs import STALL_SECONDS, ItemControls, JobExecutor, JobResult, JobSpec
+from gfgmd.core.lanes import LanesExecutor, active_items
 from gfgmd.core.lyrics import Fetch
+from gfgmd.core.public_pages import Pages, read_public
 from gfgmd.core.quick_info import Fetch as QuickFetch, QuickInfo, quick_info
-from gfgmd.core.naming import AUDIO_EXTENSIONS, group_of, remove_empty_scratch, remove_partials
+from gfgmd.core.naming import AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, group_of, remove_empty_scratch, remove_partials
 from gfgmd.core.options import DownloadOptions
 from gfgmd.core.progress import Event, Snapshot
-from gfgmd.core.runner import run_to_completion
+from gfgmd.core.runner import Runner, run_to_completion
 from gfgmd.core.schedule import limit_at, next_queue_start, per_job_limit
 from gfgmd.core.secret_store import SecretError, wipe
-from gfgmd.core.sources import (Source, as_link, canonical_url, playlist_link, single_video, source_from_url,
-                                 video_link)
+from gfgmd.core.spotify import SpotifyExecutor
+from gfgmd.core.sources import (VIDEO_ID, Source, as_link, canonical_url, is_mix, playlist_link, single_video,
+                                 source_from_url, video_link, watch_link)
 from gfgmd.core.store import ACTIVE_STATES
 from gfgmd.models.list_model import DictListModel
 from gfgmd.services import power
@@ -50,6 +59,7 @@ from gfgmd.services.taskbar import INDETERMINATE, NORMAL, PAUSED, TaskbarProgres
 from gfgmd.services.tasks import TaskRunner
 from gfgmd.services.thumbnails import cache_file
 from gfgmd.services.tool_manager import ToolManager
+from gfgmd.services.vault_sealer import SealBatch, VaultSealer, staging_root, with_sidecars
 from gfgmd.utils.format import count_media, format_bytes
 from gfgmd.utils.logging import write_log
 from gfgmd.utils.settings import load_settings, save_settings
@@ -58,6 +68,8 @@ POLL_MS = 250
 TICK_MS = 15_000
 # Playlists with up to this many videos open in the list; longer ones start closed.
 OPEN_UP_TO = 50
+# The most videos of one list waiting to go first (see firstEntry); the oldest ask drops off.
+MAX_FIRST = 20
 _WAITING = ("queued", "scheduled", "waiting_live")
 _LIVE_STATES = ("running", "retry_wait")
 _CLEARABLE = ("done", "cancelled")
@@ -83,9 +95,17 @@ class _Running:
     site: str  # "" for an audio extraction, which no site limits
     live: bool
     root: str = ""  # the download folder it saves into
-    executor: JobExecutor | AudioExtractor | None = None
+    executor: JobExecutor | LanesExecutor | AudioExtractor | GalleryExecutor | SpotifyExecutor | None = None
     stop_reason: str = ""
     files: list[tuple[dict[str, Any], str]] = field(default_factory=list)
+    # The sign-in and options the download runs with, for reading the details of the videos its list
+    # names by link only (core.describe): the ones asked for, the ones found and not stored yet, and
+    # the event that stops the reading when the download ends.
+    auth: Auth | None = None
+    options: DownloadOptions | None = None
+    described_ids: set[str] = field(default_factory=set)
+    described: list[Details] = field(default_factory=list)
+    describe_stop: threading.Event = field(default_factory=threading.Event)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def stop(self, reason: str) -> None:
@@ -93,6 +113,20 @@ class _Running:
             self.stop_reason = reason
         if self.executor is not None:
             self.executor.stop()
+
+
+def _split_links(text: str) -> list[str]:
+    """The links in text: one per word, line, or comma, each with https:// in front when typed bare."""
+    return [as_link(word) for word in text.replace(",", "\n").split() if word.strip()]
+
+
+def _auto_kind(link: str) -> str:
+    """What "Save as: Auto" saves from a link; a link that can't be read goes with the videos, whose
+    queueing reports why."""
+    try:
+        return kind_for(source_from_url(link), link)
+    except ValueError:
+        return "video"
 
 
 def base_options(settings: dict[str, Any], kind: str = "video") -> DownloadOptions:
@@ -126,9 +160,14 @@ def base_options(settings: dict[str, Any], kind: str = "video") -> DownloadOptio
         "embed_thumbnail": formats.get("audio_embed_cover" if audio else "embed_thumbnail", True),
         "embed_metadata": formats.get("audio_embed_metadata" if audio else "embed_metadata", True),
         "embed_chapters": formats.get("audio_embed_chapters" if audio else "embed_chapters", True),
+        "split_chapters": formats.get("audio_split_chapters" if audio else "split_chapters", False),
+        "exact_cut": formats.get("exact_cut", False),
+        "save_photos": downloads.get("save_photos", True),
         "sponsorblock": formats.get("sponsorblock", "off"),
         "sponsorblock_categories": formats.get("sponsorblock_categories", ["sponsor"]),
         "filename_style": downloads.get("filename_style", "title-quality"),
+        "vault": downloads.get("vault", ""),
+        "vault_pin": downloads.get("vault_pin", ""),
     })
 
 
@@ -137,6 +176,23 @@ def with_network(options: DownloadOptions, settings: dict[str, Any]) -> Download
     and checking a subscription use as downloads do."""
     network = settings.get("network", {})
     return options.with_changes(proxy=str(network.get("proxy", "")), force_ipv4=bool(network.get("force_ipv4", False)))
+
+
+def saved_extras(path: Path, kind: str, info: dict[str, Any]) -> tuple[bool, bool]:
+    """Whether a saved file came with subtitles (a video: yt-dlp fetched some, kept beside it or put
+    inside) and with lyrics (a song: the lyrics step found some, or a .lrc file is beside it)."""
+    if kind == "video":
+        beside = any(entry.suffix.lower() != ".lrc" for entry in sidecars(path))
+        return bool(info.get("requested_subtitles")) or beside, False
+    if kind == "audio":
+        return False, bool(info.get("_lyrics")) or path.with_suffix(".lrc").is_file()
+    return False, False
+
+
+def short_side(height: Any, width: Any) -> int:
+    """A video's quality as people name it: its shorter side, so a portrait Short is 1080p, not 1920p."""
+    sides = [side for side in (height, width) if isinstance(side, int) and not isinstance(side, bool) and side > 0]
+    return min(sides) if sides else 0
 
 
 def source_of(job: dict[str, Any]) -> Source:
@@ -170,12 +226,14 @@ class QueueController(QObject):
     settingsSaved = Signal()
     # The question's video or playlist details arrived (heldVideo, heldPlaylist).
     heldChanged = Signal()
+    # A message from the vault sealer's thread, passed on as a notice on the GUI thread.
+    _vaultReport = Signal(str)
 
     def __init__(self, context: AppContext, tools: ToolManager, notifier: Notifier,
                  parent: QObject | None = None, runner: Runner = run_to_completion,
                  lyrics_fetch: Fetch | None = None, stall_seconds: float = STALL_SECONDS,
                  release_player: Callable[[list[str]], None] | None = None,
-                 quick_fetch: QuickFetch | None = None) -> None:
+                 quick_fetch: QuickFetch | None = None, pages: Pages | None = None) -> None:
         super().__init__(parent)
         self._context = context
         self._tools = tools
@@ -186,7 +244,11 @@ class QueueController(QObject):
         # The app reads YouTube's oEmbed page for the question's titles and thumbnails; tests leave
         # it out, so they never reach YouTube.
         self._quick_fetch = quick_fetch
+        # The pages some sites serve to everyone, where yt-dlp needs an account (tests pass a stand-in).
+        self._pages = pages
         self._quick_runner = TaskRunner(2, self)
+        # The details of waiting videos a list names by link only, one download's at a time.
+        self._describe_runner = TaskRunner(1, self)
         # The title and thumbnail of the first waiting link's video and of its playlist.
         self._held_video: dict[str, str] = {}
         self._held_playlist: dict[str, str] = {}
@@ -200,12 +262,24 @@ class QueueController(QObject):
         self._snapshots: dict[int, Snapshot] = {}
         # Each download's newest saved file (for its Play button), read from the library once per job.
         self._last_files: dict[int, str] = {}
-        # Whether each playlist's videos show under it (this session), and which video each running
-        # playlist is on.
+        # Downloads bound for a gfgLock vault are sealed on a worker thread; its messages arrive here.
+        self._vault_sealer = VaultSealer(self._vaultReport.emit)
+        self._vaultReport.connect(self.notice)
+        # Those files' library records, for a finished download's facts: (path, record or None).
+        self._last_records: dict[int, tuple[str, dict[str, Any] | None]] = {}
+        # Whether each playlist's videos show under it (this session), and which videos each running
+        # playlist is on (several with Videos at once).
         self._expanded: dict[int, bool] = {}
-        self._current: dict[int, str] = {}
-        # Each running playlist's current video and its place in the list: (video id, number).
-        self._numbers: dict[int, tuple[str, int]] = {}
+        self._current: dict[int, tuple[str, ...]] = {}
+        # Each running playlist's current videos' places in the list, by video ID.
+        self._numbers: dict[int, dict[str, int]] = {}
+        # What was asked of single videos of each list (see firstEntry, retryEntry), read by its runs on
+        # their threads: the videos to download first (latest asked first), those to try again (handed
+        # over once), and every video asked for, which a list that ends without it is queued again for.
+        self._asked_lock = threading.Lock()
+        self._first: dict[int, list[str]] = {}
+        self._retried: dict[int, set[str]] = {}
+        self._asked: dict[int, set[str]] = {}
         # How many links the latest add queued (not counting ones already in the list).
         self._added_last = 0
         # Links to a video inside a playlist, with their choices, waiting for answerPlaylist.
@@ -248,6 +322,12 @@ class QueueController(QObject):
     @Property(QObject, constant=True)
     def model(self) -> DictListModel:
         return self._model
+
+    @Property(list, constant=True)
+    def videosAtOnceChoices(self) -> list[dict[str, Any]]:
+        """Videos at once for a list, as Download options and a download's menu offer it."""
+        return [{"label": "One at a time" if count == 1 else f"{count} at once", "code": count}
+                for count in range(1, DownloadDefaults.MAX_VIDEOS_AT_ONCE + 1)]
 
     @Property(bool, notify=busyChanged)
     def busy(self) -> bool:
@@ -317,9 +397,17 @@ class QueueController(QObject):
 
         `scope` answers that question for links to a video inside a playlist ("video" or "playlist");
         without it the remembered answer applies, or the links wait while QML asks (playlistQuestion).
+        `kind` is "Save as": "auto" picks each link's kind (kind_for), "photo" saves a post's pictures.
         """
+        if kind == "auto":
+            by_kind: dict[str, list[str]] = {}
+            for link in _split_links(text):
+                by_kind.setdefault(_auto_kind(link), []).append(link)
+            return sum(self.addLinks("\n".join(links), chosen, scope) for chosen, links in by_kind.items())
         try:
             options = base_options(load_settings(), kind)
+            if kind == "photo":
+                options = options.with_changes(kind="photo")
         except ValueError as error:
             write_log(f"The {kind} defaults can't be used: {error}", "critical")
             self.notice.emit("A choice in Preferences can't be used any more. Open Preferences and choose again.")
@@ -402,12 +490,14 @@ class QueueController(QObject):
 
     def download_again(self, url: str, kind: str, extension: str) -> None:
         """Queue a link even if it was downloaded before (the Library's Download again), as the same type
-        of file as the one in the Library: a song stays a song, an MKV stays an MKV. The rest of the
-        choices are the Video or Audio defaults from Preferences."""
+        of file as the one in the Library: a song stays a song, an MKV stays an MKV, a picture is saved
+        again as a picture. The rest of the choices are the Video or Audio defaults from Preferences."""
         settings = load_settings()
         try:
             switch = settings.get("downloads", {}).get("kind", "video")
             options = base_options(settings, kind if kind in ("audio", "video") else switch)
+            if kind == "photo":
+                options = options.with_changes(kind="photo")
             audio_format = {"ogg": "vorbis"}.get(extension, extension)
             if options.kind == "audio" and audio_format in FormatDefaults.AUDIO_FORMATS:
                 options = options.with_changes(audio_format=audio_format)
@@ -423,7 +513,7 @@ class QueueController(QObject):
     def _queue_links(self, text: str, options: DownloadOptions, scope: str = "") -> int:
         """Queue every link in text with these choices; returns how many are now in the list or wait
         for the "video or playlist" answer (see addLinks)."""
-        links = [as_link(word) for word in text.replace(",", "\n").split() if word.strip()]
+        links = _split_links(text)
         scope = scope or self._playlist_answer()
         asking = bool(self._held)  # a question is already open; new links join it
         added, listed, held, problems = 0, 0, 0, []
@@ -463,12 +553,14 @@ class QueueController(QObject):
         return added + listed + held
 
     def _listed(self, url: str, options: DownloadOptions) -> bool:
-        """True when this link waits or downloads already with the same type and quality."""
+        """True when this link waits or downloads already with the same type and quality (and the same
+        part of the video, since two parts are two files)."""
         for job in self._context.store.jobs(ACTIVE_STATES):
             # A subscription's uploads carry its link but are not that whole channel or playlist.
             if job["url"] == url and not job["input_path"] and not job["batch"]:
                 listed = DownloadOptions.from_dict(json.loads(job["options_json"]))
-                if (listed.kind, listed.profile) == (options.kind, options.profile):
+                if (listed.kind, listed.profile, listed.section_start, listed.section_end) == \
+                        (options.kind, options.profile, options.section_start, options.section_end):
                     return True
         return False
 
@@ -499,7 +591,14 @@ class QueueController(QObject):
         if not items and self._listed(link, download_options):
             self.notice.emit("Already in the list with the same choices.")
             return True
-        self._add(link, source, download_options, items, title, thumbnail, not_before)
+        batch = bool(items) and is_mix(source) and all(VIDEO_ID.fullmatch(str(item.get("id") or "")) for item in items)
+        if batch:
+            # YouTube makes a mix up anew at each read, so the videos picked go by their links, not their places.
+            items = [{**item, "index": number, "url": watch_link(str(item["id"]), url)}
+                     for number, item in enumerate(items, start=1)]
+            download_options = download_options.with_changes(items="")
+        self._add(link, source, download_options, items, title, thumbnail, not_before,
+                  folder=folder_name(title or "Mix") if batch else "", batch=batch)
         self._after_change()
         return True
 
@@ -537,7 +636,14 @@ class QueueController(QObject):
              title: str = "", thumbnail: str = "", not_before: float = 0.0, subscription_id: int | None = None,
              account_id: int | None = None, state: str = "", input_path: str = "", folder: str = "",
              batch: bool = False) -> int:
-        root = str(self._context.download_root(options.kind))
+        if options.kind != "photo" and photos_only(source, url):
+            options = options.with_changes(kind="photo")  # a picture site's link saves pictures, whatever was chosen
+        elif source.site == "spotify" and options.kind != "audio":
+            # Spotify's links are songs: the Audio defaults, whatever was chosen (the network choices kept).
+            settings = load_settings()
+            options = with_network(base_options(settings, "audio"), settings).with_changes(items=options.items)
+        # A vault-bound download is saved in the private staging folder, never in Videos or Music.
+        root = str(staging_root(options.kind) if options.vault else self._context.download_root(options.kind))
         job_id = self._context.store.add_job(
             url, source.kind, source.source_id, source.site, options.to_dict(), root, source.tab, title, thumbnail,
             items, account_id, subscription_id, state or ("scheduled" if not_before > time.time() else "queued"),
@@ -616,6 +722,24 @@ class QueueController(QObject):
         self._context.store.reset_items(job_id, ("failed", "deferred"))
         self._after_change()
 
+    @Slot(int, int)
+    def setVideosAtOnce(self, job_id: int, count: int) -> None:
+        """How many of this list's videos download side by side, for this download only (it goes with
+        the download when removed). A running list starts again at once with the new number, going on
+        from its partial files; Downloads at once still counts it as one download."""
+        job = self._context.store.job(job_id)
+        if job is None or not 1 <= count <= DownloadDefaults.MAX_VIDEOS_AT_ONCE:
+            return
+        options = json.loads(job["options_json"])
+        if int(options.get("videos_at_once") or 1) == count:
+            return
+        options["videos_at_once"] = count
+        self._context.store.update_job(job_id, options_json=json.dumps(options))
+        running = self._running.get(job_id)
+        if running is not None:
+            running.stop("restart")
+        self._after_change()
+
     @Slot(int, str)
     def moveToFolder(self, job_id: int, folder: str) -> None:
         """Save a download somewhere else (after a full disk or a refused folder) and resume it."""
@@ -648,6 +772,7 @@ class QueueController(QObject):
         options = DownloadOptions.from_dict(json.loads(job["options_json"])).with_changes(ignore_archive=True)
         self._forget_session_archive(job_id)
         self._last_files.pop(job_id, None)
+        self._last_records.pop(job_id, None)
         self._context.store.update_job(job_id, options_json=json.dumps(options.to_dict()), skip_ids_json="[]")
         self._context.store.reset_items(job_id, ("done", "archived", "skipped"))
         self.resume(job_id)
@@ -716,14 +841,158 @@ class QueueController(QObject):
 
     @Slot(int, int)
     def move(self, job_id: int, steps: int) -> None:
-        """Move a download up or down the queue."""
-        self._context.store.move_job(job_id, steps)
+        """Move a download up or down among the downloads of its group in the list (see JOB_GROUPS):
+        past its neighbour there, which is where it shows, whatever sits between them in the queue."""
+        jobs = self._context.store.jobs()
+        state = next((job["state"] for job in jobs if job["id"] == job_id), None)
+        if state is None:
+            return
+        group = [job["id"] for job in jobs if job_group(job["state"]) == job_group(state)]
+        place = group.index(job_id)
+        target = max(0, min(len(group) - 1, place + steps))
+        if target == place:
+            return
+        self._context.store.place_job(job_id, group[target], after=steps > 0)
         self._after_change()
 
+    @Slot(int)
+    def downloadFirst(self, job_id: int) -> None:
+        """Put a waiting download at the top of the waiting ones: it starts next (at once while there
+        is room)."""
+        self._to_top(job_id)
+        self._after_change()
+
+    def _to_top(self, job_id: int) -> None:
+        """Put a download first among the downloads of its group."""
+        jobs = self._context.store.jobs()
+        state = next((job["state"] for job in jobs if job["id"] == job_id), None)
+        group = [job["id"] for job in jobs if state is not None and job_group(job["state"]) == job_group(state)]
+        if group and group[0] != job_id:
+            self._context.store.place_job(job_id, group[0])
+
+    # ── One video of a list ───────────────────────────────────────────────
+
+    @Slot(int, str)
+    def pauseEntry(self, job_id: int, item_id: str) -> None:
+        """Pause one video of a list while the rest goes on: a run downloading it starts again without
+        it, and its partial file waits for Resume."""
+        item = self._entry(job_id, item_id, ("pending",))
+        if item is None:
+            return
+        self._context.store.set_item_state(job_id, item_id, "held")
+        self._replan(job_id, item, restart=True, requeue=False)
+        self._after_change()
+
+    @Slot(int, str)
+    def resumeEntry(self, job_id: int, item_id: str) -> None:
+        """Let a paused video of a list download again: after what its list is downloading now, or in
+        a run of its own when the list has ended."""
+        item = self._entry(job_id, item_id, ("held",))
+        if item is None:
+            return
+        self._context.store.set_item_state(job_id, item_id, "pending")
+        self._asked_for(job_id, item_id)
+        self._replan(job_id, item, restart=False, requeue=True)
+        self._after_change()
+
+    @Slot(int, str)
+    def firstEntry(self, job_id: int, item_id: str) -> None:
+        """Download one video of a list before its others: a running list starts again with it, a waiting
+        one goes to the top of the waiting downloads and starts with it, and an ended one is queued again."""
+        item = self._entry(job_id, item_id, ("pending",), first=True)
+        if item is None:
+            return
+        with self._asked_lock:
+            first = [other for other in self._first.get(job_id, []) if other != item_id]
+            self._first[job_id] = [item_id, *first][:MAX_FIRST]
+        self._asked_for(job_id, item_id)
+        job = self._context.store.job(job_id)
+        if job is not None and job_id not in self._running and job_group(job["state"]) == WAITING_GROUP:
+            self._to_top(job_id)
+        self._replan(job_id, item, restart=True, requeue=True)
+        self._after_change()
+
+    @Slot(int, str)
+    def retryEntry(self, job_id: int, item_id: str) -> None:
+        """Try one video of a list again that couldn't download, was skipped, or waits for its server:
+        after what its list is downloading now, or in a run of its own when the list has ended."""
+        item = self._entry(job_id, item_id, ("failed", "skipped", "deferred"))
+        job = self._context.store.job(job_id)
+        if item is None or job is None:
+            return
+        self._context.store.set_item_state(job_id, item_id, "pending")
+        skipped = [video for video in json.loads(job["skip_ids_json"] or "[]") if video != item_id]
+        self._context.store.update_job(job_id, skip_ids_json=json.dumps(skipped))
+        with self._asked_lock:
+            self._retried.setdefault(job_id, set()).add(item_id)
+        self._asked_for(job_id, item_id)
+        self._replan(job_id, item, restart=False, requeue=True)
+        self._after_change()
+
+    def _entry(self, job_id: int, item_id: str, states: tuple[str, ...], first: bool = False) -> dict[str, Any] | None:
+        """A video of a list whose videos take these actions (see item_controls), when in one of `states`."""
+        job = self._context.store.job(job_id)
+        if job is None:
+            return None
+        controllable, firstable = item_controls(job)
+        if not (firstable if first else controllable):
+            return None
+        item = next((item for item in self._context.store.job_items(job_id) if item["item_id"] == item_id), None)
+        return item if item is not None and item["state"] in states else None
+
+    def _asked_for(self, job_id: int, item_id: str) -> None:
+        with self._asked_lock:
+            self._asked.setdefault(job_id, set()).add(item_id)
+
+    def _replan(self, job_id: int, item: dict[str, Any], restart: bool, requeue: bool) -> None:
+        """Tell a running list what was asked of one of its videos (at once with `restart`, else after its
+        current run); an ended list is queued again when `requeue`; a waiting one reads it as it starts."""
+        running = self._running.get(job_id)
+        executor = running.executor if running is not None else None
+        if isinstance(executor, (JobExecutor, LanesExecutor)):
+            executor.replan(restart, int(item["idx"]), str(item["url"]))
+        elif running is None and requeue:
+            self._requeue(job_id)
+
+    def _requeue(self, job_id: int) -> None:
+        """Queue an ended list again as it stands, for videos asked of it (failed ones stay as they are)."""
+        job = self._context.store.job(job_id)
+        if job is None or job_id in self._running or job["state"] not in ("done", "failed", "cancelled"):
+            return
+        state = "scheduled" if job["not_before"] > time.time() else "queued"
+        self._context.store.update_job(job_id, state=state, message="", error_key="", action="", attempts=0)
+
+    def _controls(self, job_id: int) -> ItemControls:
+        """What was asked of a list's videos (see ItemControls), read by its runs as each starts, on their
+        threads; the videos to try again are handed over once."""
+        items = self._context.store.job_items(job_id)
+        with self._asked_lock:
+            first_ids = list(self._first.get(job_id, ()))
+            retry = tuple(self._retried.pop(job_id, ()))
+        waiting = {item["item_id"]: item for item in items if item["state"] == "pending"}
+        first = [waiting[item_id] for item_id in first_ids if item_id in waiting]
+        return ItemControls(held=tuple(item["item_id"] for item in items if item["state"] == "held"),
+                            first=tuple(int(item["idx"]) for item in first),
+                            first_urls=tuple(str(item["url"]) for item in first if item["url"]), retry=retry)
+
+    def _requeue_asked(self, job_id: int) -> None:
+        """A list that ended without a video asked of it meanwhile (resumed, tried again, or put first as
+        its run was ending) is queued again for it."""
+        with self._asked_lock:
+            asked = self._asked.pop(job_id, set())
+        job = self._context.store.job(job_id)
+        if not asked or job is None or job["state"] != "done":
+            return
+        if any(item["state"] == "pending" for item in self._context.store.job_items(job_id) if item["item_id"] in asked):
+            self._requeue(job_id)
+
     def _forget_session_archive(self, job_id: int) -> None:
-        """A Download again starts over: the videos an earlier one saved are fetched again too."""
+        """A Download again starts over: the videos an earlier one saved are fetched again too (with
+        Videos at once, each run's list of them is in its own folder)."""
+        job_dir = self._context.job_dir(job_id)
         try:
-            (self._context.job_dir(job_id) / SESSION_ARCHIVE).unlink(missing_ok=True)
+            for archive in (job_dir / SESSION_ARCHIVE, *job_dir.glob(f"lane-*/{SESSION_ARCHIVE}")):
+                archive.unlink(missing_ok=True)
         except OSError as error:
             write_log(f"The earlier Download again list of download {job_id} couldn't be removed: {error}", "critical")
 
@@ -773,8 +1042,8 @@ class QueueController(QObject):
         if job is None:
             return []
         items = self._context.store.job_items(job_id)
-        saved = self._saved_files(job, items)
-        ordered = [saved[item["item_id"]] for item in items if item["item_id"] in saved]
+        saved = self._saved_records(job, items)
+        ordered = [str(saved[item["item_id"]]["filepath"]) for item in items if item["item_id"] in saved]
         return [path for path in ordered if os.path.isfile(path)]
 
     @Slot("QVariantList", result="QVariantMap")
@@ -880,6 +1149,10 @@ class QueueController(QObject):
         if job["input_path"]:
             return f"extract:{job['input_path']}"  # one extraction of a file at a time; no archive
         options = DownloadOptions.from_dict(json.loads(job["options_json"]))
+        if options.vault:
+            # A vault download's archive stays with the job and goes when the job is removed, so no
+            # lasting list of what went into a vault is kept outside it.
+            return str(self._context.job_dir(job["id"]) / VAULT_ARCHIVE)
         return str(archive_path(Path(job["output_root"]), source_of(job), options.profile))
 
     def _pump(self) -> None:
@@ -943,35 +1216,78 @@ class QueueController(QObject):
             except (SecretError, OSError, TimeoutError) as error:
                 write_log(f"Sign-in for {job['site']} couldn't be used: {error}", "critical")
                 context.store.update_account(account["id"], status="expired")
+        running.auth, running.options = auth, options
+
+        def saved(info: dict[str, Any], path: Path) -> None:
+            with running.lock:
+                running.files.append((info, str(path)))
+
+        def noted(event: Event) -> None:
+            if event.kind == "error":  # yt-dlp's own words, for the log; the row shows the plain one
+                write_log(f"Download {job['id']}: {event.text}", "critical")
+
         try:
+            if options.kind == "photo":
+                return self._save_pictures(running, job, source, auth, options, saved, images_only=False)
             root = Path(job["output_root"])
             paths = RunPaths(root, Path(running.archive), context.job_dir(job["id"]), context.cache_dir)
             urls = tuple(str(item["url"]) for item in context.store.job_items(job["id"]) if item["url"]) \
                 if job["batch"] else ()
             spec = JobSpec(job["url"], source, options, paths, auth, max_attempts, retry_delay, skip, urls,
                            job["folder"])
-
-            def saved(info: dict[str, Any], path: Path) -> None:
-                with running.lock:
-                    running.files.append((info, str(path)))
-
-            def noted(event: Event) -> None:
-                if event.kind == "error":  # yt-dlp's own words, for the log; the row shows the plain one
-                    write_log(f"Download {job['id']}: {event.text}", "critical")
-
-            executor = JobExecutor(spec, context.tools, on_file=saved, on_event=noted,
-                                   update_tools=self._tools.update_ytdlp, stall_seconds=self._stall_seconds,
-                                   runner=self._program_runner, lyrics_fetch=self._lyrics_fetch)
+            executor: JobExecutor | LanesExecutor | SpotifyExecutor
+            run_options: dict[str, Any] = {"on_file": saved, "on_event": noted, "update_tools": self._tools.update_ytdlp,
+                                           "runner": self._program_runner, "lyrics_fetch": self._lyrics_fetch,
+                                           "stall_seconds": self._stall_seconds}
+            if source.site == "spotify":
+                # The songs come from YouTube; the ones Download options picked are in the options' items.
+                executor = SpotifyExecutor(spec, context.tools, context.cache_dir / "spotdl", **run_options)
+            elif options.videos_at_once > 1 and source.is_collection:
+                executor = LanesExecutor(spec, context.tools, options.videos_at_once, **run_options,
+                                         controls=partial(self._controls, job["id"]))
+            else:
+                key = (job["url"], int(account["id"]) if account else 0)
+                executor = JobExecutor(spec, context.tools, **run_options, controls=partial(self._controls, job["id"]),
+                                       details=partial(self._known_details, key, source, auth))
             running.executor = executor
             if running.stop_reason:
                 return JobResult("stopped")
-            return executor.run()
+            result = executor.run()
+            if result.state != "done" and not running.stop_reason:
+                context.details.forget((job["url"], int(account["id"]) if account else 0))
+            if has_photos_pass(source, options) and pictures_follow(result) and not running.stop_reason:
+                # The post's pictures, after its videos (yt-dlp saves no pictures).
+                pictures = self._save_pictures(running, job, source, auth, options, saved, images_only=True)
+                result = merge_results(result, pictures)
+            return result
         finally:
+            running.describe_stop.set()  # before the sign-in it reads with is taken back
             if checkout is not None and account is not None:
                 try:
                     context.vault.checkin(account["id"], checkout)
                 except (SecretError, OSError, TimeoutError) as error:
                     write_log(f"Sign-in cookies couldn't be stored back: {error}", "critical")
+
+    def _known_details(self, key: tuple[str, int], source: Source, auth: Auth | None) -> dict[str, Any] | None:
+        """On the pool: the link's details from Download options, else from what its site serves to
+        everyone; None leaves the link to yt-dlp."""
+        info = self._context.details.get(key)
+        if info is None and auth is None and self._pages is not None:
+            info = read_public(source, key[0], self._pages)
+        return info
+
+    def _save_pictures(self, running: _Running, job: dict[str, Any], source: Source, auth: Auth | None,
+                       options: DownloadOptions, saved: Callable[[dict[str, Any], Path], None],
+                       images_only: bool) -> JobResult:
+        """On the pool: save a picture link's pictures, or (images_only) a post's after its videos."""
+        pictures = staging_root("photo") if options.vault else self._context.download_root("photo")
+        spec = GallerySpec(job["url"], source, pictures,
+                           self._context.job_dir(job["id"]) / "pictures", auth, options, images_only, job["title"])
+        gallery = GalleryExecutor(spec, self._context.tools, on_file=saved, runner=self._program_runner)
+        running.executor = gallery  # stop and progress reach the pictures now
+        if running.stop_reason:
+            return JobResult("stopped", kind="photo")
+        return gallery.run()
 
     def _extract_audio(self, running: _Running, job: dict[str, Any], options: DownloadOptions) -> JobResult:
         """On the pool: write a downloaded video's audio into the audio folder."""
@@ -1006,7 +1322,7 @@ class QueueController(QObject):
     def _take_updates(self, running: _Running) -> bool:
         """Store what the download learned about its videos (its list, skips, stalls); True when any changed."""
         executor = running.executor
-        if not isinstance(executor, JobExecutor):
+        if not isinstance(executor, (JobExecutor, LanesExecutor, SpotifyExecutor)):
             return False
         updates = executor.take_updates()
         job = self._context.store.job(running.job_id)
@@ -1022,6 +1338,7 @@ class QueueController(QObject):
                     # A playlist without its own picture shows its first video's.
                     store.update_job(running.job_id, thumbnail=str(value[0]["thumbnail"]))
                     job = store.job(running.job_id) or job
+                self._describe(running)
                 changed = True
             elif kind == "dropped":
                 store.drop_item(running.job_id, str(value))
@@ -1039,7 +1356,47 @@ class QueueController(QObject):
         if states:
             store.set_item_states(running.job_id, states)
             changed = True
-        return changed
+        return self._store_details(running, job) or changed
+
+    def _describe(self, running: _Running) -> None:
+        """Read the details of the waiting videos the list named by link only (no title), each video
+        once per run; the rows fill in as they arrive (see core.describe)."""
+        items = [item for item in self._context.store.job_items(running.job_id)
+                 if not item["title"] and item["url"] and item["state"] == "pending"
+                 and item["item_id"] not in running.described_ids]
+        if not items or running.describe_stop.is_set():
+            return
+        try:
+            tools = self._context.tools()
+        except RuntimeError:
+            return
+        running.described_ids.update(item["item_id"] for item in items)
+
+        def found(details: Details) -> None:
+            with running.lock:
+                running.described.append(details)
+
+        def failed(message: str) -> None:
+            write_log(f"Reading the videos' details failed: {message}", "critical")
+
+        self._describe_runner.start(describe, [(item["item_id"], item["url"]) for item in items], tools,
+                                    self._context.cache_dir, found, running.auth, running.options,
+                                    running.describe_stop, self._program_runner, on_error=failed)
+
+    def _store_details(self, running: _Running, job: dict[str, Any]) -> bool:
+        """Store the videos' details read since the last look (on the GUI thread); True when any."""
+        with running.lock:
+            found, running.described = running.described, []
+        if not found:
+            return False
+        store = self._context.store
+        store.describe_items(running.job_id, [(item.id, item.title, item.duration, item.thumbnail) for item in found])
+        if not job["thumbnail"]:
+            # A playlist without its own picture shows its first video's.
+            first = next((item["thumbnail"] for item in store.job_items(running.job_id) if item["thumbnail"]), "")
+            if first:
+                store.update_job(running.job_id, thumbnail=first)
+        return True
 
     def _drain_files(self, running: _Running) -> bool:
         """Record finished files in the library (on the GUI thread); True when there were any."""
@@ -1055,6 +1412,8 @@ class QueueController(QObject):
             if title:
                 self._context.store.update_job(running.job_id, title=title, thumbnail=thumbnail)
                 job = self._context.store.job(running.job_id)
+        if job is not None and files and self._seal_into_vault(job, files):
+            return True
         for info, path in files:
             try:
                 size = Path(path).stat().st_size
@@ -1062,20 +1421,24 @@ class QueueController(QObject):
                 size = 0
             extension = Path(path).suffix[1:].lower()
             height, duration = info.get("height"), info.get("duration")
-            group_key, group_title = group_of(Path(path), Path(job["output_root"]) if job else None)
+            # A post's pictures go under the pictures folder, whatever folder its videos went to.
+            root = str(info.get("_root") or (job["output_root"] if job else ""))
+            group_key, group_title = group_of(Path(path), Path(root) if root else None)
+            kind = "photo" if extension in IMAGE_EXTENSIONS else "audio" if extension in AUDIO_EXTENSIONS else "video"
             position = info.get("playlist_index")
+            subtitles, lyrics = saved_extras(Path(path), kind, info)
             history_id = self._context.store.add_history(
                 path, job_id=running.job_id, video_id=str(info.get("id") or ""),
-                site=job["site"] if job else "", kind="audio" if extension in AUDIO_EXTENSIONS else "video",
+                site=job["site"] if job else "", kind=kind,
                 title=str(info.get("title") or Path(path).stem),
                 uploader=str(info.get("uploader") or info.get("channel") or ""),
                 url=str(info.get("webpage_url") or ""),
-                height=height if isinstance(height, int) else 0,
+                height=short_side(height, info.get("width")),
                 duration=float(duration) if isinstance(duration, (int, float)) else 0.0,
                 size=size, thumbnail=str(info.get("thumbnail") or (job or {}).get("thumbnail", "")),
                 group_key=group_key, group_title=group_title,
                 position=position if isinstance(position, int) else 0,
-                output_root=job["output_root"] if job else "")
+                output_root=root, subtitles=int(subtitles), lyrics=int(lyrics))
             if job is not None and info.get("id") and source_of(job).is_collection:
                 # A video the list didn't name (a site without a playlist file) is added as it is saved.
                 self._context.store.add_items(running.job_id, [{
@@ -1086,6 +1449,40 @@ class QueueController(QObject):
             self.fileSaved.emit(history_id, path)
         return bool(files)
 
+    @staticmethod
+    def _vault_of(job: dict[str, Any]) -> str:
+        """The vault a job's files are sealed into ("" for a download kept in the download folders)."""
+        try:
+            return DownloadOptions.from_dict(json.loads(job["options_json"])).vault
+        except (ValueError, TypeError):
+            return ""
+
+    def _seal_into_vault(self, job: dict[str, Any], files: list[tuple[dict[str, Any], str]]) -> bool:
+        """A download bound for a vault: hand its files to gfgLock instead of the Library. True when it was."""
+        if not self._vault_of(job):
+            return False
+        options = DownloadOptions.from_dict(json.loads(job["options_json"]))
+        settings = load_settings().get("downloads", {})
+        name = str(settings.get("vault_name") or "") if settings.get("vault") == options.vault else ""
+        batches: dict[str, SealBatch] = {}
+        for info, path in files:
+            saved = Path(path)
+            extension = saved.suffix[1:].lower()
+            base = "Pictures" if extension in IMAGE_EXTENSIONS else "Music" if extension in AUDIO_EXTENSIONS else "Videos"
+            root = str(info.get("_root") or job["output_root"] or "")
+            _key, group_title = group_of(saved, Path(root) if root else None)
+            into = f"{base}/{group_title.replace(' · ', '/')}" if group_title else base
+            batch = batches.setdefault(into, SealBatch(options.vault, options.vault_pin, name or "chosen", into))
+            batch.files.extend(with_sidecars(saved))
+            if info.get("id") and source_of(job).is_collection:
+                self._context.store.add_items(job["id"], [{
+                    "id": str(info["id"]), "title": str(info.get("title") or ""),
+                    "url": str(info.get("webpage_url") or ""), "thumbnail": str(info.get("thumbnail") or "")}])
+                self._context.store.set_item_state(job["id"], str(info["id"]), "done")
+        for batch in batches.values():
+            self._vault_sealer.seal(batch)
+        return True
+
     def _finished(self, running: _Running, result: JobResult) -> None:
         self._drain_files(running)
         self._take_updates(running)
@@ -1094,6 +1491,7 @@ class QueueController(QObject):
         self._running.pop(running.job_id, None)
         self._snapshots.pop(running.job_id, None)
         self._settle(running, result)
+        self._requeue_asked(running.job_id)
         self.busyChanged.emit()
         self._after_change()
         self._check_finished_queue()
@@ -1151,8 +1549,10 @@ class QueueController(QObject):
         settings = load_settings()
         notify = bool(settings.get("notifications", {}).get("enabled", True))
         if state == "done" and notify:
+            # A vault download's file is sealed and deleted, so there is no file to show.
+            shown = str(result.files[-1]) if result.files and not self._vault_of(job) else ""
             self._notifier.notify("Audio extracted" if job["input_path"] else "Download finished", f"{name}\n{message}",
-                                  str(result.files[-1]) if result.files else "")
+                                  shown)
         elif state == "needs_auth":
             self.signInNeeded.emit(job["site"])
             if notify:
@@ -1283,10 +1683,15 @@ class QueueController(QObject):
         self._context.store.delete_jobs(job_ids)
         for job_id in job_ids:
             self._clear_scratch(job_id)
+        with self._asked_lock:
+            for job_id in job_ids:
+                for asked in (self._first, self._retried, self._asked):
+                    asked.pop(job_id, None)
 
     def _clear_scratch(self, job_id: int) -> None:
         """Forget what this app kept about a job id: its scratch folder (journal, unfinished files) and Play file."""
         self._last_files.pop(job_id, None)
+        self._last_records.pop(job_id, None)
         shutil.rmtree(self._context.job_dir(job_id), ignore_errors=True)
 
     def _mark_downloaded_before(self, job: dict[str, Any]) -> None:
@@ -1420,19 +1825,21 @@ class QueueController(QObject):
                 self._context.store.update_job(job_id, title=title, thumbnail=job["thumbnail"] or snap.thumbnail)
                 job = self._context.store.job(job_id) or job
                 relist = True
-            if self._current.get(job_id) != snap.item_id:
+            active = active_items(snap)
+            if self._current.get(job_id) != tuple(active):
                 # The list moved on to another video: the one before shows how it ended.
-                self._current[job_id] = snap.item_id
+                self._current[job_id] = tuple(active)
                 relist = True
             if relist:
                 continue  # the whole list is rebuilt below
             total = int(job["items_total"] or 0) if job["items_total"] > 1 else 0
             counts = self._context.store.item_counts(job_id) if total else {}
-            values = self._live_values(job, snap, counts, self._item_number(job_id, snap.item_id) if total else 0)
+            values = self._live_values(job, snap, counts, self._item_numbers(job_id, active) if total else [])
             fractions.append(max(values["progress"], 0.0))
             self._model.update(job_key(job_id), values)
-            if total and snap.item_id and self._model.row_of(entry_key(job_id, snap.item_id)) >= 0:
-                self._model.update(entry_key(job_id, snap.item_id), running_values(snap))
+            for item_id, lane in active.items() if total else ():
+                if self._model.row_of(entry_key(job_id, item_id)) >= 0:
+                    self._model.update(entry_key(job_id, item_id), running_values(lane))
         if relist:
             self._sync_model()
             fractions = [max(float(self._model.get(self._model.row_of(job_key(job_id))).get("progress", 0.0)), 0.0)
@@ -1458,9 +1865,17 @@ class QueueController(QObject):
         self.changed.emit()
 
     def _sync_model(self) -> None:
+        jobs = jobs_by_group(self._context.store.jobs())
+        groups = [job_group(job["state"]) for job in jobs]
         rows: list[dict[str, Any]] = []
-        for job in self._context.store.jobs():
-            rows += self._rows_of(job)
+        for place, job in enumerate(jobs):
+            block = self._rows_of(job)
+            # Move up and Move down stay inside the download's group (see move()).
+            block[0]["canMoveUp"] = place > 0 and groups[place - 1] == groups[place]
+            block[0]["canMoveDown"] = place + 1 < len(jobs) and groups[place + 1] == groups[place]
+            # Download first: a waiting download not already next.
+            block[0]["canFirst"] = groups[place] == WAITING_GROUP and block[0]["canMoveUp"]
+            rows += block
         self._model.sync(rows)
 
     def _rows_of(self, job: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1480,52 +1895,66 @@ class QueueController(QObject):
         total = int(job["items_total"] or 0) if job["items_total"] > 1 else 0
         counts = store.item_counts(job_id) if total else {}
         expanded = self._expanded.get(job_id, total <= OPEN_UP_TO)
-        row = job_row(job, self._context.site(job["site"]).label, self._last_files.get(job_id, ""), counts, expanded,
-                      options.get("kind", "video"))
+        last_file = self._last_files.get(job_id, "")
+        row = job_row(job, self._context.site(job["site"]).label, last_file, counts, expanded,
+                      options.get("kind", "video"), self._last_record(job_id, last_file) if not total else None)
         snap = self._snapshots.get(job_id) if job_id in self._running else None
+        active = active_items(snap) if snap is not None else {}
         items = store.job_items(job_id) if total and row["expanded"] else []
         if snap is not None:
             self._numbers.pop(job_id, None)  # the list may have changed: count again
-            row.update(self._live_values(job, snap, counts, self._item_number(job_id, snap.item_id) if total else 0))
+            row.update(self._live_values(job, snap, counts, self._item_numbers(job_id, active) if total else []))
+        row.update(videos_at_once_values(job, options, total))
         rows = [row]
         if row["expanded"]:
-            saved = self._saved_files(job, items)
+            saved = self._saved_records(job, items)
             noun_kind = "audio" if kind == "audio" else "video"
-            rows += [entry_row(job, item, number, noun_kind, saved.get(item["item_id"], ""), snap)
-                     for number, item in enumerate(items, start=1)]
+            rows += entries_by_group([entry_row(job, item, number, noun_kind, saved.get(item["item_id"]),
+                                                active.get(item["item_id"]))
+                                      for number, item in enumerate(items, start=1)])
         return rows
 
-    def _item_number(self, job_id: int, item_id: str) -> int:
-        """Where the video now downloading is in its playlist, asked of the store once per video."""
-        cached = self._numbers.get(job_id)
-        if cached is None or cached[0] != item_id:
-            cached = (item_id, self._context.store.item_number(job_id, item_id) if item_id else 0)
-            self._numbers[job_id] = cached
+    def _last_record(self, job_id: int, path: str) -> dict[str, Any] | None:
+        """The library record of a download's last saved file, looked up once per file."""
+        if not path:
+            return None
+        cached = self._last_records.get(job_id)
+        if cached is None or cached[0] != path:
+            cached = (path, self._context.store.history_for_path(path))
+            self._last_records[job_id] = cached
         return cached[1]
 
+    def _item_numbers(self, job_id: int, active: dict[str, Snapshot]) -> list[int]:
+        """Where the videos now downloading are in their playlist, each asked of the store once."""
+        known = self._numbers.setdefault(job_id, {})
+        for item_id in active:
+            if item_id not in known:
+                known[item_id] = self._context.store.item_number(job_id, item_id)
+        return [known[item_id] for item_id in active if known[item_id]]
+
     def _live_values(self, job: dict[str, Any], snap: Snapshot, counts: dict[str, int],
-                     number: int) -> dict[str, Any]:
+                     numbers: list[int]) -> dict[str, Any]:
         """A running download's row values: one video's progress, or a playlist's steady overall progress
-        (`number` is the current video's place in the list)."""
+        (`numbers` are the current videos' places in the list)."""
         total = int(job["items_total"] or 0)
         if total <= 1:
             values = running_values(snap)
             values["itemText"] = ""
             return values
         kind = json.loads(job["options_json"]).get("kind", "video")
-        return collection_values(snap, counts, total, kind, number)
+        return collection_values(snap, counts, total, kind, numbers)
 
-    def _saved_files(self, job: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, str]:
-        """The file each saved (or earlier downloaded) video of a playlist is in, by video ID, for Play."""
+    def _saved_records(self, job: dict[str, Any], items: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        """The library record of each saved (or earlier downloaded) video of a playlist, by video ID: its
+        file for Play, and its facts for its row."""
         store = self._context.store
-        saved = {str(record["video_id"]): str(record["filepath"]) for record in store.history_for_job(job["id"])
-                 if record["video_id"]}
+        saved = {str(record["video_id"]): record for record in store.history_for_job(job["id"]) if record["video_id"]}
         earlier = [item["item_id"] for item in items if item["state"] == "archived" and item["item_id"] not in saved]
         if earlier:
             kind = DownloadOptions.from_dict(json.loads(job["options_json"])).kind
             for record in store.history_of_video(job["site"], earlier, ""):
                 if record["kind"] == kind and str(record["video_id"]) not in saved:
-                    saved[str(record["video_id"])] = str(record["filepath"])
+                    saved[str(record["video_id"])] = record
         return saved
 
     # ── Lifetime ──────────────────────────────────────────────────────────
@@ -1542,6 +1971,7 @@ class QueueController(QObject):
             running.stop("shutdown")
         self._runner.shutdown(10_000)
         self._quick_runner.shutdown(2000)
+        self._describe_runner.shutdown(2000)
         for running in list(self._running.values()):
             self._drain_files(running)
             self._take_updates(running)

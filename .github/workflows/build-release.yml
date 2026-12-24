@@ -6,6 +6,7 @@ on:
     tags:
       - 'v[0-9]*'
 
+# The release is created with RELEASE_PAT (see the last step), so the workflow token only reads.
 permissions:
   contents: read
 
@@ -14,7 +15,7 @@ jobs:
     runs-on: windows-2025
 
     permissions:
-      contents: write  # gh release create
+      contents: read
       actions: read    # SignPath reads this run and downloads the files to sign
 
     steps:
@@ -229,10 +230,12 @@ jobs:
           python scripts\sign_update.py build\update.json --expect gfgmd\config\defaults.py
           if ($LASTEXITCODE -ne 0) { throw "sign_update.py failed (exit $LASTEXITCODE)" }
 
+      # Creates and publishes the release with RELEASE_PAT, not the workflow token: events the
+      # workflow token fires don't start other workflows, so winget-release.yml would never run.
       - name: Create GitHub Release
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_PAT }}
           TAG: ${{ github.ref_name }}
           APP_NAME: ${{ steps.meta.outputs.APP_NAME }}
           FILE_NAME: ${{ steps.meta.outputs.FILE_NAME }}

@@ -3,18 +3,23 @@
 import json
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 from gfgmd.controllers.queue_ctrl import QueueController, base_options
-from gfgmd.controllers.queue_rows import entry_row, job_key, running_values
+from gfgmd.controllers.queue_rows import collection_values, entry_row, job_key, running_values, videos_at_once_values
 from gfgmd.core import extract, naming
 from gfgmd.core.naming import group_of
+from gfgmd.core.command import VAULT_ARCHIVE, RunPaths
 from gfgmd.core.extract import VideoProbe
-from gfgmd.core.progress import Snapshot
+from gfgmd.core.jobs import JobExecutor, JobSpec
+from gfgmd.core.options import DownloadOptions
+from gfgmd.core.progress import PHASE_DOWNLOAD, Snapshot
 from gfgmd.core.runner import run_to_completion
+from gfgmd.core.sources import Source
 from gfgmd.core.tools import ToolSet
 from gfgmd.services import recycle as recycle_module
 from gfgmd.services.context import AppContext
@@ -22,7 +27,7 @@ from gfgmd.services.notifier import Notifier
 from gfgmd.services.tool_manager import ToolManager
 from gfgmd.utils.settings import get_default_settings, load_settings, save_settings
 
-TOOLS = ToolSet("FAKE-YT-DLP", "ffmpeg", "ffprobe", "deno")
+TOOLS = ToolSet("FAKE-YT-DLP", "ffmpeg", "ffprobe", "deno", gallery_dl="FAKE-GALLERY-DL")
 
 
 @pytest.fixture
@@ -32,6 +37,7 @@ def context(tmp_path: Path, monkeypatch) -> AppContext:
     settings = get_default_settings()
     settings["downloads"]["folder"] = str(tmp_path / "Downloads")
     settings["downloads"]["audio_folder"] = str(tmp_path / "Music")
+    settings["downloads"]["photo_folder"] = str(tmp_path / "Pictures")
     settings["notifications"]["enabled"] = False
     save_settings(settings)
     yield context
@@ -52,13 +58,14 @@ def fake_ffmpeg(command, on_line, stop):
 
 
 @pytest.fixture
-def queue(qapp, context, fake_ytdlp):
+def queue(qapp, context, fake_ytdlp, fake_gallerydl):
     def runner(command, on_line, stop):
         if command[0] == TOOLS.ffmpeg:
             return fake_ffmpeg(command, on_line, stop)
+        if command[0] == TOOLS.gallery_dl:
+            return run_to_completion(fake_gallerydl + command[1:], on_line, stop)
         return run_to_completion(fake_ytdlp + command[1:], on_line, stop)
     notifier = Notifier(lambda: None, lambda path: None)
-    notifier.attach(None)
     controller = QueueController(context, ToolManager(context), notifier, runner=runner)
     yield controller
     controller.shutdown()
@@ -90,6 +97,114 @@ def test_download_finishes_and_reaches_the_library(qapp, queue, context):
     row = queue.model.get(0)
     assert row["jobState"] == "done" and row["title"] == "Clip" and row["format"] == "MP4"
     assert queue.busy is False
+
+
+def test_a_list_named_by_link_only_shows_its_waiting_videos_details(qapp, queue, context):
+    """Queued straight from the link box, a list yt-dlp names by link only shows each waiting video's
+    ID, then its own title, length, and thumbnail, read while the download starts; the list takes its
+    first video's picture. A video that can't be read keeps its ID."""
+    queue.addLinks("https://fake.test/untitled", "video")
+    job_id = context.store.jobs()[0]["id"]
+
+    def items() -> dict:
+        return {item["item_id"]: item for item in context.store.job_items(job_id)}
+
+    assert wait_for(qapp, lambda: items().get("x96wx3i", {}).get("thumbnail") == "https://img.fake.test/x96wx3i/x240")
+    assert context.store.job(job_id)["state"] == "running"  # before the download got to it
+    waiting = items()
+    assert (waiting["x96wx3i"]["title"], waiting["alias7"]["title"]) == ("Episode x96wx3i", "Episode alias7")
+    assert waiting["x96wx3i"]["duration"] > 0 and waiting["gone4"]["title"] == ""
+    assert context.store.job(job_id)["thumbnail"] == "https://img.fake.test/x96zaza/x240"
+    gone = entry_row(context.store.job(job_id), waiting["gone4"], 3, "video", "", None)
+    assert gone["title"] == "gone4"
+    assert wait_for(qapp, lambda: states(context) == ["done"])
+
+
+def test_a_list_downloads_several_videos_at_once_and_says_which(qapp, queue, context):
+    """Videos at once: two runs share the list; its row names both videos, each video's row shows its
+    own progress, and Downloads at once still counts the list as one download."""
+    assert queue.addLinksWith("https://fake.test/lanes", {"kind": "video", "videos_at_once": 2}) == 1
+    job_id = context.store.jobs()[0]["id"]
+    queue.setExpanded(job_id, True)
+    seen: list[str] = []
+
+    def watch() -> bool:
+        row = queue.model.get(queue.model.row_of(job_key(job_id)))
+        seen.append(row.get("itemText", ""))
+        return context.store.job(job_id)["state"] == "done"
+
+    assert wait_for(qapp, watch)
+    assert any(text.startswith("Videos ") and " of 8" in text for text in seen)
+    assert queue.runningCount == 0 and len(context.store.history()) == 8
+    row = queue.model.get(queue.model.row_of(job_key(job_id)))
+    assert (row["videosAtOnce"], row["canVideosAtOnce"]) == (2, False)  # done: nothing left to share out
+
+
+def test_a_list_row_names_every_video_in_progress_and_adds_up_their_progress():
+    downloading = Snapshot(stage="Downloading", phase=PHASE_DOWNLOAD, item_id="a", item_fraction=0.5, speed=2048.0)
+    other = Snapshot(stage="Downloading", phase=PHASE_DOWNLOAD, item_id="b", item_fraction=0.25, speed=1024.0)
+    one = collection_values(downloading, {"done": 2}, 10, "video", [4])
+    assert one["itemText"] == "Video 4 of 10" and one["progress"] == pytest.approx(0.25)
+    both = collection_values(replace(downloading, lanes=[downloading, other], speed=3072.0), {"done": 2}, 10, "audio",
+                             [6, 5])
+    assert both["itemText"] == "Songs 5, 6 of 10" and both["progress"] == pytest.approx(0.275)
+    assert "3.0 KB/s" in both["detail"]
+
+
+@pytest.mark.parametrize("job, total, changeable", [
+    ({"source_kind": "playlist", "input_path": "", "site": "youtube", "state": "queued"}, 0, True),
+    ({"source_kind": "generic", "input_path": "", "site": "dailymotion", "state": "running"}, 97, True),
+    ({"source_kind": "generic", "input_path": "", "site": "vimeo", "state": "running"}, 0, False),  # one video
+    ({"source_kind": "playlist", "input_path": "", "site": "spotify", "state": "queued"}, 20, False),
+    ({"source_kind": "playlist", "input_path": "", "site": "youtube", "state": "done"}, 20, False),
+    ({"source_kind": "video", "input_path": "C:/v.mp4", "site": "youtube", "state": "queued"}, 0, False),
+])
+def test_videos_at_once_is_offered_for_lists_still_to_finish(job, total, changeable):
+    values = videos_at_once_values(job, {"videos_at_once": 3}, total)
+    assert values == {"videosAtOnce": 3, "canVideosAtOnce": changeable}
+    assert videos_at_once_values(job, {}, total)["videosAtOnce"] == 1
+
+
+def test_changing_videos_at_once_starts_the_list_again_from_where_it_was(qapp, queue, context):
+    queue.addLinks("https://fake.test/lanes", "video")
+    job_id = context.store.jobs()[0]["id"]
+    assert wait_for(qapp, lambda: len(context.store.history()) >= 1)
+    assert queue.model.get(queue.model.row_of(job_key(job_id)))["canVideosAtOnce"]
+    queue.setVideosAtOnce(job_id, 3)
+    queue.setVideosAtOnce(job_id, 9)  # out of range: ignored
+    assert json.loads(context.store.job(job_id)["options_json"])["videos_at_once"] == 3
+    assert wait_for(qapp, lambda: context.store.job(job_id)["state"] == "done")
+    ids = [record["video_id"] for record in context.store.history()]
+    assert sorted(ids) == [f"lanevideo{number:02d}" for number in range(1, 9)]  # none twice
+
+
+def test_a_saved_files_subtitles_lyrics_and_quality_are_noted(tmp_path):
+    from gfgmd.controllers.queue_ctrl import saved_extras, short_side
+    video = tmp_path / "Clip.mp4"
+    video.write_bytes(b"v")
+    assert saved_extras(video, "video", {}) == (False, False)
+    assert saved_extras(video, "video", {"requested_subtitles": {"en": {"ext": "vtt"}}}) == (True, False)
+    (tmp_path / "Clip.en.srt").write_text("1", encoding="utf-8")
+    assert saved_extras(video, "video", {}) == (True, False)
+    song = tmp_path / "Song.mp3"
+    song.write_bytes(b"a")
+    assert saved_extras(song, "audio", {"requested_subtitles": {"en": {}}}) == (False, False)
+    assert saved_extras(song, "audio", {"_lyrics": True}) == (False, True)
+    (tmp_path / "Song.lrc").write_text("[00:01.00]la", encoding="utf-8")
+    assert saved_extras(song, "audio", {}) == (False, True)
+    assert (short_side(1920, 1080), short_side(720, None), short_side(None, None), short_side(True, 5)) == (1080, 720, 0, 5)
+
+
+def test_a_saved_entry_shows_its_files_facts_and_its_length():
+    job = {"id": 1, "state": "running", "options_json": "{}", "url": "u", "site": "youtube"}
+    item = {"item_id": "a", "title": "A", "url": "", "thumbnail": "", "state": "done", "message": "", "duration": 60.0}
+    record = {"filepath": "C:/V/A (720p).mp4", "kind": "video", "height": 720, "duration": 1887.0, "size": 3_000_000,
+              "subtitles": 1, "lyrics": 0}
+    row = entry_row(job, item, 1, "video", record, None)
+    assert (row["statusText"], row["duration"], row["lastFile"]) == ("Saved", "31:27", "C:/V/A (720p).mp4")
+    assert [fact["text"] for fact in row["facts"]] == ["MP4 720p", "31:27", "2.9 MB", ""]
+    waiting = entry_row(job, {**item, "state": "pending"}, 2, "video", None, None)
+    assert (waiting["facts"], waiting["duration"]) == ([], "1:00")  # the list's own length, before it is saved
 
 
 def test_bad_links_are_reported_not_queued(qapp, queue, context):
@@ -473,7 +588,7 @@ def test_the_list_shows_how_far_a_conversion_has_got():
                     eta=10, overall=0.999, item_count=1, phase="post")
     values = running_values(snap)
     assert values["progress"] == 0.45 and values["statusText"] == "Converting to MP3"
-    assert values["detail"] == "45%  ·  11.4 MB downloaded  ·  about 10 seconds left"
+    assert values["detail"] == "45%  ·  11.4 MB downloaded  ·  About 10 seconds left"
     # Without ffmpeg's progress (merging, or a conversion not started yet) the bar sweeps.
     merging = Snapshot(stage="Putting the video together", downloaded=5, speed=900.0, phase="post")
     assert running_values(merging)["progress"] == -1.0 and "/s" not in running_values(merging)["detail"]
@@ -567,7 +682,6 @@ def test_deleting_a_video_stops_extracting_its_audio_first(qapp, context, fake_y
         return run_to_completion(fake_ytdlp + command[1:], on_line, stop)
 
     notifier = Notifier(lambda: None, lambda path: None)
-    notifier.attach(None)
     released: list[list[str]] = []
     queue = QueueController(context, ToolManager(context), notifier, runner=runner, release_player=released.append)
     video = tmp_path / "Clip (720p).mp4"
@@ -630,7 +744,6 @@ def test_a_stalled_video_waits_while_the_rest_download(qapp, context, fake_ytdlp
     def runner(command, on_line, stop):
         return run_to_completion(fake_ytdlp + command[1:], on_line, stop)
     notifier = Notifier(lambda: None, lambda path: None)
-    notifier.attach(None)
     queue = QueueController(context, ToolManager(context), notifier, runner=runner, stall_seconds=1.0)
     try:
         queue.addLinks("https://fake.test/stall", "video")
@@ -802,3 +915,296 @@ def test_smart_mode_uses_the_video_or_audio_defaults(qapp, queue, context):
     video, audio = (json.loads(job["options_json"]) for job in context.store.jobs())
     assert (video["kind"], video["max_height"], video["embed_thumbnail"]) == ("video", 720, True)
     assert (audio["kind"], audio["embed_thumbnail"]) == ("audio", False)
+
+
+def _history(context: AppContext) -> list[tuple[str, str]]:
+    """(kind, file name) of each library record, sorted."""
+    return sorted((record["kind"], Path(record["filepath"]).name) for record in context.store.history())
+
+
+def test_a_picture_site_link_saves_its_pictures(qapp, queue, context, tmp_path):
+    """A picture site's link saves pictures whatever was chosen, in the pictures folder."""
+    assert queue.addLinks("https://imgur.com/a/album1", "audio") == 1
+    assert wait_for(qapp, lambda: states(context) == ["done"])
+    job = context.store.jobs()[0]
+    assert json.loads(job["options_json"])["kind"] == "photo" and job["output_root"] == str(tmp_path / "Pictures")
+    assert job["message"] == "3 pictures saved"
+    assert wait_for(qapp, lambda: len(context.store.history()) == 3)
+    assert _history(context) == [("photo", "album 01.jpg"), ("photo", "album 02.png"), ("photo", "album 03.gif")]
+    folder = tmp_path / "Pictures" / "Imgur album1"
+    assert sorted(path.name for path in folder.iterdir()) == ["album 01.jpg", "album 02.png", "album 03.gif"]
+    assert queue.model.get(0)["kind"] == "photo"
+    # Saved before: the archive skips them all.
+    queue.addLinks("https://imgur.com/a/album1", "video")
+    assert wait_for(qapp, lambda: states(context) == ["done", "done"])
+    assert context.store.jobs()[1]["message"] == "All 3 were downloaded before"
+
+
+def test_a_direct_picture_link_keeps_its_name(qapp, queue, context, tmp_path):
+    assert queue.addLinks("https://fake.test/sunset.jpg", "video") == 1
+    assert wait_for(qapp, lambda: states(context) == ["done"])
+    assert (tmp_path / "Pictures" / "sunset.jpg").read_bytes() == b"direct"
+    assert wait_for(qapp, lambda: _history(context) == [("photo", "sunset.jpg")])
+
+
+def test_a_post_saves_its_videos_then_its_pictures(qapp, queue, context, tmp_path, fake_gallerydl):
+    assert queue.addLinks("https://x.com/mixed/status/1", "video") == 1
+    assert wait_for(qapp, lambda: states(context) == ["done"])
+    assert context.store.jobs()[0]["message"] == "1 video and 1 picture saved"
+    assert wait_for(qapp, lambda: len(context.store.history()) == 2)
+    assert _history(context) == [("photo", "mixed 01.jpg"), ("video", "Mixed Post (720p).mp4")]
+    # The pictures pass leaves the post's videos to yt-dlp, and its one picture needs no folder.
+    argv = json.loads((Path(fake_gallerydl[-1]) / "gallery-argv.json").read_text(encoding="utf-8"))
+    assert "--filter" in argv and "extractor.twitter.videos=false" in argv
+    assert (tmp_path / "Pictures" / "mixed 01.jpg").is_file() and not (tmp_path / "Pictures" / "X (Twitter) 1").exists()
+    picture = next(record for record in context.store.history() if record["kind"] == "photo")
+    assert picture["output_root"] == str(tmp_path / "Pictures")
+
+
+def test_a_post_with_pictures_only_is_done_with_them(qapp, queue, context, tmp_path):
+    """yt-dlp finds no video in it; the pictures pass saves the post's pictures in its own folder."""
+    assert queue.addLinks("https://x.com/pictures/status/2", "video") == 1
+    assert wait_for(qapp, lambda: states(context) == ["done"])
+    job = context.store.jobs()[0]
+    assert job["message"] == "4 pictures saved" and job["error_key"] == ""
+    folder = tmp_path / "Pictures" / "X (Twitter) 2"
+    assert sorted(path.name for path in folder.iterdir()) == ["post 01.jpg", "post 02.jpg", "post 03.webp",
+                                                              "post 04.jpg"]
+
+
+def test_saving_pictures_can_be_turned_off(qapp, queue, context):
+    settings = load_settings()
+    settings["downloads"]["save_photos"] = False
+    save_settings(settings)
+    queue.addLinks("https://x.com/pictures/status/2", "video")
+    assert wait_for(qapp, lambda: states(context) == ["failed"])
+    assert context.store.jobs()[0]["message"] == "This post has only pictures, no video."
+
+
+def test_a_spotify_album_downloads_its_songs_from_youtube(qapp, queue, context, tmp_path):
+    """Queued as songs whatever was chosen; each found song is saved, named, and listed under the album."""
+    from tests.core.test_spotify import ALBUM_ID, album_page
+    from gfgmd.controllers import queue_ctrl
+
+    class Offline(queue_ctrl.SpotifyExecutor):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, page=lambda url: album_page("Song One", "Nowhere", "Song Three"),
+                             cover=lambda url: b"\xff\xd8\xff", **kwargs)
+    with patch.object(queue_ctrl, "SpotifyExecutor", Offline):
+        assert queue.addLinks(f"https://open.spotify.com/album/{ALBUM_ID}?si=share", "video") == 1
+        assert wait_for(qapp, lambda: states(context) in (["done"], ["failed"]))
+    job = context.store.jobs()[0]
+    assert json.loads(job["options_json"])["kind"] == "audio" and job["output_root"] == str(tmp_path / "Music")
+    assert job["state"] == "done" and job["message"] == "2 songs saved, 1 couldn't be downloaded"
+    assert job["title"] == "Fake Album"
+    assert wait_for(qapp, lambda: len(context.store.history()) == 2)
+    assert sorted(Path(record["filepath"]).name for record in context.store.history()) == [
+        "Fake Artist - Song One.mp4", "Fake Artist - Song Three.mp4"]
+    items = {item["title"]: item["state"] for item in context.store.job_items(job["id"])}
+    assert items == {"Fake Artist - Song One": "done", "Fake Artist - Nowhere": "skipped",
+                     "Fake Artist - Song Three": "done"}
+
+
+
+def test_download_again_saves_a_picture_again(qapp, queue, context, tmp_path):
+    """Download again on a library picture saves it once more, past the pictures archive."""
+    queue.addLinks("https://imgur.com/a/album1", "video")
+    assert wait_for(qapp, lambda: states(context) == ["done"])
+    queue.download_again("https://imgur.com/a/album1", "photo", "jpg")
+    assert wait_for(qapp, lambda: states(context) == ["done", "done"])
+    again = context.store.jobs()[1]
+    options = json.loads(again["options_json"])
+    assert (options["kind"], options["ignore_archive"]) == ("photo", True)
+    assert again["message"] == "3 pictures saved"
+
+
+def job_rows(queue) -> list[dict]:
+    return [row for row in queue.model.rows() if row["rowType"] == "job"]
+
+
+def test_downloads_show_what_is_happening_first(qapp, queue, context):
+    """Downloading, then needing attention, then waiting, then ended; each group in queue order."""
+    queue.pauseAll()
+    states = ["done", "queued", "failed", "running", "paused", "cancelled", "retry_wait", "scheduled", "needs_auth"]
+    queue.addLinks("\n".join(f"https://fake.test/ok?n={n}" for n in range(len(states))), "video")
+    ids = [job["id"] for job in context.store.jobs()]
+    for job_id, state in zip(ids, states):
+        context.store.update_job(job_id, state=state)
+    queue._sync_model()
+    shown = job_rows(queue)
+    assert [row["jobState"] for row in shown] == ["running", "failed", "retry_wait", "needs_auth", "queued", "paused",
+                                                  "scheduled", "done", "cancelled"]
+    edges = {row["jobState"]: (row["canMoveUp"], row["canMoveDown"]) for row in shown}
+    assert edges["running"] == (False, False)  # alone in its group
+    assert (edges["failed"], edges["needs_auth"], edges["paused"]) == ((False, True), (True, False), (True, True))
+
+    # Move up passes the download above it in its group, whatever ended download sits between in the queue.
+    by_state = dict(zip(states, ids))
+    queue.move(by_state["paused"], -1)
+    assert [row["jobState"] for row in job_rows(queue)][4:7] == ["paused", "queued", "scheduled"]
+    queue.move(by_state["paused"], -1)  # the top of its group: nothing to pass
+    assert [row["jobState"] for row in job_rows(queue)][4:7] == ["paused", "queued", "scheduled"]
+    queue.move(by_state["done"], 1)
+    assert [row["jobState"] for row in job_rows(queue)][-2:] == ["cancelled", "done"]
+
+
+def test_a_playlists_videos_show_what_is_happening_first(qapp, queue, context):
+    """The video downloading, then those that couldn't download or wait for another try, then those
+    still to come, then those saved; each group in playlist order, each video with its own number."""
+    from gfgmd.controllers.queue_ctrl import _Running
+    queue.pauseAll()
+    states = {"v1": "done", "v2": "failed", "v3": "pending", "v4": "archived", "v5": "deferred", "v6": "pending",
+              "v7": "skipped", "v8": "pending"}
+    items = [{"id": item_id, "title": item_id.upper(), "index": n, "url": f"https://www.youtube.com/watch?v={item_id}"}
+             for n, item_id in enumerate(states, start=1)]
+    assert queue.addJob("https://www.youtube.com/playlist?list=PLabcdefghijklmnop", {"kind": "video"}, items,
+                        "A list", "", 0)
+    job_id = context.store.jobs()[0]["id"]
+    context.store.set_item_states(job_id, [(item_id, state, "") for item_id, state in states.items()])
+    context.store.update_job(job_id, state="running")
+    snap = Snapshot(stage="Downloading", phase=PHASE_DOWNLOAD, item_id="v6", item_fraction=0.4)
+
+    class Executor:
+        def snapshot(self):
+            return snap
+
+        def take_updates(self):
+            return []
+
+        def partial_files(self):
+            return set()
+
+    running = _Running(job_id, "archive", "youtube", False, context.store.job(job_id)["output_root"])
+    running.executor = Executor()  # type: ignore[assignment]
+    queue._running[job_id] = running
+    queue._snapshots[job_id] = snap
+    try:
+        queue.setExpanded(job_id, True)
+        entries = [(row["itemId"], row["number"]) for row in queue.model.rows() if row["rowType"] == "entry"]
+        assert entries == [("v6", 6), ("v2", 2), ("v5", 5), ("v7", 7), ("v3", 3), ("v8", 8), ("v1", 1), ("v4", 4)]
+        # v6 is saved and v8 starts: v6 takes its place among the saved ones, v8 goes on top.
+        context.store.set_item_states(job_id, [("v6", "done", "")])
+        snap = replace(snap, item_id="v8")
+        queue._snapshots[job_id] = snap
+        queue._sync_model()
+        entries = [row["itemId"] for row in queue.model.rows() if row["rowType"] == "entry"]
+        assert entries == ["v8", "v2", "v5", "v7", "v3", "v1", "v4", "v6"]
+    finally:
+        del queue._running[job_id]
+
+
+def test_one_video_of_a_list_is_paused_put_first_or_tried_again(qapp, queue, context):
+    """Each video's own button: Pause and Resume, Download first, and Try again; an ended list is
+    queued again for what was asked of it, and the list's runs read it all as they start."""
+    queue.pauseAll()
+    items = [{"id": f"v{n}", "title": f"V{n}", "index": n, "url": f"https://www.youtube.com/watch?v=v{n}"}
+             for n in range(1, 6)]
+    assert queue.addLinks("https://fake.test/ok", "video") == 1
+    assert queue.addJob("https://www.youtube.com/playlist?list=PLabcdefghijklmnop", {"kind": "video"}, items,
+                        "A list", "", 0)
+    other, job_id = (job["id"] for job in context.store.jobs())
+    context.store.set_item_states(job_id, [("v2", "failed", "HTTP Error 403"), ("v3", "skipped", "Private video")])
+    context.store.update_job(job_id, skip_ids_json='["v3"]')
+
+    def entries() -> dict:
+        queue._sync_model()
+        return {row["itemId"]: row for row in queue.model.rows() if row["rowType"] == "entry"}
+
+    queue.setExpanded(job_id, True)
+    rows = entries()
+    assert (rows["v1"]["canPauseItem"], rows["v1"]["canFirstItem"], rows["v1"]["canRetryItem"]) == (True, True, False)
+    assert (rows["v2"]["canRetryItem"], rows["v3"]["canRetryItem"], rows["v2"]["canPauseItem"]) == (True, True, False)
+
+    queue.pauseEntry(job_id, "v4")
+    assert (entries()["v4"]["statusText"], entries()["v4"]["canResumeItem"]) == ("Paused", True)
+    queue.firstEntry(job_id, "v5")
+    queue.firstEntry(job_id, "v1")  # the latest asked goes first
+    assert [job["id"] for job in context.store.jobs()][0] == job_id  # first among the waiting downloads
+    queue.retryEntry(job_id, "v3")
+    assert context.store.job(job_id)["skip_ids_json"] == "[]"
+    controls = queue._controls(job_id)
+    assert (controls.held, controls.first, controls.retry) == (("v4",), (1, 5), ("v3",))
+    assert queue._controls(job_id).retry == ()  # handed over once
+    assert other in [job["id"] for job in context.store.jobs()]
+
+    # An ended list is queued again for a video resumed in it.
+    context.store.update_job(job_id, state="done")
+    queue.resumeEntry(job_id, "v4")
+    assert context.store.job(job_id)["state"] == "queued" and entries()["v4"]["statusText"] == "Waiting"
+
+
+def test_download_first_puts_a_waiting_download_next(qapp, queue, context):
+    queue.pauseAll()
+    queue.addLinks("https://fake.test/ok?a=1\nhttps://fake.test/ok?a=2\nhttps://fake.test/ok?a=3", "video")
+    first, second, third = (job["id"] for job in context.store.jobs())
+    queue._sync_model()
+    shown = {row["jobId"]: row["canFirst"] for row in queue.model.rows()}
+    assert shown == {first: False, second: True, third: True}
+    queue.downloadFirst(third)
+    assert [job["id"] for job in context.store.jobs()] == [third, first, second]
+
+
+def test_a_running_list_hears_what_was_asked_of_its_videos(qapp, queue, context, tmp_path):
+    """Pause and Download first restart its run at once; Resume and Try again wait for the run to end."""
+    from gfgmd.controllers.queue_ctrl import _Running
+    queue.pauseAll()
+    items = [{"id": f"v{n}", "title": f"V{n}", "index": n, "url": f"https://www.youtube.com/watch?v=v{n}"}
+             for n in range(1, 4)]
+    assert queue.addJob("https://www.youtube.com/playlist?list=PLabcdefghijklmnop", {"kind": "video"}, items,
+                        "A list", "", 0)
+    job_id = context.store.jobs()[0]["id"]
+    context.store.update_job(job_id, state="running")
+    executor = JobExecutor(JobSpec("u", Source("playlist", "PL"), DownloadOptions(),
+                                   RunPaths(tmp_path, tmp_path / "a.txt", tmp_path / "j", tmp_path / "c")),
+                           lambda: TOOLS)
+    asked: list[tuple] = []
+    executor.replan = lambda restart, number=0, url="": asked.append((restart, number))  # type: ignore[method-assign]
+    running = _Running(job_id, "archive", "youtube", False, "")
+    running.executor = executor
+    queue._running[job_id] = running
+    try:
+        queue.pauseEntry(job_id, "v2")
+        queue.resumeEntry(job_id, "v2")
+        queue.firstEntry(job_id, "v3")
+        assert asked == [(True, 2), (False, 2), (True, 3)]
+        assert context.store.job(job_id)["state"] == "running"  # never queued again while it runs
+    finally:
+        del queue._running[job_id]
+
+
+def test_a_download_bound_for_a_vault_is_sealed_and_kept_out_of_the_library(qapp, queue, context):
+    """With "Save new downloads in a vault", the saved file goes to gfgLock's sealer, not the Library."""
+    settings = load_settings()
+    settings["downloads"].update(vault="a1", vault_name="Personal", vault_pin="fp")
+    settings["notifications"] = {"enabled": True}
+    save_settings(settings)
+    sealed = []
+    queue._vault_sealer.seal = sealed.append
+    posted = []
+    queue._notifier.posted.connect(lambda title, body, has_file: posted.append((title, has_file)))
+    queue.addLinks("https://fake.test/ok", "video")
+    assert wait_for(qapp, lambda: states(context) == ["done"] and sealed and posted)
+    assert posted == [("Download finished", False)]  # its file is sealed, so there is none to show
+    batch = sealed[0]
+    assert (batch.vault, batch.pin, batch.vault_name, batch.into) == ("a1", "fp", "Personal", "Videos")
+    assert batch.files[0].name == "Clip (720p).mp4"
+    assert "vault-staging" in batch.files[0].parts  # staged privately, never in the Videos folder
+    assert not (Path(context.download_root()) / "Clip (720p).mp4").exists()
+    assert context.store.history() == []
+    # Its archive stays in the job's folder (removed with the job), never beside the staged files.
+    job = context.store.jobs()[0]
+    assert queue._job_archive(job) == str(context.job_dir(job["id"]) / VAULT_ARCHIVE)
+    assert not (Path(job["output_root"]) / ".archives").exists()
+
+
+def test_save_as_auto_queues_each_link_as_its_own_kind_and_pictures_forces_pictures(queue, monkeypatch):
+    seen = []
+    monkeypatch.setattr(queue, "_queue_links",
+                        lambda text, options, scope="": seen.append((options.kind, text)) or len(text.split()))
+    pasted = "https://fake.test/ok\nhttps://site.test/p.JPG\nhttps://music.youtube.com/watch?v=dQw4w9WgXcQ"
+    assert queue.addLinks(pasted, "auto") == 3
+    assert sorted(seen) == [("audio", "https://music.youtube.com/watch?v=dQw4w9WgXcQ"),
+                            ("photo", "https://site.test/p.JPG"), ("video", "https://fake.test/ok")]
+    seen.clear()
+    assert queue.addLinks("https://x.com/a/status/1", "photo") == 1
+    assert seen == [("photo", "https://x.com/a/status/1")]

@@ -3,16 +3,22 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// First run (or after a tool goes missing): get yt-dlp, FFmpeg, and Deno with one click, or use
-// copies already on PATH. Shown above the queue until every program is found.
+// First run (or after a tool goes missing): get yt-dlp, FFmpeg, and Deno, with gallery-dl and spotDL,
+// in one click, or use copies already on PATH. Shown above the queue until every required program is
+// found. After that it offers gallery-dl and spotDL while either is missing (an update from a version
+// without them, or a first-run download that failed), until Not now; downloads work without them.
 Rectangle {
     id: card
 
     signal chooseLocations()
 
+    // Only the extras are missing: the app is ready, so the card offers them and can be put off.
+    readonly property bool extrasOnly: toolsController.ready
+
+    // An InfoBar, as Windows 11 draws an offer: a quiet card with its icon on an accent circle.
     implicitHeight: column.implicitHeight + 2 * Theme.spaceLg
     radius: Theme.radiusLarge
-    color: Theme.accentSoft
+    color: Theme.surface
     border.width: 1
     border.color: Theme.border
 
@@ -24,13 +30,14 @@ Rectangle {
 
         RowLayout {
             spacing: Theme.spaceSm
-            Icon { name: "download"; size: Theme.iconLg; color: Theme.accent }
+            SeverityIcon { name: "download" }
             Text {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
-                text: toolsController.busy ? "Getting the download tools..." : "Get the download tools"
+                text: toolsController.busy ? "Getting the download tools..."
+                    : card.extrasOnly ? toolsController.extrasTitle : "Get the download tools"
                 font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSubtitle
+                font.pixelSize: Theme.fontBody
                 font.weight: Font.DemiBold
                 color: Theme.text
             }
@@ -38,9 +45,9 @@ Rectangle {
         Text {
             textFormat: Text.PlainText
             Layout.fillWidth: true
-            text: "The app needs a few free download tools (" + toolsController.downloadSize + "). They come "
-                + "from their official sources, are checked for safety, and stay up to date on their own."
-                + (toolsController.partlyMissing ? " Some of them are missing or damaged." : "")
+            text: card.extrasOnly ? toolsController.extrasOffer
+                : (toolsController.partlyMissing ? "Some are missing or damaged. " : "")
+                  + "Free programs from their official sources, " + toolsController.downloadSize + "."
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontBody
             color: Theme.textMuted
@@ -60,7 +67,7 @@ Rectangle {
             Layout.fillWidth: true
             visible: text.length > 0
             text: toolsController.stage
-            font.family: Theme.fontFamily
+            font.family: Theme.fontFamilySmall
             font.pixelSize: Theme.fontCaption
             color: Theme.textMuted
             elide: Text.ElideRight
@@ -82,17 +89,24 @@ Rectangle {
                 onClicked: toolsController.cancel()
             }
             AppButton {
-                visible: toolsController.foundOnPath && !toolsController.busy
+                visible: !card.extrasOnly && toolsController.foundOnPath && !toolsController.busy
                 text: "Use the installed tools"
                 iconName: "check"
                 onClicked: prefsController.saveSettings({"tools.source": "path"})
             }
             AppButton {
-                visible: !toolsController.busy
+                visible: !card.extrasOnly && !toolsController.busy
                 kind: "ghost"
                 text: "Choose locations"
                 iconName: "folder"
                 onClicked: card.chooseLocations()
+            }
+            AppButton {
+                visible: card.extrasOnly && !toolsController.busy
+                kind: "ghost"
+                text: "Not now"
+                toolTipText: "Later, in Preferences > Tools"
+                onClicked: toolsController.extrasLater()
             }
         }
     }

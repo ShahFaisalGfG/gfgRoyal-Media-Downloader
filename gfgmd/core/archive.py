@@ -22,22 +22,44 @@ def archive_path(output_root: Path, source: Source, profile: str) -> Path:
     return output_root / ARCHIVE_FOLDER / f"{source.archive_key}-{profile}.txt"
 
 
-def read_archive_ids(archive: Path) -> set[str]:
-    """The video IDs recorded in an archive, ignoring a last line cut short by a crash."""
+def archive_lines(archive: Path) -> list[str]:
+    """An archive's whole lines ("extractor id"), without a last line cut short by a crash."""
     try:
         data = archive.read_bytes()
     except FileNotFoundError:
-        return set()
+        return []
     text = data.decode("utf-8", errors="replace")
     lines = text.split("\n")
     if not text.endswith("\n"):
         lines = lines[:-1]  # yt-dlp writes whole lines; a line without its newline is unfinished
+    return [line.strip() for line in lines if " " in line.strip()]
+
+
+def read_archive_ids(archive: Path) -> set[str]:
+    """The video IDs recorded in an archive, ignoring a last line cut short by a crash."""
     ids: set[str] = set()
-    for line in lines:
-        extractor, separator, video_id = line.strip().partition(" ")
-        if extractor and separator and video_id:
+    for line in archive_lines(archive):
+        extractor, _separator, video_id = line.partition(" ")
+        if extractor and video_id:
             ids.add(video_id)
     return ids
+
+
+def gather_archives(archive: Path, copies: Iterable[Path]) -> int:
+    """Add to `archive` the lines its copies gained (runs side by side each write their own copy, as
+    their appends to one file could overwrite one another); returns how many were added."""
+    known = set(archive_lines(archive))
+    added: list[str] = []
+    for copy in copies:
+        for line in archive_lines(copy):
+            if line not in known:
+                known.add(line)
+                added.append(line + "\n")
+    if added:
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        with archive.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.writelines(added)
+    return len(added)
 
 
 def append_archive(archive: Path, extractor: str, video_ids: Iterable[str]) -> int:
