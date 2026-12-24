@@ -2,8 +2,8 @@
 from the player Vimeo makes for other sites, and a video on Reddit's own server (v.redd.it) from its list
 of streams.
 
-The app says who it is and sends no cookies. A Reddit post, which Reddit shows only to browsers and to
-accounts, is left to yt-dlp and the site's sign-in, and so is anything else a site refuses.
+The requests carry no cookies. A Reddit post is left to yt-dlp and the site's sign-in, and so is anything
+else a site refuses.
 """
 
 from __future__ import annotations
