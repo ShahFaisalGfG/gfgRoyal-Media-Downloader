@@ -77,7 +77,7 @@
   "single": false,
   "key": "unsupported",
   "policy": "STOP",
-  "action": ""
+  "action": "open_browser"
  },
  {
   "text": "unable to download video data: HTTP Error 429: Too Many Requests",
@@ -91,9 +91,49 @@
   "text": "unable to download video data: HTTP Error 403: Forbidden",
   "signed_in": true,
   "single": false,
+  "key": "refused",
+  "policy": "UPDATE",
+  "action": ""
+ },
+ {
+  "text": "[reddit] abc: Unable to download JSON metadata: HTTP Error 403: Blocked",
+  "signed_in": true,
+  "single": false,
+  "key": "refused",
+  "policy": "UPDATE",
+  "action": ""
+ },
+ {
+  "text": "[tiktok] abc: Solve the captcha: HTTP Error 403: Forbidden",
+  "signed_in": true,
+  "single": false,
   "key": "bot_check",
   "policy": "UPDATE",
   "action": "signin"
+ },
+ {
+  "text": "[youtube] abc: Video unavailable. This content isn't available, try again later. Your account or the current session has been rate-limited by YouTube",
+  "signed_in": true,
+  "single": false,
+  "key": "rate_limited",
+  "policy": "RETRY",
+  "action": ""
+ },
+ {
+  "text": "[instagram] abc: Requested content is not available, rate-limit reached or login required",
+  "signed_in": true,
+  "single": false,
+  "key": "limited_or_private",
+  "policy": "STOP",
+  "action": "signin"
+ },
+ {
+  "text": "[youtube] abc: The page needs to be reloaded.",
+  "signed_in": true,
+  "single": false,
+  "key": "reload",
+  "policy": "RETRY",
+  "action": ""
  },
  {
   "text": "unable to write data: [Errno 28] No space left on device",
@@ -173,7 +213,7 @@
   "single": false,
   "key": "no_formats",
   "policy": "SKIP",
-  "action": ""
+  "action": "open_browser"
  },
  {
   "text": "[youtube:tab] @jawed: This channel does not have a shorts tab",

@@ -33,14 +33,14 @@ def cache_file(folder: Path, url: str) -> Path:
     return folder / (hashlib.sha1(url.encode("utf-8")).hexdigest() + ".img")
 
 
-def _fetch(url: str, target: Path) -> Path:
+def fetch_image(url: str, target: Path) -> Path:
     """Download one image to target (written atomically); raises on any failure."""
     request = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT})
     # Through the app's proxy; a redirect away from HTTPS is refused before it is followed.
     with web.open_url(request, _TIMEOUT_S) as response:
         data = response.read(MAX_IMAGE_BYTES + 1)
     if len(data) > MAX_IMAGE_BYTES:
-        raise ValueError("thumbnail too large")
+        raise ValueError("image too large")
     image = QImage()
     if not image.loadFromData(data):
         raise ValueError("not an image")
@@ -103,7 +103,7 @@ class ThumbnailCache(QObject):
             return QUrl.fromLocalFile(str(path)).toString()
         if url not in self._pending and url not in self._failed:
             self._pending.add(url)
-            self._runner.start(_fetch, url, path, on_done=lambda _path, u=url: self._arrived(u),
+            self._runner.start(fetch_image, url, path, on_done=lambda _path, u=url: self._arrived(u),
                                on_error=lambda message, u=url: self._missed(u, message))
         return ""
 

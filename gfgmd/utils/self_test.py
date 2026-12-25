@@ -133,6 +133,15 @@ def _check_media() -> None:
             raise RuntimeError(f"the media backend couldn't open a sound file: {error or status.name}")
 
 
+def _check_browser() -> None:
+    """The Browser page can start: Microsoft's WebView2 loader is bundled and loads. The runtime itself
+    belongs to Windows, and the page says so when a PC hasn't got it."""
+    from gfgmd.services.webview2 import load_loader, runtime_version
+
+    load_loader()
+    runtime_version()
+
+
 def _check_updates() -> None:
     """The updater can work: HTTPS with Windows' trusted root certificates, and every signing key reads."""
     import ssl
@@ -152,6 +161,7 @@ CHECKS: list[Check] = [
     ("QML", _check_qml),
     ("Images", _check_images),
     ("Players", _check_media),
+    ("Browser", _check_browser),
     ("Updates", _check_updates),
 ]
 

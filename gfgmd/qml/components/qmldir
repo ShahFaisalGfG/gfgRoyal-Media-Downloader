@@ -1,4 +1,5 @@
 singleton Theme 1.0 Theme.qml
+AddressBar 1.0 AddressBar.qml
 AppButton 1.0 AppButton.qml
 AppCheckBox 1.0 AppCheckBox.qml
 AppDialog 1.0 AppDialog.qml
@@ -20,6 +21,7 @@ EntryItem 1.0 EntryItem.qml
 EntryList 1.0 EntryList.qml
 ExtractAudioDialog 1.0 ExtractAudioDialog.qml
 FactsRow 1.0 FactsRow.qml
+FloatingWindow 1.0 FloatingWindow.qml
 FocusScroll 1.0 FocusScroll.qml
 FormRow 1.0 FormRow.qml
 Icon 1.0 Icon.qml
@@ -28,6 +30,7 @@ LanguagePicker 1.0 LanguagePicker.qml
 LibraryFileItem 1.0 LibraryFileItem.qml
 LibraryGroupItem 1.0 LibraryGroupItem.qml
 LinkField 1.0 LinkField.qml
+LinkNotice 1.0 LinkNotice.qml
 ListSelection 1.0 ListSelection.qml
 MotionIcon 1.0 MotionIcon.qml
 NavPane 1.0 NavPane.qml
@@ -36,6 +39,7 @@ NotificationCard 1.0 NotificationCard.qml
 NowPlaying 1.0 NowPlaying.qml
 OptionsPanel 1.0 OptionsPanel.qml
 OverlayButton 1.0 OverlayButton.qml
+PageVideos 1.0 PageVideos.qml
 PlaylistQuestion 1.0 PlaylistQuestion.qml
 ResizeHandles 1.0 ResizeHandles.qml
 RoundedImage 1.0 RoundedImage.qml
@@ -49,11 +53,13 @@ SelectMark 1.0 SelectMark.qml
 SeverityIcon 1.0 SeverityIcon.qml
 SettingRow 1.0 SettingRow.qml
 SmartBulb 1.0 SmartBulb.qml
+SpeedDial 1.0 SpeedDial.qml
 Spinner 1.0 Spinner.qml
 StatusBadge 1.0 StatusBadge.qml
 StyledComboBox 1.0 StyledComboBox.qml
 StyledSpinBox 1.0 StyledSpinBox.qml
 StyledTextField 1.0 StyledTextField.qml
+TabStrip 1.0 TabStrip.qml
 Thumb 1.0 Thumb.qml
 TitleBar 1.0 TitleBar.qml
 Toast 1.0 Toast.qml

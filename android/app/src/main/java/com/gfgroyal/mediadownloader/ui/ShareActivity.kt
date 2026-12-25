@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gfgroyal.kit.GfgSnackbarHost
 import com.gfgroyal.mediadownloader.app
+import com.gfgroyal.mediadownloader.core.Site
 import com.gfgroyal.mediadownloader.ui.theme.MediaDownloaderTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
@@ -39,7 +40,18 @@ class ShareActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val shared = listOfNotNull(intent?.getStringExtra(Intent.EXTRA_TEXT), intent?.getStringExtra(Intent.EXTRA_SUBJECT)).joinToString("\n")
         val fresh = savedInstanceState == null
-        setContent { MediaDownloaderTheme { ShareScreen(model, shared, fresh, ::finish) } }
+        setContent { MediaDownloaderTheme { ShareScreen(model, shared, fresh, ::browse, ::signIn, ::finish) } }
+    }
+
+    /** The link's page opens in the app itself, whose Browser tab it is. */
+    private fun browse(url: String) {
+        startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_BROWSE, url).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        finish()
+    }
+
+    /** The site's sign-in opens in the app, which gives way to the link sheet again once that is done. */
+    private fun signIn(site: Site) {
+        startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_SIGN_IN, site.key).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
 
@@ -49,7 +61,7 @@ private const val SETTLE_MILLIS = 600L
 
 /** The link sheet for [shared] on a see-through screen; [onDone] once it is closed and its message shown. */
 @Composable
-private fun ShareScreen(model: MainViewModel, shared: String, fresh: Boolean, onDone: () -> Unit) {
+private fun ShareScreen(model: MainViewModel, shared: String, fresh: Boolean, onBrowse: (String) -> Unit, onSignIn: (Site) -> Unit, onDone: () -> Unit) {
     val link by model.linkState.collectAsStateWithLifecycle()
     val asking by model.storageNeeded.collectAsStateWithLifecycle()
     val adding by model.adding.collectAsStateWithLifecycle()
@@ -71,6 +83,6 @@ private fun ShareScreen(model: MainViewModel, shared: String, fresh: Boolean, on
     Box(Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, indication = null, onClick = onDone)) {
         GfgSnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 24.dp))
     }
-    if (link !is LinkState.Idle) LinkSheet(model, link, overApp = true)
+    if (link !is LinkState.Idle) LinkSheet(model, link, onBrowse, onSignIn, overApp = true)
     StoragePermission(model)
 }

@@ -15,19 +15,30 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Audiotrack
 import androidx.compose.material.icons.outlined.ClosedCaption
+import androidx.compose.material.icons.outlined.Fullscreen
+import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
@@ -44,6 +55,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -51,16 +63,25 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toAndroidRect
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.roundToIntRect
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
@@ -68,6 +89,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
+import com.gfgroyal.kit.AuroraBackground
+import com.gfgroyal.kit.GfgTheme
+import com.gfgroyal.mediadownloader.core.pictureHeight
 import com.gfgroyal.mediadownloader.core.volumePercent
 import com.gfgroyal.mediadownloader.core.volumeStep
 import com.gfgroyal.mediadownloader.ui.MenuItem
@@ -79,22 +103,73 @@ import kotlinx.coroutines.delay
 private const val CONTROLS_MS = 3_500L
 private const val SKIP_MS = 10_000L
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
+
+/** How far from the bottom subtitles sit while the controls show: over the seek bar, which is a bigger share of a small picture. */
 private const val SUBTITLES_ABOVE_CONTROLS = 0.2f
+private const val SUBTITLES_ABOVE_SMALL_CONTROLS = 0.28f
+
+/** A window on its side and lower than this has no room for the queue: the picture fills it. */
+private val QUEUE_NEEDS = 480.dp
+
+/** A picture narrower than this gets the small controls. */
+private val SMALL_CONTROLS = 480.dp
+private val QUEUE_WIDTH = 360.dp
 
 /**
- * The video screen: the picture, gestures over it (tap shows the controls, double-tap a side skips 10
- * seconds, a vertical swipe on the left sets brightness and on the right the volume, a pinch fills or
- * fits the screen), and the controls, which a lock button can hide until it is tapped again.
+ * The player's window: the picture at the top with the queue under it (beside it on a tablet held on its
+ * side), or the picture alone in full screen and picture-in-picture.
+ */
+@Composable
+fun VideoScreen(activity: VideoPlayerActivity, player: ExoPlayer) {
+    val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.toSize().toDpSize() }
+    val onItsSide = window.width > window.height
+    val filled = onItsSide && window.height < QUEUE_NEEDS
+    val full = activity.inPip || activity.fullScreen || filled
+    // In split screen the window's shape isn't the player's to change.
+    val canLeave = activity.fullScreen || (filled && !activity.isInMultiWindowMode)
+    val dark = GfgTheme.colors.dark
+    LaunchedEffect(full, dark) { activity.showBars(show = !full, dark = dark) }
+    BackHandler { if (canLeave) activity.leaveFullScreen() else activity.finish() }
+
+    val bars = if (full) WindowInsets(0) else WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).windowInsetsPadding(bars)) {
+        val width = if (onItsSide && !full) maxWidth - QUEUE_WIDTH else maxWidth
+        val height = if (full) maxHeight else pictureHeight(width.value, maxHeight.value, activity.aspect).dp
+        if (!full) {
+            AuroraBackground(Modifier.fillMaxSize(), still = true) {
+                if (onItsSide) {
+                    NowPlaying(activity, Modifier.padding(top = height).width(width))
+                    VideoQueue(activity, Modifier.fillMaxSize().padding(start = width))
+                } else {
+                    Column(Modifier.fillMaxSize().padding(top = height)) {
+                        NowPlaying(activity)
+                        VideoQueue(activity, Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+        // Always the same place in the layout, so the picture goes on as it grows and shrinks.
+        Box(Modifier.size(width, height).background(Color.Black).onGloballyPositioned { activity.pictureAt(it.boundsInWindow().roundToIntRect().toAndroidRect()) }) {
+            Picture(activity, player, full = full, small = width < SMALL_CONTROLS, canLeave = canLeave)
+        }
+    }
+}
+
+/**
+ * The picture, gestures over it (tap shows the controls, double-tap a side skips 10 seconds; in full
+ * screen a vertical swipe on the left sets brightness and on the right the volume, and a pinch fills or
+ * fits the screen), and the controls, which a lock button can hide in full screen until it is tapped again.
  */
 @OptIn(UnstableApi::class)
 @Composable
-fun VideoScreen(activity: VideoPlayerActivity, player: ExoPlayer) {
+private fun Picture(activity: VideoPlayerActivity, player: ExoPlayer, full: Boolean, small: Boolean, canLeave: Boolean) {
     val context = LocalContext.current
     val audio = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     var shown by remember { mutableStateOf(true) }
     var touches by remember { mutableIntStateOf(0) }
-    var locked by remember { mutableStateOf(false) }
-    var fill by remember { mutableStateOf(false) }
+    val locked = activity.locked
+    var wantsFill by remember { mutableStateOf(false) }
+    val fill = wantsFill && full
     var hint by remember { mutableStateOf("") }
     var hintTouch by remember { mutableIntStateOf(0) }
     // While a menu is open the controls stay, so the menu doesn't vanish mid-choice.
@@ -109,22 +184,34 @@ fun VideoScreen(activity: VideoPlayerActivity, player: ExoPlayer) {
         delay(900)
         hint = ""
     }
-    BackHandler { activity.finish() }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize()) {
         AndroidView(
             factory = { PlayerView(it).apply { useController = false; this.player = player } },
             update = {
+                it.keepScreenOn = activity.playing
                 it.resizeMode = if (fill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
-                // Subtitles rise above the seek bar while the controls show.
-                it.subtitleView?.setBottomPaddingFraction(if (shown && !locked) SUBTITLES_ABOVE_CONTROLS else SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION)
+                it.subtitleView?.setBottomPaddingFraction(
+                    when {
+                        !shown || locked -> SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION
+                        full -> SUBTITLES_ABOVE_CONTROLS
+                        else -> SUBTITLES_ABOVE_SMALL_CONTROLS
+                    },
+                )
             },
             modifier = Modifier.fillMaxSize(),
         )
         if (activity.inPip) return@Box
+        if (activity.failed) {
+            Text("This video can't be played", color = Color.White, style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 64.dp))
+        }
         // Gestures; while locked, a tap only shows the lock button.
         Box(
             Modifier.fillMaxSize()
+                .semantics {
+                    onClick(if (shown) "Hide the controls" else "Show the controls") { shown = !shown; poke(); true }
+                }
                 .pointerInput(locked) {
                     detectTapGestures(
                         onTap = { shown = !shown; poke() },
@@ -137,8 +224,8 @@ fun VideoScreen(activity: VideoPlayerActivity, player: ExoPlayer) {
                         },
                     )
                 }
-                .pointerInput(locked) {
-                    if (locked) return@pointerInput
+                .pointerInput(locked, full) {
+                    if (locked || !full) return@pointerInput
                     var left = true
                     var level = 0f
                     detectVerticalDragGestures(
@@ -163,8 +250,8 @@ fun VideoScreen(activity: VideoPlayerActivity, player: ExoPlayer) {
                         },
                     )
                 }
-                .pointerInput(locked) {
-                    if (locked) return@pointerInput
+                .pointerInput(locked, full) {
+                    if (locked || !full) return@pointerInput
                     // Two fingers apart fill the screen, together fit the whole picture.
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
@@ -173,11 +260,13 @@ fun VideoScreen(activity: VideoPlayerActivity, player: ExoPlayer) {
                             val event = awaitPointerEvent()
                             if (event.changes.size >= 2) zoom *= event.calculateZoom()
                         } while (event.changes.any { it.pressed })
-                        if (zoom > 1.15f && !fill) { fill = true; hint = "Fill the screen"; hintTouch++ }
-                        if (zoom < 0.87f && fill) { fill = false; hint = "Fit the picture"; hintTouch++ }
+                        if (zoom > 1.15f && !wantsFill) { wantsFill = true; hint = "Fill the screen"; hintTouch++ }
+                        if (zoom < 0.87f && wantsFill) { wantsFill = false; hint = "Fit the picture"; hintTouch++ }
                     }
                 },
         )
+        // The lock is there for stray touches, and a swipe from the edge is one.
+        BackHandler(locked) { shown = true; poke() }
         if (hint.isNotEmpty()) {
             Text(hint, color = Color.White, style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.align(Alignment.Center).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.6f))
@@ -186,37 +275,46 @@ fun VideoScreen(activity: VideoPlayerActivity, player: ExoPlayer) {
         AnimatedVisibility(shown, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             if (locked) {
                 Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    Round(Icons.Outlined.Lock, "Unlock the controls", Modifier.align(Alignment.CenterStart)) { locked = false; poke() }
+                    Round(Icons.Outlined.Lock, "Unlock the controls", Modifier.align(Alignment.CenterStart)) { activity.lock(false); poke() }
                 }
             } else {
-                Controls(activity, player, fill, onFill = { fill = !fill; poke() }, onLock = { locked = true; poke() }, poke = ::poke,
-                    onMenu = { menuOpen = it; poke() })
+                CompositionLocalProvider(LocalSmallControls provides small) {
+                    Controls(activity, player, full, canLeave, fill, onFill = { wantsFill = !wantsFill; poke() }, poke = ::poke, onMenu = { menuOpen = it; poke() })
+                }
             }
         }
     }
 }
 
+/** Whether the controls lie on a small picture, where the buttons stand closer together. */
+private val LocalSmallControls = staticCompositionLocalOf { false }
+
 @Composable
-private fun Round(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = modifier.padding(8.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.45f))) {
-        Icon(icon, contentDescription = label, tint = Color.White)
-    }
+private fun Round(icon: ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val look = if (LocalSmallControls.current) modifier else modifier.padding(8.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.45f))
+    IconButton(onClick = onClick, modifier = look) { Icon(icon, contentDescription = label, tint = Color.White) }
 }
 
 @Composable
 private fun Controls(
     activity: VideoPlayerActivity,
     player: ExoPlayer,
+    full: Boolean,
+    canLeave: Boolean,
     fill: Boolean,
     onFill: () -> Unit,
-    onLock: () -> Unit,
     poke: () -> Unit,
     onMenu: (Boolean) -> Unit,
 ) {
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).safeDrawingPadding()) {
-        Row(Modifier.fillMaxWidth().align(Alignment.TopStart).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Round(Icons.AutoMirrored.Outlined.ArrowBack, "Close the video") { activity.finish() }
-            Text(activity.current?.title.orEmpty(), color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1,
+    val small = LocalSmallControls.current
+    val edge = if (small) 4.dp else 8.dp
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).then(if (full) Modifier.safeDrawingPadding() else Modifier)) {
+        Row(Modifier.fillMaxWidth().align(Alignment.TopStart).padding(edge), verticalAlignment = Alignment.CenterVertically) {
+            Round(Icons.AutoMirrored.Outlined.ArrowBack, if (canLeave) "Leave full screen" else "Close the video") {
+                if (canLeave) activity.leaveFullScreen() else activity.finish()
+            }
+            // Over the queue the title is under the picture.
+            Text(if (full) activity.current?.title.orEmpty() else "", color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
             MenuButton(Icons.Outlined.Speed, "Speed, now ${activity.speed}×", onMenu) { close ->
                 SPEEDS.forEach { value ->
@@ -239,30 +337,34 @@ private fun Controls(
         }
         Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
             if (activity.hasPrevious()) Round(Icons.Outlined.SkipPrevious, "Previous video") { activity.previous(); poke() }
-            FilledIconButton(onClick = { if (player.isPlaying) player.pause() else player.play(); poke() }, modifier = Modifier.size(76.dp)) {
+            FilledIconButton(onClick = { if (player.isPlaying) player.pause() else activity.play(); poke() }, modifier = Modifier.size(if (small) 56.dp else 76.dp)) {
                 Icon(if (activity.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, contentDescription = if (activity.playing) "Pause" else "Play",
-                    modifier = Modifier.size(40.dp))
+                    modifier = Modifier.size(if (small) 32.dp else 40.dp))
             }
             if (activity.hasNext()) Round(Icons.Outlined.SkipNext, "Next video") { activity.next(); poke() }
         }
-        Column(Modifier.fillMaxWidth().align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 8.dp)) {
-            var dragging by remember { mutableStateOf(false) }
-            var dragged by remember { mutableFloatStateOf(0f) }
-            val duration = activity.durationMs.coerceAtLeast(1)
-            val at = if (dragging) dragged else activity.positionMs.toFloat() / duration
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(clockOf((at * duration).toLong()), color = Color.White, style = MaterialTheme.typography.labelMedium)
-                SeekSlider(
-                    value = at,
-                    onMove = { dragging = true; dragged = it; poke() },
-                    onDone = { player.seekTo((dragged * duration).toLong()); dragging = false },
-                    label = "Position in the video",
-                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-                    trackColor = Color.White.copy(alpha = 0.3f),
-                )
-                Text(clockOf(activity.durationMs), color = Color.White, style = MaterialTheme.typography.labelMedium)
+        var dragging by remember { mutableStateOf(false) }
+        var dragged by remember { mutableFloatStateOf(0f) }
+        val duration = activity.durationMs.coerceAtLeast(1)
+        val at = if (dragging) dragged else activity.positionMs.toFloat() / duration
+        Row(Modifier.fillMaxWidth().align(Alignment.BottomStart).padding(start = 16.dp, end = edge, bottom = if (small) 0.dp else 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(clockOf((at * duration).toLong()), color = Color.White, style = MaterialTheme.typography.labelMedium)
+            SeekSlider(
+                value = at,
+                onMove = { dragging = true; dragged = it; poke() },
+                onDone = { player.seekTo((dragged * duration).toLong()); dragging = false },
+                label = "Position in the video",
+                modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+                trackColor = Color.White.copy(alpha = 0.3f),
+            )
+            Text(clockOf(activity.durationMs), color = Color.White, style = MaterialTheme.typography.labelMedium)
+            if (full) {
                 Round(Icons.Outlined.AspectRatio, if (fill) "Fit the picture" else "Fill the screen", onClick = onFill)
-                Round(Icons.Outlined.LockOpen, "Lock the controls", onClick = onLock)
+                Round(Icons.Outlined.LockOpen, "Lock the controls") { activity.lock(true); poke() }
+                if (canLeave) Round(Icons.Outlined.FullscreenExit, "Leave full screen") { activity.leaveFullScreen(); poke() }
+            } else {
+                Round(Icons.Outlined.Fullscreen, "Full screen") { activity.enterFullScreen(); poke() }
             }
         }
     }
@@ -270,7 +372,7 @@ private fun Controls(
 
 /** A menu of one kind of track (audio or video), each with a tick on the one playing. */
 @Composable
-private fun TrackMenu(activity: VideoPlayerActivity, type: Int, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, single: String, onMenu: (Boolean) -> Unit) {
+private fun TrackMenu(activity: VideoPlayerActivity, type: Int, icon: ImageVector, label: String, single: String, onMenu: (Boolean) -> Unit) {
     val tracks = activity.choices(type)
     MenuButton(icon, label, onMenu) { close ->
         if (tracks.size <= 1) {
@@ -283,7 +385,7 @@ private fun TrackMenu(activity: VideoPlayerActivity, type: Int, icon: androidx.c
 
 /** A round icon button that opens a menu; [onMenu] hears it open and close, and [items] get a way to close it. */
 @Composable
-private fun MenuButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onMenu: (Boolean) -> Unit, items: @Composable (close: () -> Unit) -> Unit) {
+private fun MenuButton(icon: ImageVector, label: String, onMenu: (Boolean) -> Unit, items: @Composable (close: () -> Unit) -> Unit) {
     var open by remember { mutableStateOf(false) }
     fun show(value: Boolean) { open = value; onMenu(value) }
     Box {

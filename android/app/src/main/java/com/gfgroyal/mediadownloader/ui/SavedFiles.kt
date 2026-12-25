@@ -145,29 +145,8 @@ fun Thumbnail(url: String, label: String, modifier: Modifier = Modifier, square:
     }
 }
 
-/**
- * What a download saved and where, in one line: "3:34 · 8.3 MB · gfgRoyal/Audio" for one file,
- * "12 files · 340 MB · gfgRoyal/Video/Road Trip" for a list, "In gfgLock: Photos" for a vault.
- */
-fun savedFacts(items: List<LibraryItem>): String {
-    val first = items.firstOrNull() ?: return ""
-    val place = if (first.uri.isEmpty()) "In ${first.folder.substringBefore('/')}" else first.folder.trimEnd('/')
-    val facts = if (items.size == 1) {
-        listOfNotNull(first.durationMs.takeIf { it > 0 }?.let { formatDuration(it / 1000.0) }, formatBytes(first.size), place)
-    } else {
-        listOf("${items.size} files", formatBytes(items.sumOf { it.size }), place)
-    }
-    return facts.joinToString(" · ")
-}
-
-/** Open a saved file in the app's own player or viewer (songs play in the background), or a vault item in gfgLock. */
+/** Open a saved file in the app's own player or viewer (songs play in the background). */
 fun openSaved(context: Context, item: LibraryItem) {
-    if (item.uri.isEmpty()) {
-        // In a gfgLock vault: gfgLock opens it once the vault is unlocked.
-        context.packageManager.getLaunchIntentForPackage("io.github.shahfaisalgfg.gfglock")?.let(context::startActivity)
-            ?: context.app.say("Install gfgLock to open it")
-        return
-    }
     when (item.kind) {
         "audio" -> context.app.audioPlayer.playFromLibrary(item)
         "video" -> context.startActivity(VideoPlayerActivity.intent(context, item.id))
@@ -211,22 +190,22 @@ fun FileMenu(
     onDelete: () -> Unit,
 ) {
     val context = LocalContext.current
-    val onPhone = item.uri.isNotEmpty()
     DropdownMenu(expanded = expanded, onDismissRequest = onClose) {
         MenuItem("Open", onClose) { openSaved(context, item) }
-        if (onPhone) MenuItem("Open with\u2026", onClose) { openWith(context, item) }
-        if (onPhone) MenuItem("Share", onClose) { shareSaved(context, item) }
-        if (item.kind == "video" && onPhone) MenuItem("Save the audio", onClose, onClick = onExtract)
+        MenuItem("Open with\u2026", onClose) { openWith(context, item) }
+        MenuItem("Share", onClose) { shareSaved(context, item) }
+        if (item.kind == "video") MenuItem("Save the audio", onClose, onClick = onExtract)
         MenuItem("Details", onClose, onClick = onDetails)
         MenuItem(removeLabel, onClose, onClick = onRemove)
-        if (onPhone) MenuItem("Delete file", onClose, danger = true, onClick = onDelete)
+        MenuItem("Delete file", onClose, danger = true, onClick = onDelete)
     }
 }
 
 /** One menu line; [danger] draws it in the error colour. */
 @Composable
-fun MenuItem(label: String, onClose: () -> Unit, danger: Boolean = false, onClick: () -> Unit) = DropdownMenuItem(
+fun MenuItem(label: String, onClose: () -> Unit, danger: Boolean = false, icon: ImageVector? = null, onClick: () -> Unit) = DropdownMenuItem(
     text = { Text(label, color = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface) },
+    leadingIcon = icon?.let { { Icon(it, contentDescription = null) } },
     onClick = { onClose(); onClick() },
 )
 

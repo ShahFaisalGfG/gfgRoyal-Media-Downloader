@@ -26,15 +26,26 @@ class DescribeTest {
         // Until the first bytes arrive a download is starting, whatever yt-dlp calls it.
         val early = Snapshot(stage = "Downloading", phase = PHASE_DOWNLOAD, total = 26_455_880)
         assertEquals(listOf("Starting", "Starting", null), listOf(early.cardLine(), early.describe(), early.shownFraction()))
-        // A site that doesn't say how large a file is gets no total: a guess would wander.
-        val unlisted = Snapshot(stage = "Downloading", phase = PHASE_DOWNLOAD, downloaded = 33 * 1024 * 1024, total = 154 * 1024 * 1024, sizeApprox = true, piecesFraction = 0.21)
-        assertEquals("21% \u00b7 33.0 MB", unlisted.cardLine())
-        assertEquals("Downloading 21% \u00b7 33.0 MB", unlisted.describe())
+        // A site that doesn't say how large a file is gets no total: a guess would wander. The words say what the bytes are.
+        val unlisted = Snapshot(stage = "Downloading", phase = PHASE_DOWNLOAD, downloaded = 33 * 1024 * 1024, fragment = "21/100", itemFraction = 0.21)
+        assertEquals("21% \u00b7 33.0 MB downloaded", unlisted.cardLine())
+        assertEquals("Downloading 21% \u00b7 33.0 MB downloaded", unlisted.describe())
+        val unknown = unlisted.copy(fragment = "", itemFraction = 0.0)
+        assertEquals(listOf("33.0 MB downloaded", "Downloading \u00b7 33.0 MB downloaded", null), listOf(unknown.cardLine(), unknown.describe(), unknown.shownFraction()))
         assertEquals("40% \u00b7 Converting to MP3", Snapshot(phase = PHASE_POST, stage = "Converting to MP3", convertFraction = 0.4).cardLine())
         val wait = Snapshot(phase = PHASE_WAIT, stage = "Waiting", reason = "the site asked to slow down", convertFraction = 0.4)
         assertEquals("Waiting \u00b7 the site asked to slow down", wait.cardLine())
         assertNull(wait.shownFraction())
         assertEquals("Starting", Snapshot(stage = "Starting").cardLine())
+    }
+
+    /** The card and the notification keep the total in sight, and mark one that is worked out. */
+    @Test
+    fun theTotalStaysBesideWhatHasArrived() {
+        val exact = Snapshot(phase = PHASE_DOWNLOAD, stage = "Downloading", downloaded = 130 * mb, total = 180 * mb, itemFraction = 0.73)
+        assertEquals("73% \u00b7 130 of 180 MB", exact.cardLine())
+        val rough = exact.copy(sizeApprox = true)
+        assertEquals(listOf("73% \u00b7 130 of ~180 MB", "Downloading 73% \u00b7 130 of ~180 MB"), listOf(rough.cardLine(), rough.describe()))
     }
 
     @Test

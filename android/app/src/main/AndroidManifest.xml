@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <!-- Settings asks Android to let downloads run on with the screen off; the owner decides. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- App updates come as APKs from the project's GitHub releases; Android asks the user each time. -->
@@ -35,9 +36,10 @@
         android:theme="@style/Theme.MediaDownloader"
         tools:targetApi="36">
 
+        <!-- It stays open while the phone is turned: a page's video in full screen would close otherwise. -->
         <activity
             android:name=".ui.MainActivity"
-            android:configChanges="uiMode"
+            android:configChanges="uiMode|orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden"
             android:exported="true"
             android:launchMode="singleTask"
             android:theme="@style/Theme.MediaDownloader.Starting"
@@ -63,18 +65,13 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".ui.SignInActivity"
-            android:exported="false" />
-
-        <!-- The built-in video player: landscape, full screen, and picture-in-picture. -->
+        <!-- The built-in video player: the picture over its queue, full screen, and picture-in-picture. -->
         <activity
             android:name=".player.VideoPlayerActivity"
-            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden|uiMode|fontScale|density"
             android:exported="false"
             android:launchMode="singleTask"
             android:resizeableActivity="true"
-            android:screenOrientation="sensorLandscape"
             android:supportsPictureInPicture="true"
             android:taskAffinity="com.gfgroyal.mediadownloader.video"
             android:theme="@style/Theme.MediaDownloader.Fullscreen"

@@ -35,8 +35,8 @@ SIGNED_IN = Auth(cookies_file="cookies.txt")
 
 
 def fake_runner(prefix: list[str]):
-    def run(command, on_line, stop):
-        return run_to_completion(prefix + command[1:], on_line, stop)
+    def run(command, on_line, stop, feed=b""):
+        return run_to_completion(prefix + command[1:], on_line, stop, feed=feed)
     return run
 
 
@@ -285,12 +285,42 @@ def known(scenario: str, **changes) -> dict:
 
 
 def test_a_download_starts_from_the_details_already_read(fake_ytdlp: list[str], tmp_path: Path) -> None:
-    """yt-dlp is given the details instead of the link; the file is gone afterwards (it can hold cookies)."""
+    """yt-dlp is given the details instead of the link, through its input: they can hold cookies, which no
+    file or command line may show."""
     spec = make_spec(tmp_path, "ok")
-    result = JobExecutor(spec, lambda: TOOLS, runner=fake_runner(fake_ytdlp), details=lambda: known("ok")).run()
+    info = known("ok", formats=[{"format_id": "137", "cookies": "session=secret", "note": "x" * 200_000}])
+    result = JobExecutor(spec, lambda: TOOLS, runner=fake_runner(fake_ytdlp), details=lambda: info).run()
     runs = runs_of(fake_ytdlp)
     assert result.state == "done" and result.attempts == 1 and len(runs) == 1
-    assert "--load-info-json" in runs[0] and "--" not in runs[0] and not spec.paths.details.exists()
+    assert runs[0][-2:] == ["--load-info-json", "-"] and "--" not in runs[0]
+    assert not any(b"secret" in path.read_bytes() for path in tmp_path.rglob("*") if path.is_file())
+
+
+def test_a_pages_video_downloads_from_its_details_alone(fake_ytdlp: list[str], tmp_path: Path) -> None:
+    """Every try uses the page's details, never the link, which would give another video or a smaller one."""
+    waits: list[float] = []
+    spec = make_spec(tmp_path, "flaky", from_page=True)
+    result = JobExecutor(spec, lambda: TOOLS, runner=fake_runner(fake_ytdlp), details=lambda: known("flaky")).run(
+        sleep=lambda seconds: waits.append(seconds) or False)
+    assert result.state == "done" and result.attempts == 2 and len(waits) == 1
+    assert all("--load-info-json" in run and "--" not in run for run in runs_of(fake_ytdlp))
+
+
+def test_a_pages_video_whose_link_ran_out_asks_for_the_page(fake_ytdlp: list[str], tmp_path: Path) -> None:
+    """A refusal, or no details left after a restart, ends the download with Open in Browser."""
+    for details in (lambda: known("refused"), lambda: None):
+        result = JobExecutor(make_spec(tmp_path, "refused", from_page=True), lambda: TOOLS,
+                             runner=fake_runner(fake_ytdlp), details=details).run(sleep=lambda seconds: False)
+        assert result.state == "failed" and result.failure is not None
+        assert result.failure.category.key == "page_expired" and result.failure.category.action == "open_browser"
+    assert len(runs_of(fake_ytdlp)) == 1
+
+
+def test_a_private_download_keeps_its_partial_files_apart(tmp_path: Path) -> None:
+    """They sit in a folder of their own, which can go whole."""
+    paths = replace(make_spec(tmp_path, "ok").paths, private="private-7")
+    paths.prepare()
+    assert paths.incomplete == paths.root / ".incomplete" / "private-7" and paths.incomplete.is_dir()
 
 
 def test_failed_shortcuts_give_way_to_the_usual_way_at_once(fake_ytdlp: list[str], tmp_path: Path) -> None:
@@ -342,7 +372,8 @@ def test_a_refused_plain_file_gives_way_to_streams_in_pieces(fake_ytdlp: list[st
                          runner=fake_runner(fake_ytdlp)).run(sleep=lambda seconds: False)
     first, second = runs_of(fake_ytdlp)
     assert result.state == "done" and result.attempts == 2
-    assert "lang,res,proto:https,vcodec:h264,acodec:aac" in first and "lang,res,proto:m3u8,vcodec:h264,acodec:aac" in second
+    assert "res,+hasaud,lang,proto:https,vcodec:h264,acodec:aac" in first
+    assert "res,+hasaud,lang,proto:m3u8,vcodec:h264,acodec:aac" in second
     staged = [next(arg for arg in run if arg.startswith("temp:")) for run in (first, second)]
     assert staged[0].endswith(".incomplete") and Path(staged[1][5:]).name == "pieces"
 
@@ -356,7 +387,7 @@ def test_a_server_that_never_answers_gives_way_at_once(fake_ytdlp: list[str], tm
                          runner=fake_runner(fake_ytdlp)).run(sleep=lambda seconds: waits.append(seconds) or False)
     quick, usual = runs_of(fake_ytdlp)
     assert result.state == "done" and result.attempts == 1 and waits == [] and time.monotonic() - started < 30
-    assert "youtube:player_client=visionos" in quick and "lang,res,proto:m3u8,vcodec:h264,acodec:aac" in usual
+    assert "youtube:player_client=visionos" in quick and "res,+hasaud,lang,proto:m3u8,vcodec:h264,acodec:aac" in usual
 
 
 def test_attempt_limit(fake_ytdlp: list[str], tmp_path: Path) -> None:

@@ -20,6 +20,7 @@ import com.gfgroyal.mediadownloader.core.infoFromMix
 import com.gfgroyal.mediadownloader.core.mixPage
 import com.gfgroyal.mediadownloader.core.mixRequest
 import com.gfgroyal.mediadownloader.core.mixStart
+import com.gfgroyal.mediadownloader.core.nameless
 import com.gfgroyal.mediadownloader.core.text
 import com.gfgroyal.mediadownloader.core.OEMBED_MAX_BYTES
 import com.gfgroyal.mediadownloader.core.PLAYER_AGENT
@@ -34,7 +35,7 @@ import com.gfgroyal.mediadownloader.core.Source
 import com.gfgroyal.mediadownloader.core.analyzeCommand
 import com.gfgroyal.mediadownloader.core.asksToSignIn
 import com.gfgroyal.mediadownloader.core.channelTitle
-import com.gfgroyal.mediadownloader.core.explain
+import com.gfgroyal.mediadownloader.core.classify
 import com.gfgroyal.mediadownloader.core.firstListPage
 import com.gfgroyal.mediadownloader.core.hasAddresses
 import com.gfgroyal.mediadownloader.core.infoFromList
@@ -203,6 +204,32 @@ class Analyzer(private val ytdlp: YtDlp, private val signIns: SignIns, private v
         if (mix.entries.isEmpty()) null else parseInfo(infoFromMix(source.sourceId, mix.title, mix.entries.values.take(mix.shown)), options)
     }
 
+    /**
+     * The details of the one finished video at [url], the link of a page open in Incognito: read without a
+     * sign-in, kept nowhere, and named in no log. Throws AnalyzeError when it can't be read, and
+     * IllegalArgumentException with what to do when the link holds anything else.
+     */
+    suspend fun readPrivate(url: String, options: DownloadOptions): JsonObject {
+        val source = sourceFromUrl(url)
+        val info = try {
+            withContext(Dispatchers.IO) {
+                when {
+                    playerVideoId(source).isNotEmpty() -> readVideo(playerVideoId(source)) {}
+                    sites.covers(source) -> sites.read(source, url)?.info
+                    else -> null
+                }
+            }
+        } catch (error: IOException) {
+            null
+        }
+        val read = info ?: infoFromYtDlp(url, options, null, single = true, quiet = true)
+        val analysis = parseInfo(read, options)
+        require(analysis.kind == "video" && !analysis.isLive) {
+            "This can't be downloaded from Incognito. Open one finished video, or switch to Normal."
+        }
+        return nameless(read)
+    }
+
     /** Read [url] with yt-dlp, once more when the site gives one of the answers that pass. */
     private suspend fun readWithYtDlp(url: String, options: DownloadOptions, single: Boolean): Analysis = try {
         readOnce(url, options, single)
@@ -226,6 +253,13 @@ class Analyzer(private val ytdlp: YtDlp, private val signIns: SignIns, private v
     }
 
     private suspend fun runYtDlp(url: String, options: DownloadOptions, auth: Auth?, single: Boolean): Analysis {
+        val info = infoFromYtDlp(url, options, auth, single)
+        keep(url, info)
+        return parseInfo(info, options)
+    }
+
+    /** What yt-dlp says of [url]; a [quiet] read leaves nothing of it in the phone's log. */
+    private suspend fun infoFromYtDlp(url: String, options: DownloadOptions, auth: Auth?, single: Boolean, quiet: Boolean = false): JsonObject {
         ytdlp.prepare()
         val payload = StringBuilder()
         val errors = mutableListOf<String>()
@@ -235,7 +269,7 @@ class Analyzer(private val ytdlp: YtDlp, private val signIns: SignIns, private v
         val started = System.nanoTime()
         val code = ytdlp.run(command) { stream, line ->
             val text = line.trim()
-            if (BuildConfig.DEBUG) Log.d(TAG, "${(System.nanoTime() - started) / 1_000_000} ms: ${text.take(160)}")
+            if (BuildConfig.DEBUG && !quiet) Log.d(TAG, "${(System.nanoTime() - started) / 1_000_000} ms: ${text.take(160)}")
             if (stream == "out" && text.startsWith("{")) {
                 payload.setLength(0) // the last JSON line is the link's
                 payload.append(text)
@@ -246,20 +280,19 @@ class Analyzer(private val ytdlp: YtDlp, private val signIns: SignIns, private v
                 if (tail.size > LOG_TAIL) tail.removeFirst()
             }
         }
-        if (BuildConfig.DEBUG) Log.d(TAG, "read $url in ${(System.nanoTime() - started) / 1_000_000} ms")
+        if (BuildConfig.DEBUG && !quiet) Log.d(TAG, "read $url in ${(System.nanoTime() - started) / 1_000_000} ms")
         if (payload.isNotEmpty()) {
             val info = runCatching { STRICT_JSON.parseToJsonElement(payload.toString()) }.getOrElse {
-                throw AnalyzeError(explain("yt-dlp returned unreadable details: ${it.message}"))
+                throw AnalyzeError(classify("yt-dlp returned unreadable details: ${it.message}"))
             }
-            if (info is JsonObject) {
-                keep(url, info)
-                return parseInfo(info, options)
-            }
+            if (info is JsonObject) return info
         }
         // yt-dlp's own words, for "adb logcat" when a link fails in a way the app can't explain.
-        errors.forEach { Log.w(TAG, "couldn't read $url: $it") }
-        if (errors.isEmpty()) Log.w(TAG, "couldn't read $url: yt-dlp exited with status $code; last lines: ${tail.joinToString(" | ")}")
-        throw AnalyzeError(explain(errors.lastOrNull() ?: "yt-dlp exited with status $code", signedIn = auth != null, single = single))
+        if (!quiet) {
+            errors.forEach { Log.w(TAG, "couldn't read $url: $it") }
+            if (errors.isEmpty()) Log.w(TAG, "couldn't read $url: yt-dlp exited with status $code; last lines: ${tail.joinToString(" | ")}")
+        }
+        throw AnalyzeError(classify(errors.lastOrNull() ?: "yt-dlp exited with status $code", signedIn = auth != null, single = single))
     }
 
     /** A YouTube video's qualities or playlist's videos straight from YouTube; null when yt-dlp has to read the link. */
@@ -397,7 +430,7 @@ class Analyzer(private val ytdlp: YtDlp, private val signIns: SignIns, private v
                 "error" -> errors.add(event.text)
             }
         }
-        if (code != 0 && results.isEmpty()) throw AnalyzeError(explain(errors.lastOrNull() ?: "yt-dlp exited with status $code"))
+        if (code != 0 && results.isEmpty()) throw AnalyzeError(classify(errors.lastOrNull() ?: "yt-dlp exited with status $code"))
         return results
     }
 

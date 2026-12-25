@@ -93,7 +93,8 @@
     ],
     "chapters": [],
     "selectable": true,
-    "size_estimate": 0
+    "size_estimate": 0,
+    "height_sizes": {}
    }
   },
   {
@@ -142,7 +143,8 @@
     ],
     "chapters": [],
     "selectable": false,
-    "size_estimate": 0
+    "size_estimate": 0,
+    "height_sizes": {}
    }
   },
   {
@@ -253,7 +255,11 @@
      }
     ],
     "selectable": true,
-    "size_estimate": 2500
+    "size_estimate": 2500,
+    "height_sizes": {
+     "1080": 3500,
+     "720": 2500
+    }
    }
   },
   {
@@ -320,7 +326,149 @@
     "entries": [],
     "chapters": [],
     "selectable": true,
-    "size_estimate": 0
+    "size_estimate": 0,
+    "height_sizes": {}
+   }
+  },
+  {
+   "info": {
+    "id": "c",
+    "title": "Codecs",
+    "formats": [
+     {
+      "format_id": "270",
+      "vcodec": "avc1",
+      "acodec": "none",
+      "height": 1080,
+      "protocol": "m3u8_native",
+      "filesize_approx": 9000
+     },
+     {
+      "format_id": "137",
+      "vcodec": "avc1",
+      "acodec": "none",
+      "height": 1080,
+      "protocol": "https",
+      "filesize": 4000
+     },
+     {
+      "format_id": "399",
+      "vcodec": "av01",
+      "acodec": "none",
+      "height": 1080,
+      "protocol": "https",
+      "filesize": 3000
+     },
+     {
+      "format_id": "140-drc",
+      "vcodec": "none",
+      "acodec": "mp4a",
+      "protocol": "https",
+      "filesize": 800
+     },
+     {
+      "format_id": "140",
+      "vcodec": "none",
+      "acodec": "mp4a",
+      "protocol": "https",
+      "filesize": 500
+     }
+    ]
+   },
+   "options": {
+    "codec_profile": "best"
+   },
+   "result": {
+    "kind": "video",
+    "title": "Codecs",
+    "extractor": "",
+    "webpage_url": "",
+    "uploader": "",
+    "thumbnail": "",
+    "duration": 0.0,
+    "live_status": "",
+    "release_timestamp": 0.0,
+    "heights": [
+     1080
+    ],
+    "subtitle_langs": [],
+    "auto_subtitle_langs": [],
+    "language": "",
+    "audio_tracks": [],
+    "artist": "",
+    "track": "",
+    "album": "",
+    "entries": [],
+    "chapters": [],
+    "selectable": true,
+    "size_estimate": 3500,
+    "height_sizes": {
+     "1080": 3500
+    }
+   }
+  },
+  {
+   "info": {
+    "id": "mixed",
+    "title": "Mixed formats",
+    "formats": [
+     {
+      "format_id": "hd",
+      "width": 1920,
+      "height": 1080,
+      "vcodec": "avc1",
+      "acodec": "mp4a",
+      "protocol": "m3u8_native",
+      "filesize_approx": 7000
+     },
+     {
+      "format_id": "sd-video",
+      "width": 854,
+      "height": 480,
+      "vcodec": "avc1",
+      "acodec": "none",
+      "protocol": "https",
+      "filesize": 1000
+     },
+     {
+      "format_id": "audio",
+      "vcodec": "none",
+      "acodec": "mp4a",
+      "protocol": "https",
+      "filesize": 500
+     }
+    ]
+   },
+   "options": {},
+   "result": {
+    "kind": "video",
+    "title": "Mixed formats",
+    "extractor": "",
+    "webpage_url": "",
+    "uploader": "",
+    "thumbnail": "",
+    "duration": 0.0,
+    "live_status": "",
+    "release_timestamp": 0.0,
+    "heights": [
+     1080,
+     480
+    ],
+    "subtitle_langs": [],
+    "auto_subtitle_langs": [],
+    "language": "",
+    "audio_tracks": [],
+    "artist": "",
+    "track": "",
+    "album": "",
+    "entries": [],
+    "chapters": [],
+    "selectable": true,
+    "size_estimate": 7000,
+    "height_sizes": {
+     "1080": 7000,
+     "480": 1500
+    }
    }
   }
  ],

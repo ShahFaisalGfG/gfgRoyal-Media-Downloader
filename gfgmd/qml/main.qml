@@ -6,8 +6,8 @@ import QtQuick.Layouts
 import "components"
 import "pages"
 
-// The main window: five pages (Downloads, Library, Subscriptions, Sign-ins, Vault) over the audio player
-// and the run bar.
+// The main window: six pages (Downloads, Browser, Library, Subscriptions, Sign-ins, Vault) over the audio
+// player and the run bar.
 // Links dropped anywhere on the window are downloaded (or shown in Download options with Smart Mode
 // off); closing keeps the app in the tray when that is on, so subscriptions and downloads carry on.
 AppWindow {
@@ -26,8 +26,11 @@ AppWindow {
     readonly property bool _trayHide: prefsController.closeToTray && appController.trayAvailable
 
     // The pages, in the navigation pane's order (mainWin.page indexes them).
+    readonly property int browserPage: 1
+    readonly property int signInsPage: 4
     readonly property var pages: [
         { "text": "Downloads", "icon": "download" },
+        { "text": "Browser", "icon": "globe" },
         { "text": "Library", "icon": "library" },
         { "text": "Subscriptions", "icon": "bell" },
         { "text": "Sign-ins", "icon": "key" },
@@ -43,6 +46,46 @@ AppWindow {
             onClicked: aboutDialog.open()
         }
     ]
+
+    // A web page is drawn over the whole window, so a notice over it gets a window of its own.
+    function tell(message) {
+        (browser.webShown ? pageToast : toast).show(message)
+    }
+
+    // The main window's own keys, which a web page with the keyboard passes on (BrowserController).
+    function pressKey(name) {
+        if (name.startsWith("page")) mainWin.page = Number(name.slice(4)) - 1
+        else if (name === "link") mainWin.focusLink()
+        else if (name === "options") mainWin.showOptions()
+        else if (name === "preferences") mainWin.openPreferences()
+        else if (name === "about") aboutDialog.open()
+        else if (name === "pause") mainWin.pauseOrResume()
+        else if (name === "quit") mainWin.quitApp()
+    }
+    // Sign in to a site for its downloads: in a tab of the Browser, else in another browser's window.
+    property int _signInFrom: 0
+    function signIn(siteKey) {
+        if (browserController.canSignIn(siteKey)) {
+            mainWin._signInFrom = mainWin.page
+            browserController.signIn(siteKey)
+            mainWin.page = mainWin.browserPage
+            return
+        }
+        mainWin.page = mainWin.signInsPage
+        if (signInsController.browsers.length > 0) signInsController.openBrowserWindow(siteKey, "")
+    }
+    function focusLink() {
+        mainWin.page = 0
+        downloads.focusLink()
+    }
+    function showOptions() {
+        mainWin.page = 0
+        downloads.showOptions()
+    }
+    function pauseOrResume() {
+        if (queueController.paused) queueController.resumeAll()
+        else queueController.pauseAll()
+    }
 
     function openPreferences() {
         preferences.show()
@@ -73,12 +116,12 @@ AppWindow {
 
     Connections {
         target: appController
-        function onNotice(message) { if (!preferences.active) toast.show(message) }
+        function onNotice(message) { if (!preferences.visible) mainWin.tell(message) }
         function onClipboardLink(url) { clipboardOffer.offer(url) }
     }
     Connections {
         target: updateController
-        function onNotice(message) { if (!preferences.visible && !aboutDialog.visible) toast.show(message) }
+        function onNotice(message) { if (!preferences.visible && !aboutDialog.visible) mainWin.tell(message) }
     }
     // Bring the window up for something that needs an answer, even from the tray.
     function bringUp() {
@@ -116,12 +159,17 @@ AppWindow {
     Shortcut { sequence: "Ctrl+3"; onActivated: mainWin.page = 2 }
     Shortcut { sequence: "Ctrl+4"; onActivated: mainWin.page = 3 }
     Shortcut { sequence: "Ctrl+5"; onActivated: mainWin.page = 4 }
-    Shortcut { sequences: ["Ctrl+K", "Ctrl+L"]; onActivated: { mainWin.page = 0; downloads.focusLink() } }
-    Shortcut { sequence: "Ctrl+Shift+O"; onActivated: { mainWin.page = 0; downloads.showOptions() } }
+    Shortcut { sequence: "Ctrl+6"; onActivated: mainWin.page = 5 }
+    Shortcut { sequence: "Ctrl+K"; onActivated: mainWin.focusLink() }
     Shortcut {
-        sequence: "Ctrl+Shift+P"
-        onActivated: queueController.paused ? queueController.resumeAll() : queueController.pauseAll()
+        sequence: "Ctrl+L"
+        onActivated: {
+            if (mainWin.page === mainWin.browserPage) browser.focusAddress()
+            else mainWin.focusLink()
+        }
     }
+    Shortcut { sequence: "Ctrl+Shift+O"; onActivated: mainWin.showOptions() }
+    Shortcut { sequence: "Ctrl+Shift+P"; onActivated: mainWin.pauseOrResume() }
     // Ctrl+V outside a text box pastes the link into the link box.
     Shortcut {
         sequences: [StandardKey.Paste]
@@ -221,13 +269,29 @@ AppWindow {
 
                         DownloadsPage {
                             id: downloads
-                            onOpenPreferences: { mainWin.openPreferences(); preferences.showTools() }
-                            onOpenSignIns: mainWin.page = 3
+                            onOpenPreferences: { mainWin.openPreferences(); preferences.show("Tools") }
+                            onSignInRequested: function (siteKey) { mainWin.signIn(siteKey) }
+                            onOpenBrowser: function (url) {
+                                mainWin.page = mainWin.browserPage
+                                browserController.openLink(url)
+                            }
+                            // Both pages show the same link's options: the one asked for them last.
+                            onOptionsOpenChanged: if (downloads.optionsOpen) browser.optionsOpen = false
+                        }
+                        BrowserPage {
+                            id: browser
+                            window: mainWin
+                            covered: quitDialog.visible || aboutDialog.visible || countdown.visible
+                                || playlistQuestion.visible || drop.containsDrag
+                            onSignInRequested: function (siteKey) { mainWin.signIn(siteKey) }
+                            onOpenNetworkSettings: { mainWin.openPreferences(); preferences.show("Network") }
+                            onOptionsOpenChanged: if (browser.optionsOpen) downloads.optionsOpen = false
                         }
                         LibraryPage {}
                         SubscriptionsPage {}
                         SignInsPage {
                             onOpenLink: function (url) { mainWin.page = 0; downloads.openLink(url) }
+                            onSignInRequested: function (siteKey) { mainWin.signIn(siteKey) }
                         }
                         VaultPage {}
                     }
@@ -300,6 +364,37 @@ AppWindow {
         anchors.bottomMargin: runBar.height + audioBar.height + Theme.spaceLg
     }
 
+    FloatingWindow {
+        id: pageNotice
+        anchorWindow: mainWin
+        width: pageToast.implicitWidth + 4
+        height: pageToast.implicitHeight + 4
+        visible: pageToast.visible && browser.webShown && mainWin.visible && mainWin.visibility !== Window.Minimized
+        function place() {
+            pageNotice.placeAt(toast.parent, (toast.parent.width - pageNotice.width) / 2,
+                               toast.parent.height - toast.anchors.bottomMargin - pageNotice.height)
+        }
+        onVisibleChanged: if (visible) pageNotice.place()
+        onWidthChanged: pageNotice.place()
+        Toast {
+            id: pageToast
+            anchors.fill: parent
+            anchors.margins: 2
+        }
+    }
+    // Tooltips and the copied-link offer, too, are drawn in windows of their own while a web page shows.
+    Binding {
+        target: Theme
+        property: "overWebPage"
+        value: browser.webShown
+    }
+    Connections {
+        target: browserController
+        function onKeyPressed(name) { mainWin.pressKey(name) }
+        // The site's tab has closed: back to where Sign in was clicked.
+        function onSignInFinished() { if (mainWin.page === mainWin.browserPage) mainWin.page = mainWin._signInFrom }
+    }
+
     // Desktop notifications (a download finished, new uploads), shown even while the window is in
     // the tray. A click brings the window forward; Show in folder shows the saved file.
     NotificationCard {
@@ -329,6 +424,7 @@ AppWindow {
             offerText.Accessible.announce("Download the copied link?")
         }
         focus: true
+        popupType: Theme.overWebPage ? Popup.Window : Popup.Item
         x: (mainWin.width - width) / 2
         y: mainWin.height - runBar.height - audioBar.height - height - Theme.spaceXl * 3
         width: Math.min(mainWin.width - 2 * Theme.spaceXl, 560)
@@ -520,7 +616,8 @@ AppWindow {
                             ["Ctrl+Enter", "key"], ["Download, in Download options", "action"],
                             ["Ctrl+Shift+O", "key"], ["Download options", "action"],
                             ["Ctrl+Shift+P", "key"], ["Pause or resume all", "action"],
-                            ["Ctrl+1 to Ctrl+5", "key"], ["Pages", "action"],
+                            ["Ctrl+1 to Ctrl+6", "key"], ["Pages", "action"],
+                            ["Ctrl+L", "key"], ["Address bar, in Browser", "action"],
                             ["Ctrl+,", "key"], ["Preferences", "action"],
                             ["Ctrl+Q", "key"], ["Quit", "action"],
                             ["F1", "key"], ["About", "action"],

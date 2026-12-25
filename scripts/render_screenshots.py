@@ -43,8 +43,8 @@ SETTLE_S = 0.4
 # Preferences' sections, as file-name parts, in the window's order.
 PREFERENCES = ("general", "downloads", "video", "audio", "speed", "network", "subscriptions", "tools", "updates")
 # Every state rendered, in order; each is saved as <state><suffix>.png.
-STATES = ("downloads_empty", "downloads", "search", "options", "options_playlist", "library", "subscriptions",
-          "signins", "vault", "about", *(f"preferences_{name}" for name in PREFERENCES))
+STATES = ("downloads_empty", "downloads", "search", "options", "options_playlist", "browser", "library",
+          "subscriptions", "signins", "vault", "about", *(f"preferences_{name}" for name in PREFERENCES))
 README = ROOT / "README.md"
 README_SHOTS = ROOT / "screenshots"
 README_SIZE = (1100, 720)
@@ -104,11 +104,14 @@ class Renderer:
         from gfgmd.controllers import queue_ctrl as queue_module
         from gfgmd.controllers.analyze_ctrl import AnalyzeController
         from gfgmd.controllers.app_ctrl import AppController
+        from gfgmd.controllers.blockers_ctrl import BlockersController
+        from gfgmd.controllers.browser_ctrl import BrowserController
         from gfgmd.controllers.library_ctrl import LibraryController
         from gfgmd.controllers.player_ctrl import PlayerController
         from gfgmd.controllers.prefs_ctrl import PrefsController
         from gfgmd.controllers.search_ctrl import SearchController
         from gfgmd.controllers.signins_ctrl import SignInsController
+        from gfgmd.controllers.speed_dial_ctrl import SpeedDialController
         from gfgmd.controllers.subscriptions_ctrl import SubscriptionsController
         from gfgmd.controllers.tools_ctrl import ToolsController
         from gfgmd.controllers.update_ctrl import UpdateController
@@ -138,14 +141,18 @@ class Renderer:
         self.library = LibraryController(self.context)
         self.subscriptions = SubscriptionsController(self.context, self.queue, Notifier(lambda: None, lambda _path: None))
         self.sign_ins = SignInsController(self.context)
+        self.blockers = BlockersController(self.context, lambda: True)
+        self.browser = BrowserController(self.context, self.analyze, self.sign_ins, self.blockers)
         self.tools = ToolsController(manager)
         self.vault = VaultController()
         self.vault.refresh = lambda: None  # type: ignore[method-assign]  # never asks this PC's gfgLock
         controllers: dict[str, QObject] = {
             "appController": self.app_ctrl, "prefsController": self.prefs, "queueController": self.queue,
-            "analyzeController": self.analyze, "searchController": self.search, "libraryController": self.library,
+            "analyzeController": self.analyze, "browserController": self.browser,
+            "speedDialController": SpeedDialController(self.context, fetch=lambda _address, _target: False),
+            "searchController": self.search, "libraryController": self.library,
             "subscriptionsController": self.subscriptions, "signInsController": self.sign_ins,
-            "toolsController": self.tools, "updateController": UpdateController(app_module._update_config()),
+            "blockersController": self.blockers, "toolsController": self.tools, "updateController": UpdateController(app_module._update_config()),
             "thumbnails": ThumbnailCache(Path(self.context.thumbnails_dir)),
             "playerController": PlayerController(self.context), "vaultController": self.vault,
             "notifier": Notifier(lambda: None, lambda _path: None), "windowChrome": WindowChrome(),
@@ -284,12 +291,8 @@ class Renderer:
         read = _Read(link, source, (link, 0), playlist, finished_at=time.monotonic(), result=result,
                      entries=list(result.entries))
         self.analyze._reads[read.key] = read
-        self.analyze._link, self.analyze._current = link, read
-        self.analyze._entries.reset([])
-        self.analyze._shown = 0
-        self.analyze._show_progress()
-        self.analyze.changed.emit()
-        self.analyze.busyChanged.emit()
+        self.analyze._link = link
+        self.analyze._show(read)
         self.run_js("downloads.optionsOpen = true")
 
     def fill_accounts(self) -> None:
@@ -346,7 +349,7 @@ class Renderer:
         """Let go of the window, the controllers, and the library's file."""
         self.window.close()
         self.engine.deleteLater()
-        for name in ("libraryController", "searchController", "analyzeController", "thumbnails"):
+        for name in ("browserController", "speedDialController", "libraryController", "searchController", "analyzeController", "thumbnails"):
             shutdown = getattr(self._controllers[name], "shutdown", None)
             if shutdown is not None:
                 shutdown()
@@ -398,7 +401,7 @@ def _render_states(renderer: Renderer, wanted: list[str], path: Callable[[str], 
 
     renderer.fill_library()
     renderer.fill_accounts()
-    for page, state in enumerate(("library", "subscriptions", "signins", "vault"), start=1):
+    for page, state in enumerate(("browser", "library", "subscriptions", "signins", "vault"), start=1):
         renderer.run_js(f"mainWin.page = {page}")
         shot(state)
     renderer.run_js("mainWin.page = 0")

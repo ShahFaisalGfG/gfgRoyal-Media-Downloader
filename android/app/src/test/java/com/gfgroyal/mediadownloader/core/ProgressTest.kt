@@ -2,8 +2,10 @@ package com.gfgroyal.mediadownloader.core
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -49,6 +51,7 @@ class ProgressTest {
             assertEquals(name, scenario.getValue("warnings").strings, tracker.warnings.map { it.text })
             assertEquals(name, scenario.getValue("archived_ids").strings, tracker.archivedIds)
             assertEquals(name, scenario.getValue("partials").strings, tracker.partials.sorted())
+            assertEquals(name, scenario.getValue("received").jsonPrimitive.boolean, tracker.received)
             assertEquals(name, plain(scenario["updates"]), tracker.takeUpdates().map { listOf(it.first, it.second) })
         }
     }
@@ -79,7 +82,7 @@ class ProgressTest {
         }
         assertEquals(setOf(1200000L), totals.toSet())
         assertEquals(true, tracker.snapshot().sizeApprox)
-        assertEquals("how far it is comes from its pieces, as the size is rough", 1_000_000 * 3 / 40.0 / 1_200_000, tracker.snapshot().itemFraction, 1e-6)
+        assertEquals("how far it is goes with the sizes shown", 7000 / 1_200_000.0, tracker.snapshot().itemFraction, 1e-6)
         // The exact listed audio size isn't moved by an estimate.
         piece("251", 10000, 260000)
         assertEquals(1200000L, tracker.snapshot().total)
@@ -89,33 +92,53 @@ class ProgressTest {
         assertEquals(false, tracker.snapshot().sizeApprox)
     }
 
-    /** Without a listed size the running estimate is all there is; it steps instead of wandering. */
-    @Test
-    fun anUnlistedSizeStepsWithTheEstimate() {
-        val tracker = ProgressTracker()
-        tracker.feed("out", "@@gfgr:item {\"id\":\"aaaaaaaaaaa\",\"title\":\"Film\"}")
-        tracker.feed("out", "@@gfgr:parts [{\"format_id\":\"401\"}]")
-        val totals = listOf(450000, 480000, 440000, 900000, 950000).map { estimate ->
-            tracker.feed("out", "@@gfgr:dl {\"p\":{\"status\":\"downloading\",\"downloaded_bytes\":100000,\"total_bytes_estimate\":$estimate},\"i\":{\"format_id\":\"401\"}}")
-            tracker.snapshot().total
-        }
-        assertEquals(listOf(450000L, 450000L, 450000L, 900000L, 900000L), totals)
-    }
-
-    /** Dailymotion lists no sizes, and yt-dlp's estimates of them went 145 MB, 282 MB, 146 MB. */
+    /** Dailymotion lists no sizes, and yt-dlp's estimates of them went 145 MB, 282 MB, 146 MB: none is shown. */
     @Test
     fun anUnlistedStreamIsMeasuredByItsPieces() {
         val tracker = ProgressTracker()
         tracker.feed("out", "@@gfgr:item {\"id\":\"aaaaaaaaaaa\",\"title\":\"Film\"}")
-        tracker.feed("out", "@@gfgr:parts [{\"format_id\":\"video\"},{\"format_id\":\"sound\",\"filesize\":4000}]")
-        fun piece(format: String, index: Int, estimate: Int, status: String = "downloading"): Double {
+        tracker.feed("out", "@@gfgr:parts [{\"format_id\":\"video\"},{\"format_id\":\"sound\"}]")
+        fun piece(format: String, index: Int, estimate: Int, status: String = "downloading"): Pair<Long, Double> {
             tracker.feed("out", "@@gfgr:dl {\"p\":{\"status\":\"$status\",\"downloaded_bytes\":1000,\"total_bytes_estimate\":$estimate," +
                 "\"fragment_index\":$index,\"fragment_count\":100},\"i\":{\"format_id\":\"$format\"}}")
-            return tracker.snapshot().piecesFraction
+            return tracker.snapshot().let { it.total to it.itemFraction }
         }
-        assertEquals(listOf(0.005, 0.02, 0.25), listOf(piece("video", 1, 145_000), piece("video", 4, 282_000), piece("video", 50, 146_000)))
+        assertEquals(listOf(0L to 0.005, 0L to 0.02, 0L to 0.25), listOf(piece("video", 1, 145_000), piece("video", 4, 282_000), piece("video", 50, 146_000)))
         piece("video", 100, 146_000, status = "finished")
-        assertEquals("a listed size is shown as such", -1.0, piece("sound", 1, 9_000), 0.0)
+        assertEquals("the video is one of two streams", 0L to 0.75, piece("sound", 50, 9_000))
+    }
+
+    /** A YouTube song the app's own step splits: yt-dlp lists no size for a single file, so the step says it. */
+    @Test
+    fun aSplitSongKeepsItsSize() {
+        val tracker = ProgressTracker()
+        tracker.feed("out", "@@gfgr:item {\"id\":\"aaaaaaaaaaa\",\"title\":\"Song\"}")
+        tracker.feed("out", "@@gfgr:parts NA")
+        // The lyrics come first, and are no part of the song.
+        for (status in listOf("downloading", "finished")) {
+            tracker.feed("out", "@@gfgr:dl {\"p\":{\"status\":\"$status\",\"downloaded_bytes\":6000,\"total_bytes\":6000},\"i\":{}}")
+        }
+        tracker.feed("out", "[GfgmdStreams] second server answered in 1.1 s")
+        tracker.feed("out", "[GfgmdStreams] 251: 6000000 bytes, in pieces")
+        val shown = listOf(0 to 0, 1_494_000 to 0, 4_194_304 to 1).map { (done, index) ->
+            tracker.feed("out", "@@gfgr:dl {\"p\":{\"status\":\"downloading\",\"downloaded_bytes\":$done,\"total_bytes_estimate\":8388608," +
+                "\"fragment_index\":$index,\"fragment_count\":2},\"i\":{\"format_id\":\"251\"}}")
+            tracker.snapshot().let { it.total to it.itemFraction }
+        }
+        assertEquals(listOf(6_000_000L to 0.001, 6_000_000L to 0.25, 6_000_000L to 4_200_304 / 6_000_000.0), shown)
+        assertEquals(false, tracker.snapshot().sizeApprox)
+    }
+
+    /** A resumed stream that never moves received nothing, whatever its partial file holds. */
+    @Test
+    fun onlyNewBytesCountAsReceived() {
+        val tracker = ProgressTracker()
+        tracker.feed("out", "@@gfgr:item {\"id\":\"aaaaaaaaaaa\",\"title\":\"Film\"}")
+        val received = listOf(5000, 5000, 5001).map { done ->
+            tracker.feed("out", "@@gfgr:dl {\"p\":{\"status\":\"downloading\",\"downloaded_bytes\":$done,\"total_bytes\":9000},\"i\":{\"format_id\":\"137\"}}")
+            tracker.received
+        }
+        assertEquals(listOf(false, false, true), received)
     }
 
     @Test

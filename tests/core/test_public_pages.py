@@ -56,6 +56,41 @@ def read(url: str, pages: FakePages):
     return read_public(source, canonical_url(source, url), pages)
 
 
+def test_mirror_uses_the_browser_playlist_instead_of_the_fallback_video():
+    url = "https://allxh.blog/videos/example-xh123"
+    playlist = "https://video.cdnsolutions.media/master.m3u8?a=1&b=2"
+    page = (
+        '<meta content="An &amp; example" property="og:title">'
+        '<link as="fetch" href="https://video.cdnsolutions.media/master.m3u8?a=1&amp;b=2" rel="preload">'
+        '<link rel="preload" as="fetch" href="https://example.test/ads.m3u8">'
+        '<noscript><video src="https://video.cdnsolutions.media/480p.mp4"></video></noscript>'
+    )
+    master = (
+        "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1920x1080\n1080.m3u8\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=750000,RESOLUTION=854x480\n480.m3u8\n"
+    )
+    pages = FakePages({url: page, playlist: master})
+    info = read(url, pages)
+    assert info is not None and pages.asked == [url, playlist]
+    result = parse_info(info)
+    assert result.title == "An & example" and result.heights == [1080, 480]
+    assert info["formats"][0]["url"] == "https://video.cdnsolutions.media/1080.m3u8"
+    assert info["http_headers"]["Referer"] == url
+
+
+def test_mirror_leaves_missing_or_encrypted_playlists_to_the_normal_extractor():
+    url = "https://xhopen.com/videos/example-xh123"
+    address = "https://video.cdnsolutions.media/master.m3u8"
+    page = f'<link rel=preload as=fetch href="{address}">'
+    protected = ('#EXTM3U\n#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES,URI="key"\n'
+                 '#EXT-X-STREAM-INF:BANDWIDTH=2300000,RESOLUTION=1920x1080\n1080.m3u8')
+    assert read(url, FakePages({url: page, address: protected})) is None
+    assert read(url, FakePages({url: page})) is None
+    other = "https://unrelated.test/videos/example-xh123"
+    pages = FakePages({other: page, address: protected})
+    assert read(other, pages) is None and pages.asked == []
+
+
 def player_page(config: dict) -> str:
     return f"<script>window.playerConfig = {json.dumps(config)}; var after = {{}};</script>"
 
@@ -66,6 +101,41 @@ def test_a_dash_list_gives_each_stream_as_a_file() -> None:
     assert formats[0]["url"] == "https://v.redd.it/abc/DASH_720.mp4?a=1&b=2"
     assert (formats[0]["height"], formats[0]["acodec"], formats[2]["vcodec"]) == (720, "none", "none")
     assert formats[0]["filesize_approx"] == 800000 * 80.5 / 8
+
+
+def test_a_dash_list_can_come_in_numbered_or_timed_pieces():
+    listed = """<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" mediaPresentationDuration="PT10S"><BaseURL>v/</BaseURL>
+<Period><AdaptationSet mimeType="video/mp4"><SegmentTemplate timescale="10" initialization="$RepresentationID$/i.mp4" media="$RepresentationID$/$Time$-$Bandwidth$.m4s">
+<SegmentTimeline><S t="0" d="40" r="1"/><S d="20" r="-1"/></SegmentTimeline></SegmentTemplate>
+<Representation id="hd" bandwidth="800" width="1920" height="1080" frameRate="30000/1001"/></AdaptationSet>
+<AdaptationSet contentType="audio" lang="en"><Representation id="a" bandwidth="64000"><SegmentList><Initialization sourceURL="a0"/>
+<SegmentURL media="a1"/><SegmentURL media="a2"/></SegmentList></Representation></AdaptationSet>
+<AdaptationSet contentType="text"><Representation id="t"><BaseURL>sub.vtt</BaseURL></Representation></AdaptationSet></Period></MPD>"""
+    video, sound = mpd_formats(listed, "https://a.test/x/list.mpd")
+    base = "https://a.test/x/v"
+    assert [piece["url"] for piece in video["fragments"]] == [
+        f"{base}/hd/i.mp4", f"{base}/hd/0-800.m4s", f"{base}/hd/40-800.m4s", f"{base}/hd/80-800.m4s"]
+    assert (video["height"], round(video["fps"], 2), video["protocol"]) == (1080, 29.97, "http_dash_segments")
+    assert [piece["url"] for piece in sound["fragments"]] == [f"{base}/a0", f"{base}/a1", f"{base}/a2"]
+    assert (sound["vcodec"], sound["language"]) == ("none", "en")
+
+
+def test_a_dash_list_in_two_periods_is_one_stream_and_a_broken_one_is_none():
+    period = """<Period><BaseURL>{0}/</BaseURL><AdaptationSet><Representation id="v" height="720" width="1280"><SegmentList>
+<SegmentURL media="1"/><SegmentURL media="2"/></SegmentList></Representation></AdaptationSet></Period>"""
+    listed = f"<MPD>{period.format('p1')}{period.format('p2')}</MPD>"
+    (video,) = mpd_formats(listed, "https://a.test/list.mpd")
+    assert [piece["url"][15:] for piece in video["fragments"]] == ["p1/1", "p1/2", "p2/1", "p2/2"]
+    assert mpd_formats("<MPD><Period>", "https://a.test/list.mpd") == []
+    assert mpd_formats("<!DOCTYPE x [<!ENTITY a 'b'>]><MPD/>", "https://a.test/list.mpd") == []
+
+
+def test_a_list_read_over_http_may_name_http_streams_and_one_over_https_may_not():
+    listed = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=9000\nhttp://a.test/v.m3u8"
+    assert hls_formats(listed, "http://a.test/m.m3u8", 0) == []  # no resolution given
+    (stream,) = hls_formats(listed, "http://a.test/m.m3u8", 0, unsized=True)
+    assert (stream["url"], stream["format_id"], stream["height"]) == ("http://a.test/v.m3u8", "hls-9", None)
+    assert hls_formats(listed, "https://a.test/m.m3u8", 0, unsized=True) == []
 
 
 def test_an_hls_list_keeps_sound_apart() -> None:

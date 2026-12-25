@@ -8,8 +8,14 @@ This page lists the changes in each version of gfgRoyal Media Downloader, newest
 
 - 🪟 **A Windows 11 look**: a navigation pane, Mica behind the window, Windows' own shadow, rounded corners, and Snap Layouts, and **Paste link** beside a round search box
 - 🖼️ **Save as: Auto, Video, Audio, or Pictures**: Auto picks from each link (video sites, YouTube Music and Spotify, picture sites and posts)
-- 🛡️ **Vault**: save new downloads straight into a gfgLock vault, locked or not, with nothing kept in the Library; the tab gets and installs gfgLock in one click, matching this copy of the app
+- 🛡️ **Vault**: save new downloads straight into a gfgLock vault, locked or not; Downloads and notifications say only "Vault download", and once the file is in the vault nothing about it stays in Downloads or the Library; the tab gets and installs gfgLock in one click, matching this copy of the app
 - 🔎 **Search**: words in the search box search YouTube, or YouTube Music's songs with Audio chosen; results show with thumbnails, channels, lengths, and views, to download one or several; `gfgmd search` lists them
+- 🌐 **Browser**: open a page inside the app, watch its video, and download it in up to the quality its own player uses; **Open in Browser** appears where a link offers less; **Incognito** keeps no history, cookies, or sign-ins
+- 🗂️ **Tabs and a speed dial** in the Browser: tabs come back after a restart, a closed one opens again with Ctrl+Shift+T, and a new tab shows your favorite sites as tiles
+- 🛡️ **Ads and trackers are blocked** in the Browser by uBlock Origin Lite and Ghostery, in Incognito too; the shield beside the address allows a site's ads, and the blockers stay up to date by themselves
+- 🔍 **Your search engine and DNS**: Google, Bing, DuckDuckGo, Brave, Startpage, Ecosia, or your own, and an encrypted DNS server for the Browser and downloads alike
+- 🔑 A site you sign in to in the Browser works for downloads too, and **Sign in** on the Sign-ins page opens there (YouTube keeps a window of its own)
+- 🔘 Videos in a page carry a small download button of their own, pages follow the app's light or dark theme, and the address shows without its `https://`
 - ✂️ **Part of a video**: From and To times, or a chapter, download only that part, named with its times; **Exact cut** converts it to the exact times, on the graphics card (NVIDIA, AMD, or Intel) when the PC has one that can
 - 📑 **One file per chapter**: a chaptered video becomes one numbered, tagged file per chapter in its own folder; an album video becomes its songs, each with its lyrics
 - 🖼️ **Pictures**: a post's pictures save with its videos, a post with pictures only saves them, picture sites (pixiv, DeviantArt, Imgur, ArtStation, Flickr) and direct picture links save their pictures, into `Pictures\gfgRoyal Media Downloader`; Download options preview them, and `gfgmd` takes `--no-photos`
@@ -19,6 +25,7 @@ This page lists the changes in each version of gfgRoyal Media Downloader, newest
 - 🧰 Two more download tools: gallery-dl (from Codeberg) for pictures and spotDL for long Spotify playlists, installed with the others, checked against their published checksums, and optional: the app works without them, and Downloads offers them while they're missing
 - 🐞 Fixed: a copy of the app installed with pip couldn't load its window style
 - 🐞 Fixed: a link or file sent to the open window (from the browser extension, or by opening the app again) was now and then lost on a busy PC
+- 🐞 Fixed: the main window's short messages, such as "Already in the list", didn't show
 - 🐞 Fixed: after the tools updated, Preferences > Tools showed their old versions for several seconds
 - ✨ **A polished look**: buttons and their icons answer the pointer (a download arrow dips, a refresh turns), the tabs' and choices' highlight slides, menus and dialogs fade in, lists fade their hover, and a part folds open smoothly; all of it stays still when Windows' Animation effects is off; a chosen tab, Preferences section, or option shows its icon filled
 - 🖼️ Larger thumbnails with rounded corners and the length on each; a saved file's row shows its type and quality, length, size, CC for subtitles, and Lyrics, each with its icon; a playlist's card looks like a stack with its count; Play on a thumbnail under the pointer
@@ -38,6 +45,7 @@ This page lists the changes in each version of gfgRoyal Media Downloader, newest
 - 💬 A site that refuses a request now says so, instead of asking for a sign-in that wouldn't help
 - 🐞 Fixed: videos picked from a YouTube mix could download as others, as YouTube makes the mix up anew each time
 - 🐞 Fixed: yt-dlp refused some browsers' exported cookies files
+- 🐞 Fixed: videos from some sites (PeerTube's among them) showed a standard list of qualities instead of their own, with no sizes; one whose quality isn't known now offers only the best
 - ♾️ A YouTube mix, which never ends, downloads its first 50 videos
 - ⚙️ **Preferences** has a **Speed** page, shorter words, and a line that says when a change is saved; Esc closes it
 - ℹ️ **About** lists every shortcut and links to the privacy policy, the licences, and reporting a problem

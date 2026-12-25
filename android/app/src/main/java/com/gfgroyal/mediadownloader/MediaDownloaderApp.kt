@@ -7,6 +7,12 @@ import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import com.gfgroyal.mediadownloader.browser.BrowserProfiles
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import com.gfgroyal.mediadownloader.browser.SpeedDials
+import com.gfgroyal.mediadownloader.browser.WebRoute
+import com.gfgroyal.mediadownloader.core.chosenDns
 import com.gfgroyal.mediadownloader.data.AppDatabase
 import com.gfgroyal.mediadownloader.data.Settings
 import com.gfgroyal.mediadownloader.data.SignIns
@@ -18,9 +24,11 @@ import com.gfgroyal.mediadownloader.download.Notifications
 import com.gfgroyal.mediadownloader.player.AudioPlayer
 import com.gfgroyal.mediadownloader.engine.Analyzer
 import com.gfgroyal.mediadownloader.engine.AppUpdates
+import com.gfgroyal.mediadownloader.engine.Blocker
 import com.gfgroyal.mediadownloader.engine.GfgLockInbox
 import com.gfgroyal.mediadownloader.engine.JsSolver
 import com.gfgroyal.mediadownloader.engine.LyricsStep
+import com.gfgroyal.mediadownloader.engine.SecureDns
 import com.gfgroyal.mediadownloader.engine.ToolUpdater
 import com.gfgroyal.mediadownloader.engine.UpdateInstaller
 import com.gfgroyal.mediadownloader.engine.YtDlp
@@ -34,14 +42,18 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import okhttp3.Authenticator
+import okhttp3.OkHttpClient
 import java.io.File
 
 /** The app's shared parts, made once per process. */
-class MediaDownloaderApp : Application() {
+class MediaDownloaderApp : Application(), ImageLoaderFactory {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val db by lazy { AppDatabase.open(this) }
     val settings by lazy { Settings(this) }
-    val ytdlp by lazy { YtDlp(this, JsSolver(this)) }
+    val secureDns by lazy { SecureDns(USER_AGENT) { settings.current.let { chosenDns(it.dns, it.dnsCustom) } } }
+    val webRoute by lazy { WebRoute(secureDns) }
+    val ytdlp by lazy { YtDlp(this, JsSolver(this), secureDns::proxy) }
     val saver by lazy { MediaSaver(this, settings) }
     val toolUpdater by lazy { ToolUpdater(ytdlp, USER_AGENT) }
     val signIns by lazy { SignIns(this) }
@@ -50,10 +62,13 @@ class MediaDownloaderApp : Application() {
     val updateInstaller by lazy { UpdateInstaller(this, USER_AGENT) }
     val audioPlayer by lazy { AudioPlayer(this) { db.library().everything() } }
     val queue by lazy { DownloadQueue(this, db) }
+    val browserProfiles by lazy { BrowserProfiles(this) }
+    val blocker by lazy { Blocker(this, settings, scope, USER_AGENT) }
+    val speedDials by lazy { SpeedDials(this, db.dials(), USER_AGENT) }
     private val lyrics by lazy { LyricsStep(ytdlp, USER_AGENT) }
     val inbox by lazy { GfgLockInbox(this) }
     val runner by lazy {
-        JobRunner(this, db, ytdlp, saver, toolUpdater, settings, signIns, analyzer, lyrics, AudioExtractor(this, ytdlp, saver, lyrics), inbox, queue::publish)
+        JobRunner(this, db, ytdlp, saver, toolUpdater, settings, signIns, analyzer, lyrics, AudioExtractor(this, ytdlp, saver, lyrics), inbox, queue)
     }
 
     private val said = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -66,12 +81,20 @@ class MediaDownloaderApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        secureDns.install()
         registerActivityLifecycleCallbacks(OnScreen { ytdlp.keepWarm(it) })
         Notifications.createChannels(this)
+        browserProfiles.removeLeftoversLater()
         scope.launch { settings.flow.map { it.theme }.distinctUntilChanged().collect(::applyTheme) }
         // Python and yt-dlp unpack on first use, which takes a few seconds: start it now.
         scope.launch { runCatching { ytdlp.prepare() }.onFailure { Log.e(TAG, "the download tools didn't unpack", it) } }
     }
+
+    /** Pictures come from the sites too: as a browser asks for them, and through the chosen DNS server. */
+    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this).okHttpClient {
+        OkHttpClient.Builder().proxyAuthenticator(Authenticator.JAVA_NET_AUTHENTICATOR)
+            .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("User-Agent", USER_AGENT).build()) }.build()
+    }.build()
 
     /** Tell Android the theme picked in Settings, so the launch screen has it too (Android 12 and later keep it). */
     private fun applyTheme(theme: String) {

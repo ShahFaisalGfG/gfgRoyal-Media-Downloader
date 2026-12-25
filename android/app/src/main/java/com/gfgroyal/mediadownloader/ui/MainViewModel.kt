@@ -5,44 +5,52 @@ import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
-import kotlinx.coroutines.flow.mapLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import com.gfgroyal.mediadownloader.core.parseLrc
-import com.gfgroyal.mediadownloader.player.AudioState
-import com.gfgroyal.mediadownloader.player.AudioPlayer
 import androidx.lifecycle.viewModelScope
 import com.gfgroyal.mediadownloader.MediaDownloaderApp
 import com.gfgroyal.mediadownloader.app
+import com.gfgroyal.mediadownloader.browser.Offer
 import com.gfgroyal.mediadownloader.core.Analysis
 import com.gfgroyal.mediadownloader.core.FIRST_RESULTS
 import com.gfgroyal.mediadownloader.core.FeedError
 import com.gfgroyal.mediadownloader.core.MIX_LIMIT
 import com.gfgroyal.mediadownloader.core.MORE_RESULTS
 import com.gfgroyal.mediadownloader.core.QuickInfo
-import com.gfgroyal.mediadownloader.core.Site
 import com.gfgroyal.mediadownloader.core.SearchResult
-import com.gfgroyal.mediadownloader.core.cleanQuery
-import com.gfgroyal.mediadownloader.core.isMix
-import com.gfgroyal.mediadownloader.core.isSearch
+import com.gfgroyal.mediadownloader.core.Site
 import com.gfgroyal.mediadownloader.core.Snapshot
 import com.gfgroyal.mediadownloader.core.Source
+import com.gfgroyal.mediadownloader.core.array
 import com.gfgroyal.mediadownloader.core.autoKind
+import com.gfgroyal.mediadownloader.core.browserMayHelp
+import com.gfgroyal.mediadownloader.core.chosenDns
+import com.gfgroyal.mediadownloader.core.cleanQuery
 import com.gfgroyal.mediadownloader.core.findLink
+import com.gfgroyal.mediadownloader.core.isMix
+import com.gfgroyal.mediadownloader.core.isSearch
+import com.gfgroyal.mediadownloader.core.obj
+import com.gfgroyal.mediadownloader.core.pageSource
+import com.gfgroyal.mediadownloader.core.parseInfo
+import com.gfgroyal.mediadownloader.core.parseLrc
+import com.gfgroyal.mediadownloader.core.resolveSite
 import com.gfgroyal.mediadownloader.core.singleVideo
+import com.gfgroyal.mediadownloader.core.siteByKey
 import com.gfgroyal.mediadownloader.core.sourceFromUrl
+import com.gfgroyal.mediadownloader.core.text
+import com.gfgroyal.mediadownloader.core.urlSplit
 import com.gfgroyal.mediadownloader.core.videoLink
-import com.gfgroyal.mediadownloader.data.sidecarFiles
 import com.gfgroyal.mediadownloader.data.Job
 import com.gfgroyal.mediadownloader.data.LibraryItem
 import com.gfgroyal.mediadownloader.data.Preferences
-import com.gfgroyal.mediadownloader.core.resolveSite
-import com.gfgroyal.mediadownloader.core.siteByKey
-import com.gfgroyal.mediadownloader.core.urlSplit
+import com.gfgroyal.mediadownloader.data.sidecarFiles
 import com.gfgroyal.mediadownloader.engine.AnalyzeError
+import com.gfgroyal.mediadownloader.engine.BlockerState
 import com.gfgroyal.mediadownloader.engine.PairedVault
 import com.gfgroyal.mediadownloader.engine.UpdateCheck
+import com.gfgroyal.mediadownloader.player.AudioPlayer
+import com.gfgroyal.mediadownloader.player.AudioState
+import java.io.IOException
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job as CoroutineJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,11 +59,14 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
 
 /** A song's lyrics: lines with times (from an .lrc), or plain text without them. */
 sealed interface SongLyrics {
@@ -85,13 +96,19 @@ sealed interface LinkState {
         val listError: String = "",
         /** The next videos of a mix are being read. */
         val loadingMore: Boolean = false,
+        /** From an open page of the Browser: the video's details, which it downloads from; [url] is that page. */
+        val info: JsonObject? = null,
+        /** From an Incognito page: [url] is "", and nothing of it is kept. */
+        val private: Boolean = false,
+        /** How many more videos that page has. */
+        val others: Int = 0,
     ) : LinkState {
         /** The link is a video opened inside a playlist, so either may be meant. */
         val inList: Boolean get() = source.videoId.isNotEmpty()
     }
 
-    /** [signIn] is the site to sign in to, when an account there is what the link needs. */
-    data class Failed(val url: String, val message: String, val signIn: Site? = null) : LinkState
+    /** [signIn] is the site to sign in to, when an account there is what the link needs; [browse] when its page may still play. */
+    data class Failed(val url: String, val message: String, val signIn: Site? = null, val browse: Boolean = false) : LinkState
 }
 
 /** A search and the results found so far; [music] searches YouTube Music's songs. */
@@ -114,9 +131,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val messages: SharedFlow<String> = graph.messages
 
     val prefs: StateFlow<Preferences> = graph.settings.flow
-    val jobs: StateFlow<List<JobRow>> = combine(graph.db.jobs().all(), graph.queue.live, graph.db.library().all()) { saved, live, files ->
+    val jobs: StateFlow<List<JobRow>> = combine(graph.db.jobs().all(), graph.queue.live, graph.db.library().all(),
+        graph.queue.privateTitles) { saved, live, files, titles ->
         val byJob = files.groupBy { it.jobId }
-        saved.map { JobRow(it, live[it.id], byJob[it.id].orEmpty().sortedBy { file -> file.id }) }
+        saved.map { job ->
+            // A private download's title is only here, and only until it is done.
+            val named = if (job.isPrivate) job.copy(title = titles[job.id] ?: job.title) else job
+            JobRow(named, live[job.id], byJob[job.id].orEmpty().sortedBy { file -> file.id })
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val library: StateFlow<List<LibraryItem>> = graph.db.library().all()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -138,8 +160,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Links read or being read, so opening one again is instant.
     private val reads = LinkedHashMap<String, Deferred<Analysis>>()
 
-    // The failed downloads whose Sign in was tapped, by the site they wait for.
+    // The failed downloads whose Sign in was tapped, by the site they wait for, and the link that does.
     private val awaitingSignIn = mutableMapOf<Long, String>()
+    private var awaitingLink: LinkState.Failed? = null
 
     init {
         viewModelScope.launch { graph.queue.recover() }
@@ -154,9 +177,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         awaitingSignIn[id] = site.key
     }
 
+    /** The link sheet's Sign in was tapped: the sheet makes room for the site, and opens again once that is signed in. */
+    fun leaveForSignIn() {
+        awaitingLink = link.value as? LinkState.Failed
+        closeLink()
+    }
+
     /** The site [key] was signed in to: read again the link that needed it, and run the downloads waiting for it. */
     private suspend fun goOnAfterSignIn(key: String) {
-        (link.value as? LinkState.Failed)?.takeIf { it.signIn?.key == key }?.let { readLink(it.url) }
+        (link.value as? LinkState.Failed ?: awaitingLink)?.takeIf { it.signIn?.key == key && it.url.isNotEmpty() }?.let {
+            awaitingLink = null
+            readLink(it.url)
+        }
         val ready = awaitingSignIn.filterValues { it == key }.keys.toList()
         ready.forEach { id ->
             awaitingSignIn.remove(id)
@@ -164,7 +196,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun say(message: String) = graph.say(message)
+    fun say(message: String) = graph.say(message)
 
     /** The kind Save as gives a link: Auto saves music sites' links as audio. */
     fun kindFor(url: String, saveAs: String = prefs.value.saveAs): String = if (saveAs == "auto") autoKind(url) else saveAs
@@ -253,7 +285,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val (analysis, problem) = read(target)
             quick.cancel()
             if (analysis != null) updateOpen(url) { it.copy(analysis = analysis) }
-            else link.value = LinkState.Failed(url, problem.message, problem.signIn)
+            else link.value = LinkState.Failed(url, problem.message, problem.signIn, problem.browse)
+        }
+    }
+
+    /** What the Browser offers: a page's video, or the page's link to read. */
+    fun take(offer: Offer) {
+        when (offer) {
+            is Offer.Video -> showPageVideo(offer)
+            is Offer.Link -> if (offer.private) readPrivate(offer.url) else readLink(offer.url)
+            Offer.Forget -> if ((link.value as? LinkState.Open)?.private == true) closeLink()
+        }
+    }
+
+    private fun showPageVideo(offer: Offer.Video) {
+        closeLink()
+        val kind = kindFor(offer.page)
+        val read = parseInfo(offer.info, prefs.value.options(kind))
+        val url = if (offer.private) "" else offer.page
+        link.value = LinkState.Open(url, pageSource(offer.info["id"].text(), offer.page, offer.private),
+            // A file without a picture can only be saved as audio.
+            if (read.heights.isEmpty() && onlySound(offer.info)) "audio" else kind,
+            analysis = if (offer.private) read.copy(thumbnail = "") else read, info = offer.info, private = offer.private, others = offer.others)
+    }
+
+    private fun onlySound(info: JsonObject): Boolean = info["formats"].array.orEmpty().all { it.obj?.get("vcodec").text() == "none" }
+
+    /** Read the link of a page open in Incognito, without a sign-in and without keeping anything of it. */
+    private fun readPrivate(page: String) {
+        closeLink()
+        val source = try {
+            sourceFromUrl(page)
+        } catch (error: IllegalArgumentException) {
+            say(error.message.orEmpty())
+            return
+        }
+        val kind = kindFor(page)
+        link.value = LinkState.Open("", singleVideo(source), kind, private = true)
+        reading = viewModelScope.launch {
+            try {
+                val info = graph.analyzer.readPrivate(readTarget(source, page), prefs.value.options(kind))
+                val read = parseInfo(info, prefs.value.options(kind))
+                updateOpen("") { it.copy(analysis = read.copy(thumbnail = ""), info = info) }
+            } catch (error: AnalyzeError) {
+                link.value = LinkState.Failed("", error.failure.whileReading)
+            } catch (error: IllegalArgumentException) {
+                link.value = LinkState.Failed("", error.message.orEmpty())
+            }
         }
     }
 
@@ -294,7 +372,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun readTarget(source: Source, url: String): String = if (source.videoId.isEmpty()) url else videoLink(source, url)
 
     /** Why a link couldn't be read, and the site to sign in to when that is what it needs. */
-    private class Problem(val message: String = "", val signIn: Site? = null)
+    private class Problem(val message: String = "", val signIn: Site? = null, val browse: Boolean = false)
 
     /** A link's details, or null and why it can't be read. */
     private suspend fun read(url: String): Pair<Analysis?, Problem> = try {
@@ -302,7 +380,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     } catch (error: AnalyzeError) {
         reads.remove(url)
         val site = resolveSite(urlSplit(url).hostname)
-        null to Problem(error.failure.whileReading, site.takeIf { error.failure.needsSignIn && site.signsIn && siteByKey(site.key) != null })
+        null to Problem(error.failure.whileReading, site.takeIf { error.failure.needsSignIn && site.signsIn && siteByKey(site.key) != null },
+            browserMayHelp(site.key, error.failure.category.key))
     } catch (error: kotlinx.coroutines.CancellationException) {
         throw error
     } catch (error: Exception) {
@@ -330,6 +409,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Queue the link in the sheet with what the user picked; it may still be being read. */
     fun download(state: LinkState.Open, choice: Choice) {
+        if (state.info != null) {
+            val options = prefs.value.copy(saveToVault = choice.vault).options(choice.kind)
+                .copy(maxHeight = choice.maxHeight, audioFormat = choice.audioFormat)
+            add { graph.queue.addPageVideo(state.info, state.url, options, state.private) }
+            closeLink()
+            return
+        }
         val video = state.inList && choice.videoOnly
         val url = if (video) videoLink(state.source, state.url) else state.url
         val mix = !video && isMix(state.source)
@@ -345,13 +431,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun enqueue(url: String, options: com.gfgroyal.mediadownloader.core.DownloadOptions, title: String = "", thumbnail: String = "") =
+        add {
+            graph.queue.enqueue(url, options, title, thumbnail)
+            true
+        }
+
+    /** Run [queue], which adds a download, and say so; false from it means that the download is listed already. */
+    private fun add(queue: suspend () -> Boolean) =
         withStorage {
             adds.value = true
             // The app's own scope: the share sheet's screen may close before this is done.
             graph.scope.launch {
                 try {
-                    graph.queue.enqueue(url, options, title, thumbnail)
-                    say("Added to downloads")
+                    say(if (queue()) "Added to downloads" else "Already in downloads")
                 } catch (error: IllegalArgumentException) {
                     say(error.message.orEmpty())
                 } finally {
@@ -509,11 +601,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Open gfgLock (a vault's files are there, not in the phone's folders). */
     fun openGfgLockIntent(): Intent? = graph.inbox.openIntent()
 
-    fun signOut(site: Site) {
-        graph.signIns.signOut(site)
-        say("Signed out of ${site.label}")
-    }
-
     fun updatePrefs(change: (Preferences) -> Preferences) {
         try {
             graph.settings.update(change)
@@ -526,6 +613,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshToolsVersion() {
         if (tools.value.version.isNotEmpty() || tools.value.updating) return
         viewModelScope.launch { tools.update { it.copy(version = graph.ytdlp.version()) } }
+    }
+
+    /** Whether the DNS server is being tested. */
+    val testingDns: StateFlow<Boolean> get() = dnsTest.asStateFlow()
+    private val dnsTest = MutableStateFlow(false)
+
+    val blocker: StateFlow<BlockerState> get() = graph.blocker.flow
+
+    fun blockAds(on: Boolean) = graph.blocker.turn(on)
+
+    fun removeBlocker() = graph.blocker.remove()
+
+    fun blockAgain(site: String) = graph.blocker.allow(site, on = false, private = false)
+
+    /** Look for newer filter lists, and say how that went. */
+    fun updateBlocker() {
+        viewModelScope.launch {
+            val done = graph.blocker.update()
+            say(when {
+                done == null || (!done.changed && done.failures.isNotEmpty()) -> "Couldn't check for blocker updates. Check your connection and try again."
+                done.changed -> "The ad blocker is updated"
+                else -> "The ad blocker is up to date"
+            })
+        }
+    }
+
+    /** Ask the DNS server chosen in Settings for a site, and say how that went. */
+    fun testDns() {
+        val server = graph.settings.current.let { chosenDns(it.dns, it.dnsCustom) } ?: return
+        if (!dnsTest.compareAndSet(expect = false, update = true)) return
+        viewModelScope.launch {
+            try {
+                val took = withContext(Dispatchers.IO) { graph.secureDns.measure(server) }
+                say("The DNS server works ($took ms)")
+            } catch (error: IOException) {
+                Log.w(TAG, "the DNS server didn't answer", error)
+                say("The DNS server didn't answer")
+            } finally {
+                dnsTest.value = false
+            }
+        }
     }
 
     /** Update yt-dlp now (Settings > Download tools). */

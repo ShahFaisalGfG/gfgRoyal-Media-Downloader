@@ -14,15 +14,18 @@ from typing import Any
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
 from gfgmd.config.defaults import (
+    BrowserDefaults,
     DownloadDefaults,
     FormatDefaults,
     LoggingDefaults,
+    NetworkDefaults,
     ScheduleDefaults,
     ThemeDefaults,
     ToolDefaults,
 )
 from gfgmd.core.benchmark import measure, pick_fastest
-from gfgmd.core.sources import source_from_url
+from gfgmd.core.secure_dns import DnsError, DnsServer, check_server, chosen_server, measure_server
+from gfgmd.core.sources import check_search, source_from_url
 from gfgmd.services.context import AppContext
 from gfgmd.services.tasks import TaskRunner
 from gfgmd.utils.format import format_bytes
@@ -37,6 +40,15 @@ def _options(pairs: list[tuple[str, Any]]) -> list[dict[str, Any]]:
     return [{"label": label, "code": code} for label, code in pairs]
 
 
+def _dns_result(server: DnsServer) -> str:
+    """On the pool: how a DNS server does, in words."""
+    try:
+        return f"The DNS server works ({measure_server(server)} ms)."
+    except DnsError as error:
+        write_log(f"DNS server test: {error}", "critical")
+        return "The DNS server didn't answer. Check its address, or choose another."
+
+
 class PrefsController(QObject):
     """Exposes application preferences to QML."""
 
@@ -45,6 +57,8 @@ class PrefsController(QObject):
     saveFinished = Signal(bool, str)
     optimizeChanged = Signal()
     optimizeFinished = Signal(str)
+    dnsTestingChanged = Signal()
+    dnsTested = Signal(str)
 
     def __init__(self, context: AppContext, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -52,6 +66,7 @@ class PrefsController(QObject):
         self._settings = load_settings()
         self._revision = 0
         self._runner = TaskRunner(1, self)
+        self._testing_dns = False
         self._optimizing = False
         self._optimize_step = (0, 0)
         self._optimize_stop = threading.Event()
@@ -138,6 +153,8 @@ class PrefsController(QObject):
             "fragments": _options(DownloadDefaults.FRAGMENT_OPTIONS),
             "whenDone": _options(ScheduleDefaults.WHEN_DONE_OPTIONS),
             "interval": _options(ScheduleDefaults.INTERVAL_OPTIONS),
+            "dns": _options(NetworkDefaults.DNS_OPTIONS),
+            "search": _options(BrowserDefaults.SEARCH_OPTIONS),
             "toolSource": _options(ToolDefaults.SOURCE_OPTIONS),
             "toolChannel": _options(ToolDefaults.CHANNEL_OPTIONS),
             "kind": _options(DownloadDefaults.KIND_OPTIONS),
@@ -167,6 +184,45 @@ class PrefsController(QObject):
         self._persist()
         if self._get("theme") != theme_before:
             self.themeChanged.emit(self._get("theme", default=ThemeDefaults.DEFAULT_THEME))
+
+    # ── DNS server and search engine ──────────────────────────────────────
+
+    @Slot(str, result=str)
+    def saveCustomDns(self, address: str) -> str:
+        """Use this DNS server; returns what is wrong with its address, or ""."""
+        try:
+            self.saveSettings({"network.dns_custom": check_server(address), "network.dns": NetworkDefaults.CUSTOM})
+        except ValueError as error:
+            return str(error)
+        return ""
+
+    @Slot(str, result=str)
+    def saveCustomSearch(self, address: str) -> str:
+        """Search with this address; returns what is wrong with it, or ""."""
+        try:
+            self.saveSettings({"browser.search_custom": check_search(address), "browser.search": BrowserDefaults.CUSTOM})
+        except ValueError as error:
+            return str(error)
+        return ""
+
+    @Property(bool, notify=dnsTestingChanged)
+    def testingDns(self) -> bool:
+        return self._testing_dns
+
+    @Slot()
+    def testDns(self) -> None:
+        """Ask the chosen DNS server for a site; dnsTested says how that went."""
+        server = chosen_server(self._get("network", default={}))
+        if server is None or self._testing_dns:
+            return
+        self._testing_dns = True
+        self.dnsTestingChanged.emit()
+        self._runner.start(_dns_result, server, on_done=self._dns_tested)
+
+    def _dns_tested(self, result: str) -> None:
+        self._testing_dns = False
+        self.dnsTestingChanged.emit()
+        self.dnsTested.emit(result)
 
     @Slot()
     def reload(self) -> None:

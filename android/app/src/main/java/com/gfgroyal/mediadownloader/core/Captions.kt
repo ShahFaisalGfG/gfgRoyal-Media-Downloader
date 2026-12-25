@@ -26,12 +26,13 @@ data class Cue(val start: Double, val end: Double, val text: String)
 /** Seconds from "1:02:03.456", "02:03,456", or "2:03.4". */
 fun clock(value: String): Double = value.replace(',', '.').split(':').fold(0.0) { seconds, part -> seconds * 60 + part.toDouble() }
 
-/** HTML character references as text (the ones captions use; Python's html.unescape). */
-private fun unescape(text: String): String = ENTITY.replace(text) { match ->
+/** HTML character references as text (the common ones; Python's html.unescape). */
+internal fun unescape(text: String): String = ENTITY.replace(text) { match ->
     val body = match.groupValues[1]
+    fun character(code: Int?) = code?.takeIf(Character::isValidCodePoint)?.let { String(Character.toChars(it)) }
     when {
-        body.startsWith("#x") || body.startsWith("#X") -> body.drop(2).toIntOrNull(16)?.let { String(Character.toChars(it)) }
-        body.startsWith("#") -> body.drop(1).toIntOrNull()?.let { String(Character.toChars(it)) }
+        body.startsWith("#x") || body.startsWith("#X") -> character(body.drop(2).toIntOrNull(16))
+        body.startsWith("#") -> character(body.drop(1).toIntOrNull())
         else -> NAMED[body]
     } ?: match.value
 }

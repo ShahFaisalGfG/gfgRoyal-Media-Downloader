@@ -24,7 +24,7 @@ from typing import Any
 
 from gfgmd.config.defaults import FormatDefaults
 from gfgmd.core.captions import parse_file, sidecars, to_lrc
-from gfgmd.core.command import ARTIST_SUFFIX, ARTIST_TITLE, MUSIC_TITLE_NOISE, SQUARE_CROP
+from gfgmd.core.command import ARTIST_SUFFIX, ARTIST_TITLE, INCOMPLETE, MUSIC_TITLE_NOISE, SQUARE_CROP
 from gfgmd.core.errors import CATEGORIES, Failure, folder_failure
 from gfgmd.core.jobs import JobResult
 from gfgmd.core.lyrics import Fetch, add_lyrics
@@ -88,7 +88,7 @@ class ExtractSpec:
     @property
     def incomplete(self) -> Path:
         """Where the audio is written until it is complete, as downloads are."""
-        return self.root / ".incomplete"
+        return self.root / INCOMPLETE
 
 
 def read_probe(data: dict[str, Any]) -> VideoProbe:

@@ -15,7 +15,8 @@ import os
 import shutil
 import threading
 import time
-from dataclasses import dataclass, field
+from collections import Counter
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -26,12 +27,13 @@ from PySide6.QtCore import Property, QCoreApplication, QEventLoop, QObject, QTim
 from gfgmd.config.defaults import DownloadDefaults, FormatDefaults
 from gfgmd.controllers.queue_rows import (ROLES, WAITING_GROUP, collection_values, entries_by_group, entry_key,
                                           entry_row, item_controls, job_group, job_key, job_row, jobs_by_group,
-                                          kind_of, running_values, videos_at_once_values)
+                                          kind_of, running_values, unnamed_rows, videos_at_once_values)
 from gfgmd.core.archive import archive_path, read_archive_ids
 from gfgmd.core.auth import Checkout
 from gfgmd.core.captions import sidecars
-from gfgmd.core.command import SESSION_ARCHIVE, VAULT_ARCHIVE, Auth, RunPaths, folder_name
+from gfgmd.core.command import INCOMPLETE, SESSION_ARCHIVE, VAULT_ARCHIVE, Auth, RunPaths, folder_name
 from gfgmd.core.describe import Details, describe
+from gfgmd.core.errors import Failure, classify
 from gfgmd.core.extract import AudioExtractor, ExtractSpec
 from gfgmd.core.gallery import (GalleryExecutor, GallerySpec, has_photos_pass, kind_for, merge_results, photos_only,
                                 pictures_follow)
@@ -42,21 +44,23 @@ from gfgmd.core.public_pages import Pages, read_public
 from gfgmd.core.quick_info import Fetch as QuickFetch, QuickInfo, quick_info
 from gfgmd.core.naming import AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, group_of, remove_empty_scratch, remove_partials
 from gfgmd.core.options import DownloadOptions
+from gfgmd.core.page_media import page_source
 from gfgmd.core.progress import Event, Snapshot
 from gfgmd.core.runner import Runner, run_to_completion
 from gfgmd.core.schedule import limit_at, next_queue_start, per_job_limit
 from gfgmd.core.secret_store import SecretError, wipe
+from gfgmd.core.secure_dns import proxy_for
 from gfgmd.core.spotify import SpotifyExecutor
 from gfgmd.core.sources import (VIDEO_ID, Source, as_link, canonical_url, is_mix, playlist_link, single_video,
                                  source_from_url, video_link, watch_link)
-from gfgmd.core.store import ACTIVE_STATES
+from gfgmd.core.store import ACTIVE_STATES, PAGE_ORIGIN, PRIVATE_ORIGIN
 from gfgmd.models.list_model import DictListModel
 from gfgmd.services import power
 from gfgmd.services.context import VAULT_METHODS, AppContext
 from gfgmd.services.notifier import Notifier
 from gfgmd.services.recycle import failure_notice, recycle_saved
 from gfgmd.services.taskbar import INDETERMINATE, NORMAL, PAUSED, TaskbarProgress
-from gfgmd.services.tasks import TaskRunner
+from gfgmd.services.tasks import TaskRunner, unnamed_errors
 from gfgmd.services.thumbnails import cache_file
 from gfgmd.services.tool_manager import ToolManager
 from gfgmd.services.vault_sealer import SealBatch, VaultSealer, staging_root, with_sidecars
@@ -79,6 +83,10 @@ EXTRACT_CHOICES = ("audio_format", "audio_quality", "cover", "lyrics", "lyrics_o
 # Unfinished files a stopped download reported, kept in its scratch folder so Cancel and Remove can
 # delete them after a pause or a restart, when no download is running to report them.
 PARTIALS_FILE = "partials.json"
+# All that the library and the notifications say of a video downloaded from an Incognito page.
+PRIVATE_TITLE = "Private download"
+# What the list and the notifications call a download for a gfgLock vault: its name is only in the vault.
+VAULT_TITLE = "Vault download"
 
 
 # How strongly each reason stops a running download: a later, weaker one (Pause all or the app quitting
@@ -172,10 +180,10 @@ def base_options(settings: dict[str, Any], kind: str = "video") -> DownloadOptio
 
 
 def with_network(options: DownloadOptions, settings: dict[str, Any]) -> DownloadOptions:
-    """These options with the proxy and IPv4 choices of Preferences > Network, which reading a link
+    """These options with the proxy, DNS, and IPv4 choices of Preferences > Network, which reading a link
     and checking a subscription use as downloads do."""
     network = settings.get("network", {})
-    return options.with_changes(proxy=str(network.get("proxy", "")), force_ipv4=bool(network.get("force_ipv4", False)))
+    return options.with_changes(proxy=proxy_for(network), force_ipv4=bool(network.get("force_ipv4", False)))
 
 
 def saved_extras(path: Path, kind: str, info: dict[str, Any]) -> tuple[bool, bool]:
@@ -193,6 +201,32 @@ def short_side(height: Any, width: Any) -> int:
     """A video's quality as people name it: its shorter side, so a portrait Short is 1080p, not 1920p."""
     sides = [side for side in (height, width) if isinstance(side, int) and not isinstance(side, bool) and side > 0]
     return min(sides) if sides else 0
+
+
+def is_private(job: dict[str, Any]) -> bool:
+    """True for a download from an Incognito page, which leaves no title, link, or session behind."""
+    return job["origin"] == PRIVATE_ORIGIN
+
+
+def vault_of(job: dict[str, Any]) -> str:
+    """The vault a job's files are sealed into ("" for a download kept in the download folders)."""
+    try:
+        return str(json.loads(job["options_json"]).get("vault") or "")
+    except (ValueError, TypeError, AttributeError):
+        return ""
+
+
+def is_unnamed(job: dict[str, Any]) -> bool:
+    """True for a download the notifications and the log don't name: a private one, or one for a vault."""
+    return is_private(job) or bool(vault_of(job))
+
+
+def _wipe_folder(folder: Path) -> None:
+    """Overwrite a folder's files, then remove it (cookies and private downloads' notes); raises OSError."""
+    for item in folder.rglob("*"):
+        if item.is_file() and not item.is_symlink():
+            wipe(item)
+    shutil.rmtree(folder)
 
 
 def source_of(job: dict[str, Any]) -> Source:
@@ -226,8 +260,8 @@ class QueueController(QObject):
     settingsSaved = Signal()
     # The question's video or playlist details arrived (heldVideo, heldPlaylist).
     heldChanged = Signal()
-    # A message from the vault sealer's thread, passed on as a notice on the GUI thread.
-    _vaultReport = Signal(str)
+    # From the vault sealer's thread to the GUI thread: a message, its download, and whether all of it went in.
+    _vaultReport = Signal(str, int, bool)
 
     def __init__(self, context: AppContext, tools: ToolManager, notifier: Notifier,
                  parent: QObject | None = None, runner: Runner = run_to_completion,
@@ -264,9 +298,15 @@ class QueueController(QObject):
         self._last_files: dict[int, str] = {}
         # Downloads bound for a gfgLock vault are sealed on a worker thread; its messages arrive here.
         self._vault_sealer = VaultSealer(self._vaultReport.emit)
-        self._vaultReport.connect(self.notice)
+        self._vaultReport.connect(self._sealed)
+        # Each such download's batches still being sealed, and the downloads with files that couldn't be.
+        self._sealing: Counter[int] = Counter()
+        self._unsealed: set[int] = set()
         # Those files' library records, for a finished download's facts: (path, record or None).
         self._last_records: dict[int, tuple[str, dict[str, Any] | None]] = {}
+        # The details of videos found on the Browser page, by download: in memory only, as they hold the
+        # page's session. A private one's title is here too.
+        self._page_videos: dict[int, dict[str, Any]] = {}
         # Whether each playlist's videos show under it (this session), and which videos each running
         # playlist is on (several with Videos at once).
         self._expanded: dict[int, bool] = {}
@@ -305,6 +345,8 @@ class QueueController(QObject):
         self._tick = QTimer(self)
         self._tick.setInterval(TICK_MS)
         self._tick.timeout.connect(self._on_tick)
+        self._drop_private_left()
+        self._drop_sealed_left()
         recovered = context.store.recover()
         if recovered:
             write_log(f"Resuming {len(recovered)} download(s) interrupted last time", "general")
@@ -602,6 +644,45 @@ class QueueController(QObject):
         self._after_change()
         return True
 
+    def add_page_video(self, info: dict[str, Any], page: str, options: dict[str, Any], private: bool = False) -> bool:
+        """Queue a video found on the Browser page, to download from its details there; `page` is the
+        page's link. An earlier download of it that needs the page again goes on instead."""
+        try:
+            chosen = DownloadOptions.from_dict(
+                {**base_options(load_settings(), str(options.get("kind"))).to_dict(), **options})
+        except ValueError as error:
+            self.notice.emit(str(error))
+            return False
+        if private:
+            chosen = replace(chosen, lyrics_online=False)  # the search would send the title to LRCLIB
+        source = page_source(str(info["id"]), page, private)
+        known = None if private else self._same_page_video(source, chosen)
+        if known is not None and (known["id"] in self._running or known["id"] in self._page_videos
+                                  and known["state"] in ACTIVE_STATES):
+            self.notice.emit("Already in the list with the same choices.")
+            return True
+        if known is not None:
+            self._page_videos[known["id"]] = info
+            self.retry(known["id"])
+            return True
+        title, thumbnail = str(info.get("title") or ""), str(info.get("thumbnail") or "")
+        job_id = self._add("" if private else page, source, chosen, title=PRIVATE_TITLE if private else title,
+                           thumbnail="" if private else thumbnail,
+                           origin=PRIVATE_ORIGIN if private else PAGE_ORIGIN)
+        self._page_videos[job_id] = info
+        self._after_change()
+        return True
+
+    def _same_page_video(self, source: Source, options: DownloadOptions) -> dict[str, Any] | None:
+        """The unfinished download of this page's video with the same type, quality, and part."""
+        for job in self._context.store.jobs():
+            if job["origin"] == PAGE_ORIGIN and job["source_id"] == source.source_id and job["state"] != "done":
+                listed = DownloadOptions.from_dict(json.loads(job["options_json"]))
+                if (listed.kind, listed.profile, listed.section_start, listed.section_end) == \
+                        (options.kind, options.profile, options.section_start, options.section_end):
+                    return job
+        return None
+
     def add_subscription_items(self, entries: list[dict[str, Any]], source: Source, options: DownloadOptions,
                                subscription_id: int, account_id: int | None, not_before: float = 0.0,
                                title: str = "", url: str = "", folder: str = "") -> int:
@@ -635,8 +716,10 @@ class QueueController(QObject):
     def _add(self, url: str, source: Source, options: DownloadOptions, items: list[dict[str, Any]] | None = None,
              title: str = "", thumbnail: str = "", not_before: float = 0.0, subscription_id: int | None = None,
              account_id: int | None = None, state: str = "", input_path: str = "", folder: str = "",
-             batch: bool = False) -> int:
-        if options.kind != "photo" and photos_only(source, url):
+             batch: bool = False, origin: str = "") -> int:
+        if origin:
+            pass  # a page's video is the video itself, whatever its site's links hold
+        elif options.kind != "photo" and photos_only(source, url):
             options = options.with_changes(kind="photo")  # a picture site's link saves pictures, whatever was chosen
         elif source.site == "spotify" and options.kind != "audio":
             # Spotify's links are songs: the Audio defaults, whatever was chosen (the network choices kept).
@@ -647,7 +730,7 @@ class QueueController(QObject):
         job_id = self._context.store.add_job(
             url, source.kind, source.source_id, source.site, options.to_dict(), root, source.tab, title, thumbnail,
             items, account_id, subscription_id, state or ("scheduled" if not_before > time.time() else "queued"),
-            not_before, input_path, folder, batch)
+            not_before, input_path, folder, batch, origin)
         # A removed job's id can be given out again: nothing of the old job may carry over.
         self._clear_scratch(job_id)
         return job_id
@@ -1008,14 +1091,22 @@ class QueueController(QObject):
         for entry in entries:
             try:
                 if entry.is_dir() and not entry.is_symlink():
-                    for item in entry.rglob("*"):
-                        if item.is_file() and not item.is_symlink():
-                            wipe(item)  # cookie copies are overwritten before they go
-                    shutil.rmtree(entry)
+                    _wipe_folder(entry)
                 else:
                     wipe(entry)
             except OSError as error:
                 write_log(f"{entry.name} couldn't be removed from the run folder: {error}", "critical")
+
+    def _drop_private_left(self) -> None:
+        """Private downloads don't outlive the app: one it was still working on when it closed, or
+        crashed, goes with its unfinished files."""
+        self._forget_jobs([job["id"] for job in self._context.store.jobs() if is_private(job) and job["state"] != "done"])
+
+    def _drop_sealed_left(self) -> None:
+        """Take off the list what earlier versions left there after sealing it into a vault. One whose
+        files are still in its folder stays, as that is the way to them."""
+        self._forget_jobs([job["id"] for job in self._context.store.jobs(("done",))
+                           if self._all_sealed(job) and not any(p.is_file() for p in Path(job["output_root"]).rglob("*"))])
 
     def _clear_last_session(self) -> None:
         """Take finished and cancelled downloads off the list as the app closes (Preferences can keep them)."""
@@ -1034,6 +1125,12 @@ class QueueController(QObject):
         """Show or hide a playlist's videos under it (for this session)."""
         self._expanded[job_id] = expanded
         self._sync_model()
+
+    @Slot(int, result=str)
+    def siteOf(self, job_id: int) -> str:
+        """The key of a download's site."""
+        job = self._context.store.job(job_id)
+        return job["site"] if job is not None else ""
 
     @Slot(int, result="QVariantList")
     def savedFiles(self, job_id: int) -> list[str]:
@@ -1149,11 +1246,16 @@ class QueueController(QObject):
         if job["input_path"]:
             return f"extract:{job['input_path']}"  # one extraction of a file at a time; no archive
         options = DownloadOptions.from_dict(json.loads(job["options_json"]))
-        if options.vault:
-            # A vault download's archive stays with the job and goes when the job is removed, so no
-            # lasting list of what went into a vault is kept outside it.
-            return str(self._context.job_dir(job["id"]) / VAULT_ARCHIVE)
+        if options.vault or is_private(job):
+            # A vault or private download's archive stays with the job and goes when the job does, so
+            # no lasting list of such downloads is kept.
+            return str(self._job_dir(job) / VAULT_ARCHIVE)
         return str(archive_path(Path(job["output_root"]), source_of(job), options.profile))
+
+    def _job_dir(self, job: dict[str, Any]) -> Path:
+        """A download's scratch folder; a private one's is in the run folder, which every start empties."""
+        return self._context.run_root / f"{PRIVATE_ORIGIN}-{job['id']}" if is_private(job) \
+            else self._context.job_dir(job["id"])
 
     def _pump(self) -> None:
         """Start queued jobs while there is room."""
@@ -1191,7 +1293,7 @@ class QueueController(QObject):
         skip = tuple(json.loads(job["skip_ids_json"] or "[]"))
         spec_args = (job, options, skip, int(downloads.get("max_attempts", 0)),
                      int(downloads.get("retry_delay", DownloadDefaults.RETRY_DELAY)))
-        self._runner.start(self._work, running, spec_args,
+        self._runner.start(unnamed_errors(self._work) if is_unnamed(job) else self._work, running, spec_args,
                            on_done=lambda result, r=running: self._finished(r, result),
                            on_error=lambda message, r=running: self._crashed(r, message))
         if not self._poll.isActive():
@@ -1205,7 +1307,8 @@ class QueueController(QObject):
             return self._extract_audio(running, job, options)
         context = self._context
         source = source_of(job)
-        account = context.account_for(job["site"], job["account_id"])
+        # A page's video goes with the page's own session, never with the app's sign-in to the site.
+        account = None if job["origin"] else context.account_for(job["site"], job["account_id"])
         auth: Auth | None = context.browser_auth(account)
         checkout: Checkout | None = None
         if account is not None and account["method"] in VAULT_METHODS and context.vault.exists(account["id"]):
@@ -1224,17 +1327,20 @@ class QueueController(QObject):
 
         def noted(event: Event) -> None:
             if event.kind == "error":  # yt-dlp's own words, for the log; the row shows the plain one
-                write_log(f"Download {job['id']}: {event.text}", "critical")
+                text = classify(event.text).category.key if is_unnamed(job) else event.text
+                write_log(f"Download {job['id']}: {text}", "critical")
 
         try:
             if options.kind == "photo":
                 return self._save_pictures(running, job, source, auth, options, saved, images_only=False)
             root = Path(job["output_root"])
-            paths = RunPaths(root, Path(running.archive), context.job_dir(job["id"]), context.cache_dir)
+            scratch = self._job_dir(job)
+            paths = RunPaths(root, Path(running.archive), scratch, context.cache_dir,
+                             scratch.name if is_private(job) else "")
             urls = tuple(str(item["url"]) for item in context.store.job_items(job["id"]) if item["url"]) \
                 if job["batch"] else ()
             spec = JobSpec(job["url"], source, options, paths, auth, max_attempts, retry_delay, skip, urls,
-                           job["folder"])
+                           job["folder"], from_page=bool(job["origin"]))
             executor: JobExecutor | LanesExecutor | SpotifyExecutor
             run_options: dict[str, Any] = {"on_file": saved, "on_event": noted, "update_tools": self._tools.update_ytdlp,
                                            "runner": self._program_runner, "lyrics_fetch": self._lyrics_fetch,
@@ -1248,7 +1354,8 @@ class QueueController(QObject):
             else:
                 key = (job["url"], int(account["id"]) if account else 0)
                 executor = JobExecutor(spec, context.tools, **run_options, controls=partial(self._controls, job["id"]),
-                                       details=partial(self._known_details, key, source, auth))
+                                       details=partial(self._page_videos.get, job["id"]) if job["origin"]
+                                       else partial(self._known_details, key, source, auth))
             running.executor = executor
             if running.stop_reason:
                 return JobResult("stopped")
@@ -1414,6 +1521,10 @@ class QueueController(QObject):
                 job = self._context.store.job(running.job_id)
         if job is not None and files and self._seal_into_vault(job, files):
             return True
+        if job is not None and is_private(job):
+            # The Library shows the file by its name, with nothing of where it came from.
+            files = [({key: info[key] for key in ("height", "width", "duration") if key in info}, path)
+                     for info, path in files]
         for info, path in files:
             try:
                 size = Path(path).stat().st_size
@@ -1429,7 +1540,7 @@ class QueueController(QObject):
             subtitles, lyrics = saved_extras(Path(path), kind, info)
             history_id = self._context.store.add_history(
                 path, job_id=running.job_id, video_id=str(info.get("id") or ""),
-                site=job["site"] if job else "", kind=kind,
+                site=job["site"] if job and not is_private(job) else "", kind=kind,
                 title=str(info.get("title") or Path(path).stem),
                 uploader=str(info.get("uploader") or info.get("channel") or ""),
                 url=str(info.get("webpage_url") or ""),
@@ -1449,17 +1560,9 @@ class QueueController(QObject):
             self.fileSaved.emit(history_id, path)
         return bool(files)
 
-    @staticmethod
-    def _vault_of(job: dict[str, Any]) -> str:
-        """The vault a job's files are sealed into ("" for a download kept in the download folders)."""
-        try:
-            return DownloadOptions.from_dict(json.loads(job["options_json"])).vault
-        except (ValueError, TypeError):
-            return ""
-
     def _seal_into_vault(self, job: dict[str, Any], files: list[tuple[dict[str, Any], str]]) -> bool:
         """A download bound for a vault: hand its files to gfgLock instead of the Library. True when it was."""
-        if not self._vault_of(job):
+        if not vault_of(job):
             return False
         options = DownloadOptions.from_dict(json.loads(job["options_json"]))
         settings = load_settings().get("downloads", {})
@@ -1472,16 +1575,45 @@ class QueueController(QObject):
             root = str(info.get("_root") or job["output_root"] or "")
             _key, group_title = group_of(saved, Path(root) if root else None)
             into = f"{base}/{group_title.replace(' · ', '/')}" if group_title else base
-            batch = batches.setdefault(into, SealBatch(options.vault, options.vault_pin, name or "chosen", into))
+            batch = batches.setdefault(into, SealBatch(options.vault, options.vault_pin, name or "chosen", into,
+                                                          job_id=job["id"]))
             batch.files.extend(with_sidecars(saved))
             if info.get("id") and source_of(job).is_collection:
                 self._context.store.add_items(job["id"], [{
                     "id": str(info["id"]), "title": str(info.get("title") or ""),
                     "url": str(info.get("webpage_url") or ""), "thumbnail": str(info.get("thumbnail") or "")}])
                 self._context.store.set_item_state(job["id"], str(info["id"]), "done")
+        self._sealing[job["id"]] += len(batches)
         for batch in batches.values():
             self._vault_sealer.seal(batch)
         return True
+
+    def _sealed(self, message: str, job_id: int, everything: bool) -> None:
+        """A batch of a vault download was handed to gfgLock: say how it went, and take the download off the
+        list once all of it is in the vault."""
+        self.notice.emit(message)
+        self._sealing[job_id] -= 1
+        if not everything:
+            self._unsealed.add(job_id)
+        if self._drop_sealed(job_id):
+            self._after_change()
+
+    def _drop_sealed(self, job_id: int) -> bool:
+        """Forget a vault download that is done with all its files sealed; True when it was."""
+        job = self._context.store.job(job_id)
+        if job is None:  # removed by the user while its files were being sealed
+            self._sealing.pop(job_id, None)
+            self._unsealed.discard(job_id)
+            return False
+        if self._sealing[job_id] > 0 or job_id in self._unsealed or not self._all_sealed(job):
+            return False
+        self._forget_jobs([job_id])
+        return True
+
+    @staticmethod
+    def _all_sealed(job: dict[str, Any]) -> bool:
+        """Whether a finished download was for a vault, with nothing in it skipped (which can be tried again)."""
+        return job["state"] == "done" and bool(vault_of(job)) and job["files_done"] > 0 and job["skip_ids_json"] in ("", "[]")
 
     def _finished(self, running: _Running, result: JobResult) -> None:
         self._drain_files(running)
@@ -1521,6 +1653,17 @@ class QueueController(QObject):
                 if result.state == "done":
                     self._tidy_partials(job)
                     self._tidy_scratch(job["output_root"])
+        self._end_page_video(running.job_id)
+        self._drop_sealed(running.job_id)
+
+    def _end_page_video(self, job_id: int) -> None:
+        """Forget a page's video once its download is done, and a private one however it ended."""
+        job = self._context.store.job(job_id)
+        if job is not None and is_private(job) and job["state"] not in ACTIVE_STATES:
+            self._remove_partials(job, set())
+        elif job is not None and job["state"] != "done":
+            return  # Try again and Resume go on from its details
+        self._page_videos.pop(job_id, None)
 
     def _record_result(self, job: dict[str, Any], result: JobResult) -> None:
         job_id = job["id"]
@@ -1537,20 +1680,21 @@ class QueueController(QObject):
         state = {"done": "done", "needs_auth": "needs_auth", "disk_full": "paused"}.get(result.state, "failed")
         message = result.message
         if result.rename_errors:
-            write_log("File names left as they were: " + "; ".join(result.rename_errors), "general")
+            if not is_unnamed(job):
+                write_log("File names left as they were: " + "; ".join(result.rename_errors), "general")
             message += f" ({_files(len(result.rename_errors))} kept the names the site gave)"
         self._context.store.update_job(
             job_id, state=state, message=message, error_key=failure.category.key if failure else "",
-            action=failure.category.action if failure and state != "done" else "", files_done=len(result.files),
+            action=_fix_for(failure, job) if failure and state != "done" else "", files_done=len(result.files),
             skip_ids_json=json.dumps(skip_ids), attempts=result.attempts, title=title,
             finished=time.time() if state in ("done", "failed") else None)
-        name = title or job["url"]
+        name = VAULT_TITLE if vault_of(job) else title or job["url"]
         self._summary = f"{name}: {message}"
         settings = load_settings()
         notify = bool(settings.get("notifications", {}).get("enabled", True))
         if state == "done" and notify:
-            # A vault download's file is sealed and deleted, so there is no file to show.
-            shown = str(result.files[-1]) if result.files and not self._vault_of(job) else ""
+            # Windows keeps its notifications, so a private one doesn't name its file, and a vault's is deleted once sealed.
+            shown = str(result.files[-1]) if result.files and not is_unnamed(job) else ""
             self._notifier.notify("Audio extracted" if job["input_path"] else "Download finished", f"{name}\n{message}",
                                   shown)
         elif state == "needs_auth":
@@ -1567,7 +1711,11 @@ class QueueController(QObject):
             self._notifier.notify("Download failed", f"{name}\n{message}")
 
     def _keep_partials(self, job_id: int, partials: set[str]) -> None:
-        """Remember a stopped download's unfinished files, with any kept from its earlier runs."""
+        """Remember a stopped download's unfinished files, with any kept from its earlier runs (a private
+        one's have a folder of their own)."""
+        job = self._context.store.job(job_id)
+        if job is None or is_private(job):
+            return
         known = self._saved_partials(job_id)
         if partials and not partials <= known:
             self._note_partials(job_id, known | partials)
@@ -1595,7 +1743,7 @@ class QueueController(QObject):
                      if item["state"] in ("skipped", "failed")]
         kept = {path for path in noted if any(tag in Path(path).name for tag in open_tags)}
         self._note_partials(job["id"], kept)
-        remove_partials(noted - kept, Path(job["output_root"]) / ".incomplete")
+        remove_partials(noted - kept, Path(job["output_root"]) / INCOMPLETE)
 
     def _shares_archive(self, job: dict[str, Any]) -> bool:
         """True while another download of the same videos runs (it may be continuing the same files)."""
@@ -1610,13 +1758,24 @@ class QueueController(QObject):
         return {item for item in saved if isinstance(item, str)} if isinstance(saved, list) else set()
 
     def _remove_partials(self, job: dict[str, Any], partials: set[str]) -> None:
-        """Delete a download's unfinished files: those reported now and those noted when it stopped before."""
+        """Delete a download's unfinished files: those reported now and those noted when it stopped before,
+        or a private one's folders."""
+        if is_private(job):
+            scratch = self._job_dir(job)
+            for folder in (scratch, Path(job["output_root"]) / INCOMPLETE / scratch.name):
+                try:
+                    if folder.is_dir():
+                        _wipe_folder(folder)
+                except OSError as error:
+                    write_log(f"A folder of download {job['id']} couldn't be removed: {error.strerror}", "critical")
+            self._tidy_scratch(job["output_root"])
+            return
         saved = self._saved_partials(job["id"])
         if saved and self._shares_archive(job):
             saved = set()
         else:
             self._note_partials(job["id"], set())
-        remove_partials(partials | saved, Path(job["output_root"]) / ".incomplete")
+        remove_partials(partials | saved, Path(job["output_root"]) / INCOMPLETE)
         self._tidy_scratch(job["output_root"])
 
     def _tidy_scratch(self, root: str) -> None:
@@ -1628,7 +1787,7 @@ class QueueController(QObject):
         if any(os.path.normcase(running.root) == os.path.normcase(root) for running in self._running.values()):
             return
         try:
-            remove_empty_scratch(Path(root) / ".incomplete")
+            remove_empty_scratch(Path(root) / INCOMPLETE)
         except OSError as error:
             write_log(f"Empty folders in {root} couldn't be removed: {error}", "general")
 
@@ -1680,6 +1839,8 @@ class QueueController(QObject):
             job = self._context.store.job(job_id)
             if job is not None:
                 self._remove_partials(job, set())
+                if vault_of(job):
+                    self._forget_pictures(job)
         self._context.store.delete_jobs(job_ids)
         for job_id in job_ids:
             self._clear_scratch(job_id)
@@ -1687,11 +1848,24 @@ class QueueController(QObject):
             for job_id in job_ids:
                 for asked in (self._first, self._retried, self._asked):
                     asked.pop(job_id, None)
+        for job_id in job_ids:
+            self._sealing.pop(job_id, None)
+            self._unsealed.discard(job_id)
+
+    def _forget_pictures(self, job: dict[str, Any]) -> None:
+        """Delete the thumbnails kept of a vault download: they show what the vault hides."""
+        items = self._context.store.job_items(job["id"])
+        for url in {job["thumbnail"], *(item["thumbnail"] for item in items)} - {""}:
+            try:
+                cache_file(self._context.thumbnails_dir, url).unlink(missing_ok=True)
+            except OSError as error:
+                write_log(f"A thumbnail of download {job['id']} couldn't be deleted: {error.strerror}", "critical")
 
     def _clear_scratch(self, job_id: int) -> None:
         """Forget what this app kept about a job id: its scratch folder (journal, unfinished files) and Play file."""
         self._last_files.pop(job_id, None)
         self._last_records.pop(job_id, None)
+        self._page_videos.pop(job_id, None)
         shutil.rmtree(self._context.job_dir(job_id), ignore_errors=True)
 
     def _mark_downloaded_before(self, job: dict[str, Any]) -> None:
@@ -1728,7 +1902,7 @@ class QueueController(QObject):
             fields["title"] = job["title"] or existing["title"]
             fields["thumbnail"] = job["thumbnail"] or existing["thumbnail"]
         self._context.store.update_job(job["id"], **fields)
-        self._summary = f"{fields.get('title') or job['title'] or job['url']}: {message}"
+        self._summary = f"{VAULT_TITLE if vault_of(job) else fields.get('title') or job['title'] or job['url']}: {message}"
 
     def _existing_file(self, job: dict[str, Any], ids: list[str]) -> dict[str, Any] | None:
         """The library's newest file of this job's video, of the same type, that is still on disk.
@@ -1751,9 +1925,13 @@ class QueueController(QObject):
         self._numbers.pop(running.job_id, None)
         self._running.pop(running.job_id, None)
         self._snapshots.pop(running.job_id, None)
-        write_log(f"Download {running.job_id} stopped unexpectedly: {message}", "critical")
+        job = self._context.store.job(running.job_id)
+        # An error can name the download's file.
+        write_log(f"Download {running.job_id} stopped unexpectedly"
+                  + ("" if job is not None and is_unnamed(job) else f": {message}"), "critical")
         self._set_state(running.job_id, "failed", "Something went wrong inside the app. Try again; if it happens "
                         "again, turn on logs in Preferences and report it.", refresh=False)
+        self._end_page_video(running.job_id)
         self.busyChanged.emit()
         self._after_change()
 
@@ -1882,6 +2060,8 @@ class QueueController(QObject):
         """A download's row, with its live progress, and its videos' rows when it is a playlist shown open."""
         store = self._context.store
         job_id = job["id"]
+        if is_private(job) and job_id in self._page_videos:
+            job = {**job, "title": str(self._page_videos[job_id].get("title") or job["title"])}
         if job["state"] == "done" and job_id not in self._last_files:
             last = store.last_file(job_id)
             if not last and not job["files_done"]:
@@ -1912,7 +2092,7 @@ class QueueController(QObject):
             rows += entries_by_group([entry_row(job, item, number, noun_kind, saved.get(item["item_id"]),
                                                 active.get(item["item_id"]))
                                       for number, item in enumerate(items, start=1)])
-        return rows
+        return unnamed_rows(rows, VAULT_TITLE) if vault_of(job) and not is_private(job) else rows
 
     def _last_record(self, job_id: int, path: str) -> dict[str, Any] | None:
         """The library record of a download's last saved file, looked up once per file."""
@@ -1964,7 +2144,7 @@ class QueueController(QObject):
         self._taskbar.attach(hwnd)
 
     def shutdown(self) -> None:
-        """Stop running downloads; they resume next time the app starts."""
+        """Stop running downloads; they resume next time the app starts (private ones go)."""
         self._poll.stop()
         self._tick.stop()
         for running in list(self._running.values()):
@@ -1977,9 +2157,18 @@ class QueueController(QObject):
             self._take_updates(running)
             self._settle(running, None)  # paused stays paused, removed ones go; the rest resumes
         self._running.clear()
+        self._drop_private_left()
         self._clear_last_session()
         self._keep_awake(False)
         self._taskbar.close()
+
+
+def _fix_for(failure: Failure, job: dict[str, Any]) -> str:
+    """The button a failed download's row offers. The browser can't help with pictures, nor with a page
+    that a private download doesn't name."""
+    action = failure.category.action
+    no_page = not job["url"] or json.loads(job["options_json"]).get("kind") == "photo"
+    return "" if action == "open_browser" and no_page else action
 
 
 def _files(count: int) -> str:

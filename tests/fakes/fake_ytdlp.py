@@ -240,7 +240,8 @@ def main() -> int:
         handle.write(json.dumps(args) + "\n")
     loaded = option(args, "--load-info-json")
     if loaded:
-        url = json.loads(Path(loaded[0]).read_text(encoding="utf-8"))["webpage_url"]
+        text = sys.stdin.buffer.read() if loaded[0] == "-" else Path(loaded[0]).read_bytes()
+        url = json.loads(text)["webpage_url"]
     elif "--" not in args:
         err("yt-dlp: error: You must provide at least one URL.")
         return 2

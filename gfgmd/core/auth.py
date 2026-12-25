@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from enum import Enum, auto
 from pathlib import Path
 from typing import Iterable
 
@@ -112,6 +113,39 @@ def signed_in(cookies: Iterable[Cookie], site: Site) -> bool:
     return any(name in names for name in site.auth_cookies)
 
 
+# Of the cookies that mark a sign-in, those that guests of the site get too.
+_GUEST_COOKIES = frozenset(("token_v2", "PHPSESSID"))
+
+
+def shows_account(site: Site) -> bool:
+    """Whether a site's cookies alone tell that someone is signed in there; elsewhere only the user knows."""
+    return any(name not in _GUEST_COOKIES for name in site.auth_cookies)
+
+
+def _account_cookies(cookies: Iterable[Cookie], site: Site) -> set[tuple[str, str]]:
+    return {(cookie.name, cookie.value) for cookie in cookies
+            if cookie.name in site.auth_cookies and cookie.name not in _GUEST_COOKIES}
+
+
+class WebSession(Enum):
+    """How the Browser's session at a site stands to the sign-in its downloads use."""
+
+    NONE = auto()
+    NEW = auto()
+    SAME = auto()
+    CHANGED = auto()
+
+
+def compare_session(web: Iterable[Cookie], kept: Iterable[Cookie] | None, site: Site) -> WebSession:
+    """Compare the Browser's cookies for a site with those its downloads use (None without a sign-in)."""
+    now = _account_cookies(web, site)
+    if not now:
+        return WebSession.NONE
+    if kept is None:
+        return WebSession.NEW
+    return WebSession.SAME if now == _account_cookies(kept, site) else WebSession.CHANGED
+
+
 def session_expiry(cookies: Iterable[Cookie], site: Site) -> float:
     """When the sign-in ends: the earliest expiry among its session-marking cookies (0 = unknown)."""
     marks = [cookie.expires for cookie in cookies if cookie.name in site.auth_cookies and cookie.expires]
@@ -189,14 +223,18 @@ class SignInVault:
                 theirs = parse_netscape(checkout.path.read_text(encoding="utf-8", errors="replace"))
             except FileNotFoundError:
                 return
-            with FileLock(self._file(account_id), timeout=30):
-                try:
-                    ours = self.load(account_id)
-                except (FileNotFoundError, SecretError):
-                    return  # signed out (or unreadable) meanwhile: don't bring the cookies back
-                self.save(account_id, merge(list(checkout.base), theirs, ours))
+            self.update(account_id, list(checkout.base), theirs)
         finally:
             wipe(checkout.path)
+
+    def update(self, account_id: int, base: list[Cookie], theirs: list[Cookie]) -> None:
+        """Merge what a run or the Browser changed (base -> theirs) into the stored jar."""
+        with FileLock(self._file(account_id), timeout=30):
+            try:
+                ours = self.load(account_id)
+            except (FileNotFoundError, SecretError):
+                return  # signed out (or unreadable) meanwhile: don't bring the cookies back
+            self.save(account_id, merge(base, theirs, ours))
 
 
 def import_cookies(text: str, site: Site, now: float | None = None) -> list[Cookie]:

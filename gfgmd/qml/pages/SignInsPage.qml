@@ -12,13 +12,18 @@ import "../components/ListMenu.js" as ListMenu
 // Facebook posts) can download. Sign-ins stay encrypted on this PC; each download receives only
 // its own site's sign-in, and only for as long as it runs.
 //
-// Sign in opens the site in Google Chrome, or the user's default browser (in a window of its own, on a
-// profile of its own); Done closes that window and saves the sign-in. The rest are under "Other ways to sign in".
+// Sign in opens the site in a Browser tab, which closes once that is done. YouTube, and every site on a PC
+// without WebView2, opens in Google Chrome or the user's default browser (in a window of its own, on a profile
+// of its own); Done closes that window and saves the sign-in. The rest are under "Other ways to sign in".
 Item {
     id: page
 
     // A link from a site's own lists (YouTube's Watch later, Liked videos, playlists) to read.
     signal openLink(string url)
+    signal signInRequested(string siteKey)
+
+    // Whether a site can be signed in to at all: in the Browser, or in another browser's window.
+    function canSignIn(siteKey) { return browserController.canSignIn(siteKey) || signInsController.browsers.length > 0 }
 
     function otherWays(siteKey, label) {
         methodDialog.siteKey = siteKey
@@ -87,8 +92,8 @@ Item {
             // Enter signs the current site in (again), as its main button does.
             Keys.onReturnPressed: {
                 var row = signInsController.model.get(view.currentIndex)
-                if (row.siteKey !== undefined && !row.busy && !row.windowOpen && signInsController.browsers.length > 0)
-                    signInsController.openBrowserWindow(row.siteKey, "")
+                if (row.siteKey !== undefined && !row.busy && !row.windowOpen && page.canSignIn(row.siteKey))
+                    page.signInRequested(row.siteKey)
             }
 
             delegate: Rectangle {
@@ -174,7 +179,7 @@ Item {
                         // A disabled button shows no tooltip, so the reason sits beside it.
                         Text {
                             textFormat: Text.PlainText
-                            visible: !site.busy && !site.windowOpen && signInsController.browsers.length === 0
+                            visible: !site.busy && !site.windowOpen && !page.canSignIn(site.siteKey)
                             text: "No supported browser found"
                             font.family: Theme.fontFamilySmall
                             font.pixelSize: Theme.fontCaption
@@ -185,10 +190,10 @@ Item {
                             kind: site.status === "expired" ? "primary" : "secondary"
                             text: site.status === "ok" ? "Sign in again" : "Sign in"
                             iconName: "key"
-                            enabled: signInsController.browsers.length > 0
-                            toolTipText: signInsController.browsers.length > 0
-                                ? "In " + signInsController.browsers[0].label.replace(" (your default)", "") : ""
-                            onClicked: signInsController.openBrowserWindow(site.siteKey, "")
+                            enabled: page.canSignIn(site.siteKey)
+                            toolTipText: browserController.canSignIn(site.siteKey) || signInsController.browsers.length === 0 ? ""
+                                : "In " + signInsController.browsers[0].label.replace(" (your default)", "")
+                            onClicked: page.signInRequested(site.siteKey)
                         }
                         AppButton {
                             visible: !site.busy && !site.windowOpen

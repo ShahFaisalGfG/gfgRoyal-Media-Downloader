@@ -48,11 +48,11 @@ def test_download_is_resumable_mp4_like_version_1(tmp_path: Path) -> None:
     # The original rules, each trying full-range audio first: YouTube's later "-drc" copies squeeze it.
     full = "ba[format_id!*=drc]"
     assert value(command, "--format") == (
-        f"bv[width<=1080][aspect_ratio<1]+{full}/bv[width<=1080][aspect_ratio<1]+ba/b[width<=1080][aspect_ratio<1]/"
-        f"bv[height<=1080]+{full}/bv[height<=1080]+ba/b[height<=1080]/"
-        f"bv[height<=?1080]+{full}/bv[height<=?1080]+ba/b[height<=?1080]"
+        f"bv*[width<=1080][aspect_ratio<1]+{full}/bv*[width<=1080][aspect_ratio<1]+ba/b[width<=1080][aspect_ratio<1]/"
+        f"bv*[height<=1080]+{full}/bv*[height<=1080]+ba/b[height<=1080]/"
+        f"bv*[height<=?1080]+{full}/bv*[height<=?1080]+ba/b[height<=?1080]"
     )
-    assert value(command, "--format-sort") == "lang,res,proto:https,vcodec:h264,acodec:aac"
+    assert value(command, "--format-sort") == "res,+hasaud,lang,proto:https,vcodec:h264,acodec:aac"
     assert value(command, "--merge-output-format") == "mp4"
     assert value(command, "--remux-video") == "mp4"
     assert value(command, "--http-chunk-size") == "8M"
@@ -172,8 +172,8 @@ def test_video_keeps_dubbed_audio_tracks(tmp_path: Path) -> None:
     options = DownloadOptions(container="mkv", audio_tracks="languages", audio_langs=("es", "pt-BR"))
     command = download_command(VIDEO_URL, source_from_url(VIDEO_URL), options, TOOLS, paths(tmp_path))
     selector = value(command, "--format")
-    assert selector.startswith("bv[width<=1080][aspect_ratio<1]+ba[format_id!*=drc]+ba[language^=es][format_id!*=drc]"
-                               "+ba[language^=pt-BR][format_id!*=drc]/bv[width<=1080][aspect_ratio<1]+ba[format_id!*=drc]/")
+    assert selector.startswith("bv*[width<=1080][aspect_ratio<1]+ba[format_id!*=drc]+ba[language^=es][format_id!*=drc]"
+                               "+ba[language^=pt-BR][format_id!*=drc]/bv*[width<=1080][aspect_ratio<1]+ba[format_id!*=drc]/")
     assert "--audio-multistreams" in command
     assert "--embed-metadata" in command  # it labels each track with its language
     single = download_command(VIDEO_URL, source_from_url(VIDEO_URL), DownloadOptions(), TOOLS, paths(tmp_path))
@@ -215,7 +215,7 @@ def test_every_option_reaches_yt_dlp(tmp_path: Path) -> None:
     ).validate()
     command = download_command(VIDEO_URL, source_from_url(VIDEO_URL), options, TOOLS, paths(tmp_path),
                                Auth(cookies_file=r"C:\run\cookies.txt"), skip_ids=["bbbbbbbbbbb", "bad id!"])
-    assert value(command, "--format-sort") == "lang,res,fps,hdr:12"
+    assert value(command, "--format-sort") == "res,+hasaud,lang,fps,hdr:12"
     assert value(command, "--merge-output-format") == "mkv"
     assert value(command, "--sub-langs") == "en.*,ur"
     assert "--write-subs" in command and "--write-auto-subs" in command and "--embed-subs" in command
@@ -240,7 +240,7 @@ def test_sponsorblock_only_for_youtube_and_webm_has_no_thumbnail(tmp_path: Path)
     assert "--sponsorblock-mark" not in command
     assert "--embed-thumbnail" not in command
     assert value(command, "--merge-output-format") == "webm/mkv"
-    assert value(command, "--format-sort") == "lang,res,vcodec:vp9,acodec:opus"
+    assert value(command, "--format-sort") == "res,+hasaud,lang,vcodec:vp9,acodec:opus"
     assert value(command, "--convert-subs") == "srt"
 
 
@@ -333,14 +333,15 @@ def test_a_list_is_read_up_to_a_limit(tmp_path: Path) -> None:
 
 
 def test_a_known_links_details_take_the_links_place(tmp_path: Path) -> None:
-    """--load-info-json names the details' file, and no link is given."""
-    command = download_command(URL, source_from_url(URL), DownloadOptions(), TOOLS, paths(tmp_path), details="d.json")
-    assert command[-2:] == ["--load-info-json", "d.json"] and "--" not in command and URL not in command
+    """yt-dlp reads the details from its input, and no link is given."""
+    command = download_command(URL, source_from_url(URL), DownloadOptions(), TOOLS, paths(tmp_path), details=True)
+    assert command[-2:] == ["--load-info-json", "-"] and "--" not in command and URL not in command
 
 
 def test_streams_in_pieces_change_only_the_balanced_order(tmp_path: Path) -> None:
     """A try with streams in pieces keeps the other profiles' own order, and never shares partial files."""
-    for profile, expected in (("balanced", "lang,res,proto:m3u8,vcodec:h264,acodec:aac"), ("best", SORT_PROFILES["best"])):
+    for profile, expected in (("balanced", "res,+hasaud,lang,proto:m3u8,vcodec:h264,acodec:aac"),
+                              ("best", SORT_PROFILES["best"])):
         command = download_command(URL, source_from_url(URL), DownloadOptions(codec_profile=profile), TOOLS,
                                    paths(tmp_path), pieces=True)
         assert value(command, "--format-sort") == expected

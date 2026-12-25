@@ -4,7 +4,7 @@ import kotlin.math.roundToInt
 
 /*
  * The players' decisions that need no Android: which lyric line is current, where a video resumes,
- * and the volume a swipe sets and shows.
+ * how high its picture is above the queue, and the volume a swipe sets and shows.
  */
 
 /**
@@ -47,6 +47,30 @@ fun resumeFrom(savedMs: Long, durationMs: Long): Long = when {
 
 /** Whether a position is worth keeping when the player stops: the same rule as [resumeFrom]. */
 fun keepPosition(positionMs: Long, durationMs: Long): Boolean = resumeFrom(positionMs, durationMs) > 0
+
+/** The most of the window's height a tall video takes while the queue shows under it. */
+private const val TALL_PICTURE = 0.55f
+
+/**
+ * How high the picture above the queue is, [width] across in a window [height] high, for a video of
+ * [aspect] (its width over its height; 0 when not known yet): never lower than 16:9, so a wider video
+ * keeps its bars, and with a tall one there is still room for the queue.
+ */
+fun pictureHeight(width: Float, height: Float, aspect: Float): Float {
+    val lowest = width * 9 / 16
+    val own = if (aspect > 0) width / aspect else lowest
+    return own.coerceIn(lowest, maxOf(lowest, height * TALL_PICTURE)).coerceAtMost(height)
+}
+
+/**
+ * Whether a phone turned [degrees] clockwise is held upright (true) or on its side (false); null
+ * between the two, upside down, or lying flat (below zero).
+ */
+fun heldUpright(degrees: Int): Boolean? = when (degrees) {
+    in 0..30, in 330..359 -> true
+    in 60..120, in 240..300 -> false
+    else -> null
+}
 
 /** The language choices for the video player: the phone's own, or a fixed one (ISO 639-1 codes). */
 const val LANGUAGE_PHONE = "phone"

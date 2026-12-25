@@ -1,0 +1,2108 @@
+{
+ "kinds": [
+  {
+   "address": "https://a.test/m.m3u8?token=1",
+   "type": "",
+   "kind": "hls",
+   "extension": ""
+  },
+  {
+   "address": "https://a.test/list",
+   "type": "application/vnd.apple.mpegurl; charset=utf-8",
+   "kind": "hls",
+   "extension": ""
+  },
+  {
+   "address": "https://a.test/m.mpd",
+   "type": "",
+   "kind": "dash",
+   "extension": ""
+  },
+  {
+   "address": "https://a.test/list",
+   "type": "application/dash+xml",
+   "kind": "dash",
+   "extension": ""
+  },
+  {
+   "address": "https://a.test/film.mp4",
+   "type": "video/mp4",
+   "kind": "file",
+   "extension": "mp4"
+  },
+  {
+   "address": "https://a.test/film.mp4",
+   "type": "application/octet-stream",
+   "kind": "file",
+   "extension": "mp4"
+  },
+  {
+   "address": "https://a.test/get?id=1",
+   "type": "video/webm",
+   "kind": "file",
+   "extension": "webm"
+  },
+  {
+   "address": "https://a.test/song.mp3",
+   "type": "audio/mpeg",
+   "kind": "file",
+   "extension": "mp3"
+  },
+  {
+   "address": "https://a.test/film.mp4",
+   "type": "text/html",
+   "kind": "",
+   "extension": ""
+  },
+  {
+   "address": "https://a.test/piece1.ts",
+   "type": "video/mp2t",
+   "kind": "",
+   "extension": ""
+  },
+  {
+   "address": "https://a.test/chunk-1.m4s",
+   "type": "video/mp4",
+   "kind": "",
+   "extension": ""
+  },
+  {
+   "address": "https://a.test/1080/init.mp4",
+   "type": "video/mp4",
+   "kind": "",
+   "extension": ""
+  },
+  {
+   "address": "https://a.test/seg-12-v1.mp4",
+   "type": "video/mp4",
+   "kind": "",
+   "extension": ""
+  },
+  {
+   "address": "https://a.test/photo.jpg",
+   "type": "image/jpeg",
+   "kind": "",
+   "extension": ""
+  },
+  {
+   "address": "blob:https://a.test/1",
+   "type": "video/mp4",
+   "kind": "",
+   "extension": ""
+  },
+  {
+   "address": "https://[broken/m.m3u8",
+   "type": "",
+   "kind": "",
+   "extension": ""
+  }
+ ],
+ "pages": [
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": false,
+    "image": "https://site.test/still.jpg",
+    "players": [
+     {
+      "source": "blob:https://site.test/1",
+      "duration": 24.03,
+      "width": 1920,
+      "height": 1080,
+      "playing": true
+     }
+    ],
+    "cookies": []
+   },
+   "requests": [
+    {
+     "address": "https://site.test/fallback.mp4",
+     "kind": "file",
+     "extension": "mp4",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    },
+    {
+     "address": "https://site.test/main/master.m3u8",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    },
+    {
+     "address": "https://site.test/main/1080/index.m3u8",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {
+    "https://site.test/main/master.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n1080/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"avc1.64001F,mp4a.40.2\"\n720/index.m3u8",
+    "https://site.test/main/1080/index.m3u8": "#EXTM3U\n#EXTINF:4.0,\npiece0.ts\n#EXTINF:4.0,\npiece1.ts\n#EXTINF:4.0,\npiece2.ts\n#EXTINF:4.0,\npiece3.ts\n#EXTINF:4.0,\npiece4.ts\n#EXTINF:4.0,\npiece5.ts\n#EXT-X-ENDLIST"
+   },
+   "sizes": {
+    "https://site.test/fallback.mp4": 900000
+   },
+   "videos": [
+    {
+     "info": {
+      "id": "8faa5e32af",
+      "title": "A film",
+      "extractor": "generic",
+      "extractor_key": "Generic",
+      "formats": [
+       {
+        "format_id": "hls-1080p-5000",
+        "url": "https://site.test/main/1080/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.640028",
+        "acodec": "mp4a.40.2",
+        "width": 1920,
+        "height": 1080,
+        "fps": null,
+        "tbr": 5000.0,
+        "filesize_approx": 15000000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       },
+       {
+        "format_id": "hls-720p-2500",
+        "url": "https://site.test/main/720/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.64001F",
+        "acodec": "mp4a.40.2",
+        "width": 1280,
+        "height": 720,
+        "fps": null,
+        "tbr": 2500.0,
+        "filesize_approx": 7500000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       }
+      ],
+      "duration": 24.0,
+      "thumbnail": "https://site.test/still.jpg",
+      "webpage_url": "https://site.test/watch/7"
+     },
+     "kind": "hls",
+     "duration": 24.0,
+     "height": 1080,
+     "size": 15000000,
+     "playing": true,
+     "address": "https://site.test/main/master.m3u8",
+     "parts": [
+      "https://site.test/main/1080/index.m3u8",
+      "https://site.test/main/1080/piece0.ts",
+      "https://site.test/main/1080/piece1.ts",
+      "https://site.test/main/1080/piece2.ts",
+      "https://site.test/main/1080/piece3.ts",
+      "https://site.test/main/1080/piece4.ts",
+      "https://site.test/main/1080/piece5.ts",
+      "https://site.test/main/720/index.m3u8"
+     ]
+    },
+    {
+     "info": {
+      "id": "6b30ee5547",
+      "title": "A film",
+      "extractor": "generic",
+      "extractor_key": "Generic",
+      "formats": [
+       {
+        "format_id": "file",
+        "url": "https://site.test/fallback.mp4",
+        "protocol": "https",
+        "ext": "mp4",
+        "vcodec": "avc1",
+        "acodec": "mp4a",
+        "filesize": 900000,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       }
+      ],
+      "thumbnail": "https://site.test/still.jpg",
+      "webpage_url": "https://site.test/watch/7"
+     },
+     "kind": "file",
+     "duration": 0.0,
+     "height": 0,
+     "size": 900000,
+     "playing": false,
+     "address": "https://site.test/fallback.mp4",
+     "parts": []
+    }
+   ],
+   "protected": false,
+   "clear": 0
+  },
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": false,
+    "image": "https://site.test/still.jpg",
+    "players": [
+     {
+      "source": "blob:https://site.test/1",
+      "duration": 8,
+      "width": 1920,
+      "height": 1080,
+      "playing": true
+     }
+    ],
+    "cookies": []
+   },
+   "requests": [
+    {
+     "address": "https://site.test/advert/master.m3u8",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    },
+    {
+     "address": "https://site.test/main/master.m3u8",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {
+    "https://site.test/advert/master.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n1080/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"avc1.64001F,mp4a.40.2\"\n720/index.m3u8",
+    "https://site.test/advert/1080/index.m3u8": "#EXTM3U\n#EXTINF:4.0,\npiece0.ts\n#EXTINF:4.0,\npiece1.ts\n#EXT-X-ENDLIST",
+    "https://site.test/main/master.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n1080/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"avc1.64001F,mp4a.40.2\"\n720/index.m3u8",
+    "https://site.test/main/1080/index.m3u8": "#EXTM3U\n#EXTINF:4.0,\npiece0.ts\n#EXTINF:4.0,\npiece1.ts\n#EXTINF:4.0,\npiece2.ts\n#EXTINF:4.0,\npiece3.ts\n#EXTINF:4.0,\npiece4.ts\n#EXTINF:4.0,\npiece5.ts\n#EXT-X-ENDLIST"
+   },
+   "sizes": {},
+   "videos": [
+    {
+     "info": {
+      "id": "237e0362a9",
+      "title": "A film",
+      "extractor": "generic",
+      "extractor_key": "Generic",
+      "formats": [
+       {
+        "format_id": "hls-1080p-5000",
+        "url": "https://site.test/advert/1080/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.640028",
+        "acodec": "mp4a.40.2",
+        "width": 1920,
+        "height": 1080,
+        "fps": null,
+        "tbr": 5000.0,
+        "filesize_approx": 5000000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       },
+       {
+        "format_id": "hls-720p-2500",
+        "url": "https://site.test/advert/720/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.64001F",
+        "acodec": "mp4a.40.2",
+        "width": 1280,
+        "height": 720,
+        "fps": null,
+        "tbr": 2500.0,
+        "filesize_approx": 2500000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       }
+      ],
+      "duration": 8.0,
+      "thumbnail": "https://site.test/still.jpg",
+      "webpage_url": "https://site.test/watch/7"
+     },
+     "kind": "hls",
+     "duration": 8.0,
+     "height": 1080,
+     "size": 5000000,
+     "playing": true,
+     "address": "https://site.test/advert/master.m3u8",
+     "parts": [
+      "https://site.test/advert/1080/index.m3u8",
+      "https://site.test/advert/1080/piece0.ts",
+      "https://site.test/advert/1080/piece1.ts",
+      "https://site.test/advert/720/index.m3u8"
+     ]
+    },
+    {
+     "info": {
+      "id": "8faa5e32af",
+      "title": "A film",
+      "extractor": "generic",
+      "extractor_key": "Generic",
+      "formats": [
+       {
+        "format_id": "hls-1080p-5000",
+        "url": "https://site.test/main/1080/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.640028",
+        "acodec": "mp4a.40.2",
+        "width": 1920,
+        "height": 1080,
+        "fps": null,
+        "tbr": 5000.0,
+        "filesize_approx": 15000000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       },
+       {
+        "format_id": "hls-720p-2500",
+        "url": "https://site.test/main/720/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.64001F",
+        "acodec": "mp4a.40.2",
+        "width": 1280,
+        "height": 720,
+        "fps": null,
+        "tbr": 2500.0,
+        "filesize_approx": 7500000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       }
+      ],
+      "duration": 24.0,
+      "thumbnail": "https://site.test/still.jpg",
+      "webpage_url": "https://site.test/watch/7"
+     },
+     "kind": "hls",
+     "duration": 24.0,
+     "height": 1080,
+     "size": 15000000,
+     "playing": false,
+     "address": "https://site.test/main/master.m3u8",
+     "parts": [
+      "https://site.test/main/1080/index.m3u8",
+      "https://site.test/main/1080/piece0.ts",
+      "https://site.test/main/1080/piece1.ts",
+      "https://site.test/main/1080/piece2.ts",
+      "https://site.test/main/1080/piece3.ts",
+      "https://site.test/main/1080/piece4.ts",
+      "https://site.test/main/1080/piece5.ts",
+      "https://site.test/main/720/index.m3u8"
+     ]
+    }
+   ],
+   "protected": false,
+   "clear": -1
+  },
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": false,
+    "image": "https://site.test/still.jpg",
+    "players": [
+     {
+      "source": "blob:https://site.test/1",
+      "duration": 8,
+      "width": 1920,
+      "height": 1080,
+      "playing": true
+     }
+    ],
+    "cookies": []
+   },
+   "requests": [
+    {
+     "address": "https://site.test/advert/master.m3u8",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    },
+    {
+     "address": "https://site.test/film.mp4",
+     "kind": "file",
+     "extension": "mp4",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {
+    "https://site.test/advert/master.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n1080/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"avc1.64001F,mp4a.40.2\"\n720/index.m3u8",
+    "https://site.test/advert/1080/index.m3u8": "#EXTM3U\n#EXTINF:4.0,\npiece0.ts\n#EXTINF:4.0,\npiece1.ts\n#EXT-X-ENDLIST"
+   },
+   "sizes": {
+    "https://site.test/film.mp4": 90000000
+   },
+   "videos": [
+    {
+     "info": {
+      "id": "237e0362a9",
+      "title": "A film",
+      "extractor": "generic",
+      "extractor_key": "Generic",
+      "formats": [
+       {
+        "format_id": "hls-1080p-5000",
+        "url": "https://site.test/advert/1080/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.640028",
+        "acodec": "mp4a.40.2",
+        "width": 1920,
+        "height": 1080,
+        "fps": null,
+        "tbr": 5000.0,
+        "filesize_approx": 5000000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       },
+       {
+        "format_id": "hls-720p-2500",
+        "url": "https://site.test/advert/720/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.64001F",
+        "acodec": "mp4a.40.2",
+        "width": 1280,
+        "height": 720,
+        "fps": null,
+        "tbr": 2500.0,
+        "filesize_approx": 2500000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       }
+      ],
+      "duration": 8.0,
+      "thumbnail": "https://site.test/still.jpg",
+      "webpage_url": "https://site.test/watch/7"
+     },
+     "kind": "hls",
+     "duration": 8.0,
+     "height": 1080,
+     "size": 5000000,
+     "playing": true,
+     "address": "https://site.test/advert/master.m3u8",
+     "parts": [
+      "https://site.test/advert/1080/index.m3u8",
+      "https://site.test/advert/1080/piece0.ts",
+      "https://site.test/advert/1080/piece1.ts",
+      "https://site.test/advert/720/index.m3u8"
+     ]
+    },
+    {
+     "info": {
+      "id": "6b30ee5547",
+      "title": "A film",
+      "extractor": "generic",
+      "extractor_key": "Generic",
+      "formats": [
+       {
+        "format_id": "file",
+        "url": "https://site.test/film.mp4",
+        "protocol": "https",
+        "ext": "mp4",
+        "vcodec": "avc1",
+        "acodec": "mp4a",
+        "filesize": 90000000,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       }
+      ],
+      "thumbnail": "https://site.test/still.jpg",
+      "webpage_url": "https://site.test/watch/7"
+     },
+     "kind": "file",
+     "duration": 0.0,
+     "height": 0,
+     "size": 90000000,
+     "playing": false,
+     "address": "https://site.test/film.mp4",
+     "parts": []
+    }
+   ],
+   "protected": false,
+   "clear": -1
+  },
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": false,
+    "image": "https://site.test/still.jpg",
+    "players": [],
+    "cookies": []
+   },
+   "requests": [
+    {
+     "address": "https://site.test/trailer/master.m3u8",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    },
+    {
+     "address": "https://site.test/main/master.m3u8",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {
+    "https://site.test/trailer/master.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n1080/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"avc1.64001F,mp4a.40.2\"\n720/index.m3u8",
+    "https://site.test/trailer/1080/index.m3u8": "#EXTM3U\n#EXTINF:4.0,\npiece0.ts\n#EXTINF:4.0,\npiece1.ts\n#EXTINF:4.0,\npiece2.ts\n#EXTINF:4.0,\npiece3.ts\n#EXT-X-ENDLIST",
+    "https://site.test/main/master.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n1080/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"avc1.64001F,mp4a.40.2\"\n720/index.m3u8",
+    "https://site.test/main/1080/index.m3u8": "#EXTM3U\n#EXTINF:4.0,\npiece0.ts\n#EXTINF:4.0,\npiece1.ts\n#EXTINF:4.0,\npiece2.ts\n#EXTINF:4.0,\npiece3.ts\n#EXTINF:4.0,\npiece4.ts\n#EXTINF:4.0,\npiece5.ts\n#EXT-X-ENDLIST"
+   },
+   "sizes": {},
+   "videos": [
+    {
+     "info": {
+      "id": "8faa5e32af",
+      "title": "A film",
+      "extractor": "generic",
+      "extractor_key": "Generic",
+      "formats": [
+       {
+        "format_id": "hls-1080p-5000",
+        "url": "https://site.test/main/1080/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.640028",
+        "acodec": "mp4a.40.2",
+        "width": 1920,
+        "height": 1080,
+        "fps": null,
+        "tbr": 5000.0,
+        "filesize_approx": 15000000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       },
+       {
+        "format_id": "hls-720p-2500",
+        "url": "https://site.test/main/720/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.64001F",
+        "acodec": "mp4a.40.2",
+        "width": 1280,
+        "height": 720,
+        "fps": null,
+        "tbr": 2500.0,
+        "filesize_approx": 7500000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       }
+      ],
+      "duration": 24.0,
+      "thumbnail": "https://site.test/still.jpg",
+      "webpage_url": "https://site.test/watch/7"
+     },
+     "kind": "hls",
+     "duration": 24.0,
+     "height": 1080,
+     "size": 15000000,
+     "playing": false,
+     "address": "https://site.test/main/master.m3u8",
+     "parts": [
+      "https://site.test/main/1080/index.m3u8",
+      "https://site.test/main/1080/piece0.ts",
+      "https://site.test/main/1080/piece1.ts",
+      "https://site.test/main/1080/piece2.ts",
+      "https://site.test/main/1080/piece3.ts",
+      "https://site.test/main/1080/piece4.ts",
+      "https://site.test/main/1080/piece5.ts",
+      "https://site.test/main/720/index.m3u8"
+     ]
+    },
+    {
+     "info": {
+      "id": "69f1ed1a49",
+      "title": "A film",
+      "extractor": "generic",
+      "extractor_key": "Generic",
+      "formats": [
+       {
+        "format_id": "hls-1080p-5000",
+        "url": "https://site.test/trailer/1080/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.640028",
+        "acodec": "mp4a.40.2",
+        "width": 1920,
+        "height": 1080,
+        "fps": null,
+        "tbr": 5000.0,
+        "filesize_approx": 10000000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       },
+       {
+        "format_id": "hls-720p-2500",
+        "url": "https://site.test/trailer/720/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.64001F",
+        "acodec": "mp4a.40.2",
+        "width": 1280,
+        "height": 720,
+        "fps": null,
+        "tbr": 2500.0,
+        "filesize_approx": 5000000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       }
+      ],
+      "duration": 16.0,
+      "thumbnail": "https://site.test/still.jpg",
+      "webpage_url": "https://site.test/watch/7"
+     },
+     "kind": "hls",
+     "duration": 16.0,
+     "height": 1080,
+     "size": 10000000,
+     "playing": false,
+     "address": "https://site.test/trailer/master.m3u8",
+     "parts": [
+      "https://site.test/trailer/1080/index.m3u8",
+      "https://site.test/trailer/1080/piece0.ts",
+      "https://site.test/trailer/1080/piece1.ts",
+      "https://site.test/trailer/1080/piece2.ts",
+      "https://site.test/trailer/1080/piece3.ts",
+      "https://site.test/trailer/720/index.m3u8"
+     ]
+    }
+   ],
+   "protected": false,
+   "clear": -1
+  },
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": false,
+    "image": "https://site.test/still.jpg",
+    "players": [],
+    "cookies": []
+   },
+   "requests": [
+    {
+     "address": "https://site.test/main/master.m3u8?t=1",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    },
+    {
+     "address": "https://site.test/main/master.m3u8?t=2",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {
+    "https://site.test/main/master.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n1080/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"avc1.64001F,mp4a.40.2\"\n720/index.m3u8",
+    "https://site.test/main/1080/index.m3u8": "#EXTM3U\n#EXTINF:4.0,\npiece0.ts\n#EXTINF:4.0,\npiece1.ts\n#EXTINF:4.0,\npiece2.ts\n#EXTINF:4.0,\npiece3.ts\n#EXTINF:4.0,\npiece4.ts\n#EXTINF:4.0,\npiece5.ts\n#EXT-X-ENDLIST",
+    "https://site.test/main/master.m3u8?t=1": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n1080/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"avc1.64001F,mp4a.40.2\"\n720/index.m3u8",
+    "https://site.test/main/master.m3u8?t=2": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n1080/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"avc1.64001F,mp4a.40.2\"\n720/index.m3u8"
+   },
+   "sizes": {},
+   "videos": [
+    {
+     "info": {
+      "id": "8faa5e32af",
+      "title": "A film",
+      "extractor": "generic",
+      "extractor_key": "Generic",
+      "formats": [
+       {
+        "format_id": "hls-1080p-5000",
+        "url": "https://site.test/main/1080/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.640028",
+        "acodec": "mp4a.40.2",
+        "width": 1920,
+        "height": 1080,
+        "fps": null,
+        "tbr": 5000.0,
+        "filesize_approx": 15000000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       },
+       {
+        "format_id": "hls-720p-2500",
+        "url": "https://site.test/main/720/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.64001F",
+        "acodec": "mp4a.40.2",
+        "width": 1280,
+        "height": 720,
+        "fps": null,
+        "tbr": 2500.0,
+        "filesize_approx": 7500000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       }
+      ],
+      "duration": 24.0,
+      "thumbnail": "https://site.test/still.jpg",
+      "webpage_url": "https://site.test/watch/7"
+     },
+     "kind": "hls",
+     "duration": 24.0,
+     "height": 1080,
+     "size": 15000000,
+     "playing": false,
+     "address": "https://site.test/main/master.m3u8?t=2",
+     "parts": [
+      "https://site.test/main/1080/index.m3u8",
+      "https://site.test/main/1080/piece0.ts",
+      "https://site.test/main/1080/piece1.ts",
+      "https://site.test/main/1080/piece2.ts",
+      "https://site.test/main/1080/piece3.ts",
+      "https://site.test/main/1080/piece4.ts",
+      "https://site.test/main/1080/piece5.ts",
+      "https://site.test/main/720/index.m3u8"
+     ]
+    }
+   ],
+   "protected": false,
+   "clear": 0
+  },
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": false,
+    "image": "https://site.test/still.jpg",
+    "players": [
+     {
+      "source": "https://site.test/film.mp4",
+      "duration": 24.0,
+      "width": 1280,
+      "height": 720,
+      "playing": true
+     }
+    ],
+    "cookies": []
+   },
+   "requests": [
+    {
+     "address": "https://site.test/film.mp4",
+     "kind": "file",
+     "extension": "mp4",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    },
+    {
+     "address": "https://site.test/main/master.m3u8",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {
+    "https://site.test/main/master.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n1080/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"avc1.64001F,mp4a.40.2\"\n720/index.m3u8",
+    "https://site.test/main/1080/index.m3u8": "#EXTM3U\n#EXTINF:4.0,\npiece0.ts\n#EXTINF:4.0,\npiece1.ts\n#EXTINF:4.0,\npiece2.ts\n#EXTINF:4.0,\npiece3.ts\n#EXTINF:4.0,\npiece4.ts\n#EXTINF:4.0,\npiece5.ts\n#EXT-X-ENDLIST"
+   },
+   "sizes": {
+    "https://site.test/film.mp4": 5
+   },
+   "videos": [
+    {
+     "info": {
+      "id": "8faa5e32af",
+      "title": "A film",
+      "extractor": "generic",
+      "extractor_key": "Generic",
+      "formats": [
+       {
+        "format_id": "file",
+        "url": "https://site.test/film.mp4",
+        "protocol": "https",
+        "ext": "mp4",
+        "vcodec": "avc1",
+        "acodec": "mp4a",
+        "filesize": 5,
+        "width": 1280,
+        "height": 720,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       },
+       {
+        "format_id": "hls-1080p-5000",
+        "url": "https://site.test/main/1080/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.640028",
+        "acodec": "mp4a.40.2",
+        "width": 1920,
+        "height": 1080,
+        "fps": null,
+        "tbr": 5000.0,
+        "filesize_approx": 15000000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       },
+       {
+        "format_id": "hls-720p-2500",
+        "url": "https://site.test/main/720/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.64001F",
+        "acodec": "mp4a.40.2",
+        "width": 1280,
+        "height": 720,
+        "fps": null,
+        "tbr": 2500.0,
+        "filesize_approx": 7500000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       }
+      ],
+      "duration": 24.0,
+      "thumbnail": "https://site.test/still.jpg",
+      "webpage_url": "https://site.test/watch/7"
+     },
+     "kind": "hls",
+     "duration": 24.0,
+     "height": 1080,
+     "size": 15000000,
+     "playing": true,
+     "address": "https://site.test/main/master.m3u8",
+     "parts": [
+      "https://site.test/main/1080/index.m3u8",
+      "https://site.test/main/1080/piece0.ts",
+      "https://site.test/main/1080/piece1.ts",
+      "https://site.test/main/1080/piece2.ts",
+      "https://site.test/main/1080/piece3.ts",
+      "https://site.test/main/1080/piece4.ts",
+      "https://site.test/main/1080/piece5.ts",
+      "https://site.test/main/720/index.m3u8"
+     ]
+    }
+   ],
+   "protected": false,
+   "clear": 0
+  },
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": false,
+    "image": "https://site.test/still.jpg",
+    "players": [
+     {
+      "source": "https://site.test/film.mp4",
+      "duration": 90.0,
+      "width": 1280,
+      "height": 720,
+      "playing": false
+     }
+    ],
+    "cookies": []
+   },
+   "requests": [
+    {
+     "address": "https://site.test/film.mp4",
+     "kind": "file",
+     "extension": "mp4",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {},
+   "sizes": {
+    "https://site.test/film.mp4": 1234
+   },
+   "videos": [
+    {
+     "info": {
+      "id": "d563b5d93b",
+      "title": "A film",
+      "extractor": "generic",
+      "extractor_key": "Generic",
+      "formats": [
+       {
+        "format_id": "file",
+        "url": "https://site.test/film.mp4",
+        "protocol": "https",
+        "ext": "mp4",
+        "vcodec": "avc1",
+        "acodec": "mp4a",
+        "filesize": 1234,
+        "width": 1280,
+        "height": 720,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       }
+      ],
+      "duration": 90.0,
+      "thumbnail": "https://site.test/still.jpg",
+      "webpage_url": "https://site.test/watch/7"
+     },
+     "kind": "file",
+     "duration": 90.0,
+     "height": 720,
+     "size": 1234,
+     "playing": true,
+     "address": "https://site.test/film.mp4",
+     "parts": []
+    }
+   ],
+   "protected": false,
+   "clear": 0
+  },
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": false,
+    "image": "https://site.test/still.jpg",
+    "players": [
+     {
+      "source": "blob:https://site.test/1",
+      "duration": 24,
+      "width": 1920,
+      "height": 1080,
+      "playing": true
+     }
+    ],
+    "cookies": []
+   },
+   "requests": [
+    {
+     "address": "https://site.test/one.m3u8",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {
+    "https://site.test/one.m3u8": "#EXTM3U\n#EXTINF:4.0,\npiece0.ts\n#EXTINF:4.0,\npiece1.ts\n#EXTINF:4.0,\npiece2.ts\n#EXTINF:4.0,\npiece3.ts\n#EXTINF:4.0,\npiece4.ts\n#EXTINF:4.0,\npiece5.ts\n#EXT-X-ENDLIST"
+   },
+   "sizes": {},
+   "videos": [
+    {
+     "info": {
+      "id": "8faa5e32af",
+      "title": "A film",
+      "extractor": "generic",
+      "extractor_key": "Generic",
+      "formats": [
+       {
+        "format_id": "hls",
+        "url": "https://site.test/one.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1",
+        "acodec": "mp4a",
+        "width": 1920,
+        "height": 1080,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       }
+      ],
+      "duration": 24.0,
+      "thumbnail": "https://site.test/still.jpg",
+      "webpage_url": "https://site.test/watch/7"
+     },
+     "kind": "hls",
+     "duration": 24.0,
+     "height": 1080,
+     "size": 0,
+     "playing": true,
+     "address": "https://site.test/one.m3u8",
+     "parts": [
+      "https://site.test/piece0.ts",
+      "https://site.test/piece1.ts",
+      "https://site.test/piece2.ts",
+      "https://site.test/piece3.ts",
+      "https://site.test/piece4.ts",
+      "https://site.test/piece5.ts"
+     ]
+    }
+   ],
+   "protected": false,
+   "clear": 0
+  },
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": false,
+    "image": "https://site.test/still.jpg",
+    "players": [],
+    "cookies": []
+   },
+   "requests": [
+    {
+     "address": "https://site.test/main/master.m3u8",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {
+    "https://site.test/main/master.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1080x1920,CODECS=\"avc1.640028,mp4a.40.2\"\n1080/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=720x1280,CODECS=\"avc1.64001F,mp4a.40.2\"\n720/index.m3u8",
+    "https://site.test/main/1080/index.m3u8": "#EXTM3U\n#EXTINF:4.0,\npiece0.ts\n#EXTINF:4.0,\npiece1.ts\n#EXTINF:4.0,\npiece2.ts\n#EXTINF:4.0,\npiece3.ts\n#EXTINF:4.0,\npiece4.ts\n#EXTINF:4.0,\npiece5.ts\n#EXT-X-ENDLIST"
+   },
+   "sizes": {},
+   "videos": [
+    {
+     "info": {
+      "id": "8faa5e32af",
+      "title": "A film",
+      "extractor": "generic",
+      "extractor_key": "Generic",
+      "formats": [
+       {
+        "format_id": "hls-1920p-5000",
+        "url": "https://site.test/main/1080/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.640028",
+        "acodec": "mp4a.40.2",
+        "width": 1080,
+        "height": 1920,
+        "fps": null,
+        "tbr": 5000.0,
+        "filesize_approx": 15000000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       },
+       {
+        "format_id": "hls-1280p-2500",
+        "url": "https://site.test/main/720/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.64001F",
+        "acodec": "mp4a.40.2",
+        "width": 720,
+        "height": 1280,
+        "fps": null,
+        "tbr": 2500.0,
+        "filesize_approx": 7500000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       }
+      ],
+      "duration": 24.0,
+      "thumbnail": "https://site.test/still.jpg",
+      "webpage_url": "https://site.test/watch/7"
+     },
+     "kind": "hls",
+     "duration": 24.0,
+     "height": 1080,
+     "size": 15000000,
+     "playing": false,
+     "address": "https://site.test/main/master.m3u8",
+     "parts": [
+      "https://site.test/main/1080/index.m3u8",
+      "https://site.test/main/1080/piece0.ts",
+      "https://site.test/main/1080/piece1.ts",
+      "https://site.test/main/1080/piece2.ts",
+      "https://site.test/main/1080/piece3.ts",
+      "https://site.test/main/1080/piece4.ts",
+      "https://site.test/main/1080/piece5.ts",
+      "https://site.test/main/720/index.m3u8"
+     ]
+    }
+   ],
+   "protected": false,
+   "clear": 0
+  },
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": false,
+    "image": "https://site.test/still.jpg",
+    "players": [
+     {
+      "source": "blob:https://site.test/1",
+      "duration": 24,
+      "width": 1920,
+      "height": 1080,
+      "playing": true
+     }
+    ],
+    "cookies": []
+   },
+   "requests": [
+    {
+     "address": "https://site.test/d/list.mpd",
+     "kind": "dash",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {
+    "https://site.test/d/list.mpd": "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" mediaPresentationDuration=\"PT24S\"><Period>\n<AdaptationSet contentType=\"video\"><Representation id=\"v\" codecs=\"avc1.640028\" bandwidth=\"5000000\" width=\"1920\" height=\"1080\">\n<SegmentTemplate timescale=\"1000\" duration=\"4000\" initialization=\"i-$RepresentationID$.m4s\" media=\"c-$Number%03d$.m4s\"/>\n</Representation></AdaptationSet></Period></MPD>"
+   },
+   "sizes": {},
+   "videos": [
+    {
+     "info": {
+      "id": "8faa5e32af",
+      "title": "A film",
+      "extractor": "generic",
+      "extractor_key": "Generic",
+      "formats": [
+       {
+        "format_id": "v",
+        "url": "https://site.test/d/list.mpd",
+        "protocol": "http_dash_segments",
+        "fragments": [
+         {
+          "url": "https://site.test/d/i-v.m4s"
+         },
+         {
+          "url": "https://site.test/d/c-001.m4s"
+         },
+         {
+          "url": "https://site.test/d/c-002.m4s"
+         },
+         {
+          "url": "https://site.test/d/c-003.m4s"
+         },
+         {
+          "url": "https://site.test/d/c-004.m4s"
+         },
+         {
+          "url": "https://site.test/d/c-005.m4s"
+         },
+         {
+          "url": "https://site.test/d/c-006.m4s"
+         }
+        ],
+        "ext": "mp4",
+        "vcodec": "avc1.640028",
+        "acodec": "none",
+        "height": 1080,
+        "width": 1920,
+        "fps": null,
+        "tbr": 5000.0,
+        "filesize_approx": 15000000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       }
+      ],
+      "duration": 24.0,
+      "thumbnail": "https://site.test/still.jpg",
+      "webpage_url": "https://site.test/watch/7"
+     },
+     "kind": "dash",
+     "duration": 24.0,
+     "height": 1080,
+     "size": 15000000,
+     "playing": true,
+     "address": "https://site.test/d/list.mpd",
+     "parts": [
+      "https://site.test/d/c-001.m4s",
+      "https://site.test/d/c-002.m4s",
+      "https://site.test/d/c-003.m4s",
+      "https://site.test/d/c-004.m4s",
+      "https://site.test/d/c-005.m4s",
+      "https://site.test/d/c-006.m4s",
+      "https://site.test/d/i-v.m4s"
+     ]
+    }
+   ],
+   "protected": false,
+   "clear": 0
+  },
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": false,
+    "image": "https://site.test/still.jpg",
+    "players": [],
+    "cookies": []
+   },
+   "requests": [
+    {
+     "address": "https://site.test/main/master.m3u8",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {
+    "https://site.test/main/master.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n1080/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"avc1.64001F,mp4a.40.2\"\n720/index.m3u8",
+    "https://site.test/main/1080/index.m3u8": "#EXTM3U\n#EXTINF:4.0,\npiece0.ts\n#EXTINF:4.0,\npiece1.ts\n#EXTINF:4.0,\npiece2.ts\n#EXTINF:4.0,\npiece3.ts\n#EXTINF:4.0,\npiece4.ts\n#EXTINF:4.0,\npiece5.ts"
+   },
+   "sizes": {},
+   "videos": [],
+   "protected": false,
+   "clear": -1
+  },
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": false,
+    "image": "https://site.test/still.jpg",
+    "players": [],
+    "cookies": []
+   },
+   "requests": [
+    {
+     "address": "https://site.test/main/master.m3u8",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {
+    "https://site.test/main/master.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n1080/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"avc1.64001F,mp4a.40.2\"\n720/index.m3u8",
+    "https://site.test/main/1080/index.m3u8": "#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://x\",KEYFORMAT=\"com.apple.streamingkeydelivery\"\n#EXTINF:4.0,\npiece0.ts\n#EXTINF:4.0,\npiece1.ts\n#EXTINF:4.0,\npiece2.ts\n#EXTINF:4.0,\npiece3.ts\n#EXTINF:4.0,\npiece4.ts\n#EXTINF:4.0,\npiece5.ts\n#EXT-X-ENDLIST"
+   },
+   "sizes": {},
+   "videos": [],
+   "protected": true,
+   "clear": -1
+  },
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": false,
+    "image": "https://site.test/still.jpg",
+    "players": [],
+    "cookies": []
+   },
+   "requests": [
+    {
+     "address": "https://site.test/list.mpd",
+     "kind": "dash",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {
+    "https://site.test/list.mpd": "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" mediaPresentationDuration=\"PT24S\"><Period>\n<AdaptationSet contentType=\"video\"><ContentProtection schemeIdUri=\"urn:x\"/><Representation id=\"v\" codecs=\"avc1.640028\" bandwidth=\"5000000\" width=\"1920\" height=\"1080\">\n<SegmentTemplate timescale=\"1000\" duration=\"4000\" initialization=\"i-$RepresentationID$.m4s\" media=\"c-$Number%03d$.m4s\"/>\n</Representation></AdaptationSet></Period></MPD>"
+   },
+   "sizes": {},
+   "videos": [],
+   "protected": true,
+   "clear": -1
+  },
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": false,
+    "image": "https://site.test/still.jpg",
+    "players": [],
+    "cookies": []
+   },
+   "requests": [
+    {
+     "address": "https://site.test/list.mpd",
+     "kind": "dash",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {
+    "https://site.test/list.mpd": "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"dynamic\" mediaPresentationDuration=\"PT24S\"><Period>\n<AdaptationSet contentType=\"video\"><Representation id=\"v\" codecs=\"avc1.640028\" bandwidth=\"5000000\" width=\"1920\" height=\"1080\">\n<SegmentTemplate timescale=\"1000\" duration=\"4000\" initialization=\"i-$RepresentationID$.m4s\" media=\"c-$Number%03d$.m4s\"/>\n</Representation></AdaptationSet></Period></MPD>"
+   },
+   "sizes": {},
+   "videos": [],
+   "protected": false,
+   "clear": -1
+  },
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": false,
+    "image": "https://site.test/still.jpg",
+    "players": [],
+    "cookies": []
+   },
+   "requests": [
+    {
+     "address": "https://site.test/gone.m3u8",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    },
+    {
+     "address": "https://site.test/web.m3u8",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {
+    "https://site.test/web.m3u8": "<html>"
+   },
+   "sizes": {},
+   "videos": [],
+   "protected": false,
+   "clear": -1
+  },
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": false,
+    "image": "https://site.test/still.jpg",
+    "players": [],
+    "cookies": [
+     {
+      "name": "session",
+      "value": "ok",
+      "domain": "site.test",
+      "path": "/",
+      "secure": true,
+      "expires": -1
+     },
+     {
+      "name": "wide",
+      "value": "a \"b\"; c",
+      "domain": ".test",
+      "path": "/",
+      "secure": false,
+      "expires": -1
+     },
+     {
+      "name": "bank",
+      "value": "secret",
+      "domain": "bank.example",
+      "path": "/",
+      "secure": false,
+      "expires": -1
+     },
+     {
+      "name": "old",
+      "value": "x",
+      "domain": "site.test",
+      "path": "/",
+      "secure": false,
+      "expires": 1.0
+     }
+    ]
+   },
+   "requests": [
+    {
+     "address": "https://site.test/main/master.m3u8",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {
+    "https://site.test/main/master.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n1080/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"avc1.64001F,mp4a.40.2\"\n720/index.m3u8",
+    "https://site.test/main/1080/index.m3u8": "#EXTM3U\n#EXTINF:4.0,\npiece0.ts\n#EXTINF:4.0,\npiece1.ts\n#EXTINF:4.0,\npiece2.ts\n#EXTINF:4.0,\npiece3.ts\n#EXTINF:4.0,\npiece4.ts\n#EXTINF:4.0,\npiece5.ts\n#EXT-X-ENDLIST"
+   },
+   "sizes": {},
+   "videos": [
+    {
+     "info": {
+      "id": "8faa5e32af",
+      "title": "A film",
+      "extractor": "generic",
+      "extractor_key": "Generic",
+      "formats": [
+       {
+        "format_id": "hls-1080p-5000",
+        "url": "https://site.test/main/1080/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.640028",
+        "acodec": "mp4a.40.2",
+        "width": 1920,
+        "height": 1080,
+        "fps": null,
+        "tbr": 5000.0,
+        "filesize_approx": 15000000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        },
+        "cookies": "session=ok; Domain=site.test; Path=/; Secure; wide=\"a \\\"b\\\"\\073 c\"; Domain=.test; Path=/"
+       },
+       {
+        "format_id": "hls-720p-2500",
+        "url": "https://site.test/main/720/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.64001F",
+        "acodec": "mp4a.40.2",
+        "width": 1280,
+        "height": 720,
+        "fps": null,
+        "tbr": 2500.0,
+        "filesize_approx": 7500000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        },
+        "cookies": "session=ok; Domain=site.test; Path=/; Secure; wide=\"a \\\"b\\\"\\073 c\"; Domain=.test; Path=/"
+       }
+      ],
+      "duration": 24.0,
+      "thumbnail": "https://site.test/still.jpg",
+      "webpage_url": "https://site.test/watch/7"
+     },
+     "kind": "hls",
+     "duration": 24.0,
+     "height": 1080,
+     "size": 15000000,
+     "playing": false,
+     "address": "https://site.test/main/master.m3u8",
+     "parts": [
+      "https://site.test/main/1080/index.m3u8",
+      "https://site.test/main/1080/piece0.ts",
+      "https://site.test/main/1080/piece1.ts",
+      "https://site.test/main/1080/piece2.ts",
+      "https://site.test/main/1080/piece3.ts",
+      "https://site.test/main/1080/piece4.ts",
+      "https://site.test/main/1080/piece5.ts",
+      "https://site.test/main/720/index.m3u8"
+     ]
+    }
+   ],
+   "protected": false,
+   "clear": 0
+  },
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": false,
+    "image": "https://site.test/still.jpg",
+    "players": [],
+    "cookies": []
+   },
+   "requests": [
+    {
+     "address": "https://site.test/main/master.m3u8",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {
+    "https://site.test/main/master.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n1080/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"avc1.64001F,mp4a.40.2\"\n720/index.m3u8",
+    "https://site.test/main/1080/index.m3u8": "#EXTM3U\n#EXTINF:4.0,\npiece0.ts\n#EXTINF:4.0,\npiece1.ts\n#EXTINF:4.0,\npiece2.ts\n#EXTINF:4.0,\npiece3.ts\n#EXTINF:4.0,\npiece4.ts\n#EXTINF:4.0,\npiece5.ts\n#EXT-X-ENDLIST"
+   },
+   "sizes": {},
+   "videos": [
+    {
+     "info": {
+      "id": "8faa5e32af",
+      "title": "A film",
+      "extractor": "generic",
+      "extractor_key": "Generic",
+      "formats": [
+       {
+        "format_id": "hls-1080p-5000",
+        "url": "https://site.test/main/1080/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.640028",
+        "acodec": "mp4a.40.2",
+        "width": 1920,
+        "height": 1080,
+        "fps": null,
+        "tbr": 5000.0,
+        "filesize_approx": 15000000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       },
+       {
+        "format_id": "hls-720p-2500",
+        "url": "https://site.test/main/720/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.64001F",
+        "acodec": "mp4a.40.2",
+        "width": 1280,
+        "height": 720,
+        "fps": null,
+        "tbr": 2500.0,
+        "filesize_approx": 7500000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       }
+      ],
+      "duration": 24.0,
+      "thumbnail": "https://site.test/still.jpg",
+      "webpage_url": "https://site.test/watch/7"
+     },
+     "kind": "hls",
+     "duration": 24.0,
+     "height": 1080,
+     "size": 15000000,
+     "playing": false,
+     "address": "https://site.test/main/master.m3u8",
+     "parts": [
+      "https://site.test/main/1080/index.m3u8",
+      "https://site.test/main/1080/piece0.ts",
+      "https://site.test/main/1080/piece1.ts",
+      "https://site.test/main/1080/piece2.ts",
+      "https://site.test/main/1080/piece3.ts",
+      "https://site.test/main/1080/piece4.ts",
+      "https://site.test/main/1080/piece5.ts",
+      "https://site.test/main/720/index.m3u8"
+     ]
+    }
+   ],
+   "protected": false,
+   "clear": 0
+  },
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": false,
+    "image": "https://site.test/still.jpg",
+    "players": [],
+    "cookies": []
+   },
+   "requests": [
+    {
+     "address": "https://site.test/main/master.m3u8",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {
+    "https://site.test/main/master.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n1080/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"avc1.64001F,mp4a.40.2\"\n720/index.m3u8",
+    "https://site.test/main/1080/index.m3u8": "#EXTM3U\n#EXTINF:4.0,\npiece0.ts\n#EXTINF:4.0,\npiece1.ts\n#EXTINF:4.0,\npiece2.ts\n#EXTINF:4.0,\npiece3.ts\n#EXTINF:4.0,\npiece4.ts\n#EXTINF:4.0,\npiece5.ts\n#EXT-X-ENDLIST"
+   },
+   "sizes": {},
+   "videos": [
+    {
+     "info": {
+      "id": "8faa5e32af",
+      "title": "A film",
+      "extractor": "generic",
+      "extractor_key": "Generic",
+      "formats": [
+       {
+        "format_id": "hls-1080p-5000",
+        "url": "https://site.test/main/1080/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.640028",
+        "acodec": "mp4a.40.2",
+        "width": 1920,
+        "height": 1080,
+        "fps": null,
+        "tbr": 5000.0,
+        "filesize_approx": 15000000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       },
+       {
+        "format_id": "hls-720p-2500",
+        "url": "https://site.test/main/720/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.64001F",
+        "acodec": "mp4a.40.2",
+        "width": 1280,
+        "height": 720,
+        "fps": null,
+        "tbr": 2500.0,
+        "filesize_approx": 7500000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       }
+      ],
+      "duration": 24.0,
+      "thumbnail": "https://site.test/still.jpg",
+      "webpage_url": "https://site.test/watch/7"
+     },
+     "kind": "hls",
+     "duration": 24.0,
+     "height": 1080,
+     "size": 15000000,
+     "playing": false,
+     "address": "https://site.test/main/master.m3u8",
+     "parts": [
+      "https://site.test/main/1080/index.m3u8",
+      "https://site.test/main/1080/piece0.ts",
+      "https://site.test/main/1080/piece1.ts",
+      "https://site.test/main/1080/piece2.ts",
+      "https://site.test/main/1080/piece3.ts",
+      "https://site.test/main/1080/piece4.ts",
+      "https://site.test/main/1080/piece5.ts",
+      "https://site.test/main/720/index.m3u8"
+     ]
+    }
+   ],
+   "protected": false,
+   "clear": 0
+  },
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": true,
+    "image": "https://site.test/still.jpg",
+    "players": [],
+    "cookies": []
+   },
+   "requests": [
+    {
+     "address": "https://site.test/main/master.m3u8",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {
+    "https://site.test/main/master.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n1080/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"avc1.64001F,mp4a.40.2\"\n720/index.m3u8",
+    "https://site.test/main/1080/index.m3u8": "#EXTM3U\n#EXTINF:4.0,\npiece0.ts\n#EXTINF:4.0,\npiece1.ts\n#EXTINF:4.0,\npiece2.ts\n#EXTINF:4.0,\npiece3.ts\n#EXTINF:4.0,\npiece4.ts\n#EXTINF:4.0,\npiece5.ts\n#EXT-X-ENDLIST"
+   },
+   "sizes": {},
+   "videos": [
+    {
+     "info": {
+      "id": "",
+      "title": "A film",
+      "extractor": "generic",
+      "extractor_key": "Generic",
+      "formats": [
+       {
+        "format_id": "hls-1080p-5000",
+        "url": "https://site.test/main/1080/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.640028",
+        "acodec": "mp4a.40.2",
+        "width": 1920,
+        "height": 1080,
+        "fps": null,
+        "tbr": 5000.0,
+        "filesize_approx": 15000000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       },
+       {
+        "format_id": "hls-720p-2500",
+        "url": "https://site.test/main/720/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.64001F",
+        "acodec": "mp4a.40.2",
+        "width": 1280,
+        "height": 720,
+        "fps": null,
+        "tbr": 2500.0,
+        "filesize_approx": 7500000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       }
+      ],
+      "duration": 24.0,
+      "thumbnail": "https://site.test/still.jpg"
+     },
+     "kind": "hls",
+     "duration": 24.0,
+     "height": 1080,
+     "size": 15000000,
+     "playing": false,
+     "address": "https://site.test/main/master.m3u8",
+     "parts": [
+      "https://site.test/main/1080/index.m3u8",
+      "https://site.test/main/1080/piece0.ts",
+      "https://site.test/main/1080/piece1.ts",
+      "https://site.test/main/1080/piece2.ts",
+      "https://site.test/main/1080/piece3.ts",
+      "https://site.test/main/1080/piece4.ts",
+      "https://site.test/main/1080/piece5.ts",
+      "https://site.test/main/720/index.m3u8"
+     ]
+    }
+   ],
+   "protected": false,
+   "clear": 0
+  },
+  {
+   "page": {
+    "address": "https://site.test/watch/7",
+    "title": "A film",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+    "private": true,
+    "image": "https://site.test/still.jpg",
+    "players": [],
+    "cookies": []
+   },
+   "requests": [
+    {
+     "address": "https://site.test/main/master.m3u8",
+     "kind": "hls",
+     "extension": "",
+     "referer": "https://site.test/watch/7",
+     "origin": "https://site.test"
+    }
+   ],
+   "texts": {
+    "https://site.test/main/master.m3u8": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n1080/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"avc1.64001F,mp4a.40.2\"\n720/index.m3u8",
+    "https://site.test/main/1080/index.m3u8": "#EXTM3U\n#EXTINF:4.0,\npiece0.ts\n#EXTINF:4.0,\npiece1.ts\n#EXTINF:4.0,\npiece2.ts\n#EXTINF:4.0,\npiece3.ts\n#EXTINF:4.0,\npiece4.ts\n#EXTINF:4.0,\npiece5.ts\n#EXT-X-ENDLIST"
+   },
+   "sizes": {},
+   "videos": [
+    {
+     "info": {
+      "id": "",
+      "title": "A film",
+      "extractor": "generic",
+      "extractor_key": "Generic",
+      "formats": [
+       {
+        "format_id": "hls-1080p-5000",
+        "url": "https://site.test/main/1080/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.640028",
+        "acodec": "mp4a.40.2",
+        "width": 1920,
+        "height": 1080,
+        "fps": null,
+        "tbr": 5000.0,
+        "filesize_approx": 15000000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       },
+       {
+        "format_id": "hls-720p-2500",
+        "url": "https://site.test/main/720/index.m3u8",
+        "protocol": "m3u8_native",
+        "ext": "mp4",
+        "vcodec": "avc1.64001F",
+        "acodec": "mp4a.40.2",
+        "width": 1280,
+        "height": 720,
+        "fps": null,
+        "tbr": 2500.0,
+        "filesize_approx": 7500000.0,
+        "http_headers": {
+         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+         "Referer": "https://site.test/watch/7",
+         "Origin": "https://site.test"
+        }
+       }
+      ],
+      "duration": 24.0,
+      "thumbnail": "https://site.test/still.jpg"
+     },
+     "kind": "hls",
+     "duration": 24.0,
+     "height": 1080,
+     "size": 15000000,
+     "playing": false,
+     "address": "https://site.test/main/master.m3u8",
+     "parts": [
+      "https://site.test/main/1080/index.m3u8",
+      "https://site.test/main/1080/piece0.ts",
+      "https://site.test/main/1080/piece1.ts",
+      "https://site.test/main/1080/piece2.ts",
+      "https://site.test/main/1080/piece3.ts",
+      "https://site.test/main/1080/piece4.ts",
+      "https://site.test/main/1080/piece5.ts",
+      "https://site.test/main/720/index.m3u8"
+     ]
+    }
+   ],
+   "protected": false,
+   "clear": 0
+  }
+ ],
+ "typed": [
+  {
+   "typed": "https://site.test/watch",
+   "address": "https://site.test/watch"
+  },
+  {
+   "typed": "  HTTP://site.test ",
+   "address": "HTTP://site.test"
+  },
+  {
+   "typed": "site.test",
+   "address": "https://site.test"
+  },
+  {
+   "typed": "site.test/watch?v=1",
+   "address": "https://site.test/watch?v=1"
+  },
+  {
+   "typed": "localhost:8931/watch",
+   "address": "http://localhost:8931/watch"
+  },
+  {
+   "typed": "192.168.1.5:8080",
+   "address": "http://192.168.1.5:8080"
+  },
+  {
+   "typed": "harbour at dawn",
+   "address": "https://duckduckgo.com/?q=harbour+at+dawn"
+  },
+  {
+   "typed": "harbour",
+   "address": "https://duckduckgo.com/?q=harbour"
+  },
+  {
+   "typed": "what is a.b?",
+   "address": "https://duckduckgo.com/?q=what+is+a.b%3F"
+  },
+  {
+   "typed": "",
+   "address": ""
+  },
+  {
+   "typed": "javascript:alert(1)",
+   "address": ""
+  },
+  {
+   "typed": "file:///C:/Windows",
+   "address": ""
+  },
+  {
+   "typed": "about:blank",
+   "address": ""
+  },
+  {
+   "typed": "https://",
+   "address": ""
+  }
+ ],
+ "startPages": [
+  [
+   "YouTube",
+   "https://www.youtube.com/"
+  ],
+  [
+   "YouTube Music",
+   "https://music.youtube.com/"
+  ],
+  [
+   "Facebook",
+   "https://www.facebook.com/"
+  ],
+  [
+   "Instagram",
+   "https://www.instagram.com/"
+  ],
+  [
+   "TikTok",
+   "https://www.tiktok.com/"
+  ],
+  [
+   "X",
+   "https://x.com/"
+  ],
+  [
+   "Reddit",
+   "https://www.reddit.com/"
+  ],
+  [
+   "Vimeo",
+   "https://vimeo.com/"
+  ],
+  [
+   "Dailymotion",
+   "https://www.dailymotion.com/"
+  ],
+  [
+   "SoundCloud",
+   "https://soundcloud.com/"
+  ],
+  [
+   "Twitch",
+   "https://www.twitch.tv/"
+  ]
+ ],
+ "icons": [
+  {
+   "html": "",
+   "page": "https://site.test/watch",
+   "links": [
+    "https://site.test/apple-touch-icon.png",
+    "https://site.test/favicon.ico"
+   ]
+  },
+  {
+   "html": "<link rel=\"icon\" sizes=\"32x32\" href=\"/32.png\"><link rel=\"icon\" sizes=\"192x192\" href=\"/192.png\"><link rel=\"apple-touch-icon\" href=\"/apple.png\">",
+   "page": "https://site.test/",
+   "links": [
+    "https://site.test/apple.png",
+    "https://site.test/192.png",
+    "https://site.test/apple-touch-icon.png",
+    "https://site.test/32.png",
+    "https://site.test/favicon.ico"
+   ]
+  },
+  {
+   "html": "<LINK REL='shortcut icon' HREF='//cdn.test/i.ico?a=1&amp;b=2'>",
+   "page": "https://site.test/a/b",
+   "links": [
+    "https://site.test/apple-touch-icon.png",
+    "https://cdn.test/i.ico?a=1&b=2",
+    "https://site.test/favicon.ico"
+   ]
+  },
+  {
+   "html": "<link rel=icon type=image/svg+xml href=/i.svg><link rel=\"mask-icon\" href=\"/mask.png\"><link rel=\"icon\" href=\"http://site.test/plain.png\">",
+   "page": "https://site.test/",
+   "links": [
+    "https://site.test/apple-touch-icon.png",
+    "https://site.test/favicon.ico"
+   ]
+  },
+  {
+   "html": "<link rel=\"icon\" href=\"icon.png\" sizes=\"any\">",
+   "page": "https://site.test/a/b.html",
+   "links": [
+    "https://site.test/apple-touch-icon.png",
+    "https://site.test/a/icon.png",
+    "https://site.test/favicon.ico"
+   ]
+  }
+ ]
+}

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import urllib.error
 import urllib.request
+from http.cookiejar import CookieJar
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -43,11 +44,13 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
 
 
 def open_url(request: urllib.request.Request | str, timeout: float, https_only: bool = True,
-             redirects: urllib.request.HTTPRedirectHandler | None = None) -> Any:
+             redirects: urllib.request.HTTPRedirectHandler | None = None, cookies: CookieJar | None = None) -> Any:
     """Open a request through the app's proxy. With `https_only` (the default) the address and every
-    redirect must be HTTPS; `redirects` replaces that check with a stricter one of the caller's."""
+    redirect must be HTTPS; `redirects` replaces that check with a stricter one of the caller's.
+    `cookies` go to the sites they belong to, and nowhere else."""
     url = request.full_url if isinstance(request, urllib.request.Request) else request
     if https_only and urlsplit(url).scheme != "https":
         raise urllib.error.URLError(f"only HTTPS addresses are opened, not {url}")
     handler = redirects or (_HttpsOnly() if https_only else urllib.request.HTTPRedirectHandler())
-    return urllib.request.build_opener(proxy_handler(), handler).open(request, timeout=timeout)
+    handlers = [proxy_handler(), handler, *([urllib.request.HTTPCookieProcessor(cookies)] if cookies is not None else [])]
+    return urllib.request.build_opener(*handlers).open(request, timeout=timeout)

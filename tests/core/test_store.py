@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from gfgmd.core.speed_dial import START_PAGES
 from gfgmd.core.store import SCHEMA_VERSION, Store
 
 
@@ -136,6 +137,31 @@ def test_a_removed_jobs_files_stay_in_the_library_under_no_job(store: Store) -> 
     assert store.history_for_job(reused) == [] and store.last_file(reused) == ""
 
 
+def test_tabs_and_the_speed_dial_are_kept(tmp_path: Path) -> None:
+    db = Store(tmp_path / "library.db")
+    first = db.speed_dial()
+    assert [(row["title"], row["address"]) for row in first] == list(START_PAGES)
+    assert db.add_dial("https://a.test/", "A") and not db.add_dial("https://a.test/", "Again")
+    added = db.speed_dial()[-1]
+    assert not db.change_dial(added["id"], START_PAGES[0][1], "Taken") and db.change_dial(added["id"], "https://b.test/", "B")
+    db.arrange_dials([added["id"], *(row["id"] for row in first)])
+    db.remove_dial(first[0]["id"])
+    db.save_tabs([("https://a.test/1", "One", False), ("https://a.test/2", "Two", True)])
+    db.save_tabs([("https://a.test/2", "Two", True)])
+    db.close()
+    again = Store(tmp_path / "library.db")
+    try:
+        assert [row["title"] for row in again.speed_dial()] == ["B", *(title for title, _address in START_PAGES[1:])]
+        assert again.open_tabs() == [{"address": "https://a.test/2", "title": "Two", "front": 1}]
+        for row in again.speed_dial():
+            again.remove_dial(row["id"])
+    finally:
+        again.close()
+    emptied = Store(tmp_path / "library.db")
+    assert emptied.speed_dial() == []  # the first sites don't come back by themselves
+    emptied.close()
+
+
 def test_records_naming_jobs_removed_earlier_are_released_on_open(tmp_path: Path) -> None:
     db = Store(tmp_path / "library.db")
     db.add_history("C:/V/old.mp4", job_id=7, title="old")  # as 1.0.0 left them after Clear finished
@@ -240,5 +266,36 @@ def test_a_videos_place_in_its_list(tmp_path: Path) -> None:
     try:
         job = add(db, "a", items=[{"id": "x"}, {"id": "y"}, {"id": "z"}])
         assert [db.item_number(job, item) for item in ("x", "z", "missing")] == [1, 3, 0]
+    finally:
+        db.close()
+
+
+def test_pages_opened_in_the_browser_are_found_by_their_words(tmp_path: Path) -> None:
+    db = Store(tmp_path / "library.db")
+    try:
+        db.note_visit("https://a.test/harbour", "Harbour at dawn")
+        db.note_visit("https://b.test/100%", "Percent")
+        for _again in range(2):
+            db.note_visit("https://a.test/city", "City at dawn")
+        assert [row["title"] for row in db.visits("dawn", 9)] == ["City at dawn", "Harbour at dawn"]  # most visited first
+        assert [row["title"] for row in db.visits("dawn a.test/har", 9)] == ["Harbour at dawn"]
+        assert [row["title"] for row in db.visits("%", 9)] == ["Percent"]
+        assert len(db.visits("", 2)) == 2
+        db.name_visit("https://a.test/harbour", "Harbour at noon")
+        assert db.visits("noon", 9) == [{"address": "https://a.test/harbour", "title": "Harbour at noon"}]
+        db.clear_visits()
+        db.name_visit("https://a.test/harbour", "Harbour at dawn")  # a cleared page stays cleared
+        assert db.visits("", 9) == []
+    finally:
+        db.close()
+
+
+def test_only_the_newest_pages_are_remembered(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr("gfgmd.core.store.MAX_VISITS", 3)
+    db = Store(tmp_path / "library.db")
+    try:
+        for number in range(5):
+            db.note_visit(f"https://a.test/{number}", str(number))
+        assert {row["title"] for row in db.visits("", 9)} == {"2", "3", "4"}
     finally:
         db.close()

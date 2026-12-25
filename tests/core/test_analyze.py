@@ -106,6 +106,15 @@ def test_a_list_read_that_fails_is_classified(fake_ytdlp: list[str], tmp_path: P
     assert error.value.failure.category.key == "private"
 
 
+def test_files_without_a_named_codec_are_offered_with_their_sizes() -> None:
+    info = {"id": "a", "title": "A", "formats": [
+        {"format_id": "480p", "height": 480, "ext": "mp4", "filesize": 90}, {"format_id": "1080p", "height": 1080, "ext": "mp4", "filesize": 270},
+        {"format_id": "sb0", "height": 90, "vcodec": "none", "acodec": "none"}]}
+    read = parse_info(info)
+    assert read.heights == [1080, 480]
+    assert [chosen_size(info["formats"], height) for height in read.heights] == [270, 90]
+
+
 def test_the_size_beside_a_quality_is_the_one_downloaded() -> None:
     """Plain files come before pieces and the preferred codec before larger files, with the sound that
     goes with them; a file that holds both counts alone."""
@@ -120,3 +129,5 @@ def test_the_size_beside_a_quality_is_the_one_downloaded() -> None:
     assert chosen_size(formats, 720) == 2500 and chosen_size(formats, 480) == 0
     both = [{"vcodec": "avc1", "acodec": "mp4a", "height": 720, "filesize": 7000}]
     assert chosen_size([*both, *sound], 720) == 7000 and chosen_size([{**both[0], "filesize": None}], 720) == 0
+    assert chosen_size([*both, *sound, video(480, "avc1.64", 1000)], 720) == 7000
+    assert chosen_size([video(720, "avc1.64", 3000)], 720) == 3000

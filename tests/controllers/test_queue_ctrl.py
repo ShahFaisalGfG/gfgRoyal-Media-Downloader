@@ -10,7 +10,8 @@ from unittest.mock import patch
 import pytest
 
 from gfgmd.controllers.queue_ctrl import QueueController, base_options
-from gfgmd.controllers.queue_rows import collection_values, entry_row, job_key, running_values, videos_at_once_values
+from gfgmd.controllers.queue_rows import (collection_values, entry_row, job_key, running_values, unnamed_rows,
+                                          videos_at_once_values)
 from gfgmd.core import extract, naming
 from gfgmd.core.naming import group_of
 from gfgmd.core.command import VAULT_ARCHIVE, RunPaths
@@ -24,6 +25,7 @@ from gfgmd.core.tools import ToolSet
 from gfgmd.services import recycle as recycle_module
 from gfgmd.services.context import AppContext
 from gfgmd.services.notifier import Notifier
+from gfgmd.services.thumbnails import cache_file
 from gfgmd.services.tool_manager import ToolManager
 from gfgmd.utils.settings import get_default_settings, load_settings, save_settings
 
@@ -59,12 +61,12 @@ def fake_ffmpeg(command, on_line, stop):
 
 @pytest.fixture
 def queue(qapp, context, fake_ytdlp, fake_gallerydl):
-    def runner(command, on_line, stop):
+    def runner(command, on_line, stop, feed=b""):
         if command[0] == TOOLS.ffmpeg:
             return fake_ffmpeg(command, on_line, stop)
         if command[0] == TOOLS.gallery_dl:
             return run_to_completion(fake_gallerydl + command[1:], on_line, stop)
-        return run_to_completion(fake_ytdlp + command[1:], on_line, stop)
+        return run_to_completion(fake_ytdlp + command[1:], on_line, stop, feed=feed)
     notifier = Notifier(lambda: None, lambda path: None)
     controller = QueueController(context, ToolManager(context), notifier, runner=runner)
     yield controller
@@ -510,7 +512,9 @@ def test_the_pc_stays_awake_while_downloading_unless_turned_off(qapp, queue, con
 
 def test_removing_a_running_download_with_files_deletes_its_unfinished_files(qapp, queue, context):
     queue.addLinks("https://fake.test/slow", "video")
-    assert wait_for(qapp, lambda: queue.runningCount == 1 and _partials(context))
+    # The file is written a moment before yt-dlp's first progress line names it.
+    assert wait_for(qapp, lambda: _partials(context) and any(
+        running.executor and running.executor.partial_files() for running in queue._running.values()))
     queue.remove(context.store.jobs()[0]["id"], True)
     assert wait_for(qapp, lambda: context.store.jobs() == [] and queue.runningCount == 0)
     assert _partials(context) == []
@@ -592,6 +596,15 @@ def test_the_list_shows_how_far_a_conversion_has_got():
     # Without ffmpeg's progress (merging, or a conversion not started yet) the bar sweeps.
     merging = Snapshot(stage="Putting the video together", downloaded=5, speed=900.0, phase="post")
     assert running_values(merging)["progress"] == -1.0 and "/s" not in running_values(merging)["detail"]
+
+
+def test_the_list_says_how_much_of_the_whole_is_in():
+    """The total when it is known, marked when it is an estimate; without one, the bytes say what they are."""
+    snap = Snapshot(stage="Downloading", downloaded=130 << 20, total=180 << 20, item_fraction=0.73, phase="download")
+    assert running_values(snap)["detail"] == "130.0 of 180.0 MB"
+    assert running_values(replace(snap, size_approx=True))["detail"] == "130.0 of ~180.0 MB"
+    unknown = running_values(replace(snap, total=0, fragment="73/100"))
+    assert unknown["detail"] == "130.0 MB downloaded" and unknown["progress"] == 0.73
 
 
 def test_finished_downloads_leave_the_list_when_the_app_closes(qapp, context, fake_ytdlp):
@@ -1181,10 +1194,12 @@ def test_a_download_bound_for_a_vault_is_sealed_and_kept_out_of_the_library(qapp
     sealed = []
     queue._vault_sealer.seal = sealed.append
     posted = []
-    queue._notifier.posted.connect(lambda title, body, has_file: posted.append((title, has_file)))
+    queue._notifier.posted.connect(lambda title, body, has_file: posted.append((title, body, has_file)))
     queue.addLinks("https://fake.test/ok", "video")
     assert wait_for(qapp, lambda: states(context) == ["done"] and sealed and posted)
-    assert posted == [("Download finished", False)]  # its file is sealed, so there is none to show
+    title, body, has_file = posted[0]
+    assert title == "Download finished" and body.startswith("Vault download") and "Clip" not in body and not has_file
+    assert "Clip" not in queue.summary
     batch = sealed[0]
     assert (batch.vault, batch.pin, batch.vault_name, batch.into) == ("a1", "fp", "Personal", "Videos")
     assert batch.files[0].name == "Clip (720p).mp4"
@@ -1195,6 +1210,42 @@ def test_a_download_bound_for_a_vault_is_sealed_and_kept_out_of_the_library(qapp
     job = context.store.jobs()[0]
     assert queue._job_archive(job) == str(context.job_dir(job["id"]) / VAULT_ARCHIVE)
     assert not (Path(job["output_root"]) / ".archives").exists()
+    # The list doesn't say what it is, and forgets it once gfgLock has the file.
+    row = queue.model.get(0)
+    assert (row["title"], row["url"], row["thumbnail"], row["lastFile"]) == ("Vault download", "", "", "")
+    context.store.update_job(job["id"], thumbnail="https://fake.test/clip.jpg")
+    context.thumbnails_dir.mkdir(parents=True, exist_ok=True)
+    picture = cache_file(context.thumbnails_dir, "https://fake.test/clip.jpg")
+    picture.write_bytes(b"x")
+    queue._vaultReport.emit("Saved 1 file into the vault Personal.", job["id"], True)
+    assert context.store.jobs() == [] and queue.model.rowCount() == 0
+    assert not picture.exists()
+
+
+def test_a_vault_download_whose_files_stayed_behind_stays_in_the_list(qapp, queue, context):
+    """When gfgLock takes no files, the row is the way to them; the next start forgets it once they are gone."""
+    settings = load_settings()
+    settings["downloads"].update(vault="a1", vault_name="Personal", vault_pin="fp")
+    save_settings(settings)
+    queue._vault_sealer.seal = lambda batch: queue._vaultReport.emit("It needs gfgLock.", batch.job_id, False)
+    queue.addLinks("https://fake.test/ok", "video")
+    assert wait_for(qapp, lambda: states(context) == ["done"])
+    queue._drop_sealed_left()
+    assert states(context) == ["done"]
+    for left in Path(context.store.jobs()[0]["output_root"]).rglob("*.mp4"):
+        left.unlink()
+    queue._drop_sealed_left()
+    assert context.store.jobs() == []
+
+
+def test_a_vault_downloads_rows_keep_a_link_only_to_open_its_page():
+    job = {"rowType": "job", "kind": "video", "number": 0, "title": "Clip", "url": "https://fake.test/v", "site": "Fake",
+           "message": "", "detail": "Fake", "action": ""}
+    entry = {**job, "rowType": "entry", "number": 3, "detail": "Not available"}
+    rows = unnamed_rows([dict(job), entry], "Vault download")
+    assert [row["title"] for row in rows] == ["Vault download", "Video 3"]
+    assert [row["url"] for row in rows] == ["", ""] and rows[0]["detail"] == "" and rows[1]["detail"] == "Not available"
+    assert unnamed_rows([{**job, "action": "open_browser"}], "Vault download")[0]["url"] == "https://fake.test/v"
 
 
 def test_save_as_auto_queues_each_link_as_its_own_kind_and_pictures_forces_pictures(queue, monkeypatch):
@@ -1208,3 +1259,109 @@ def test_save_as_auto_queues_each_link_as_its_own_kind_and_pictures_forces_pictu
     seen.clear()
     assert queue.addLinks("https://x.com/a/status/1", "photo") == 1
     assert seen == [("photo", "https://x.com/a/status/1")]
+
+
+# ── Videos from the Browser page ──────────────────────────────────────────
+
+def page_info(scenario: str, **more) -> dict:
+    """A video's details as the Browser page finds them (the fake yt-dlp goes by the link in them)."""
+    return {"id": "a1b2c3d4e5", "title": "Secret film", "webpage_url": f"https://fake.test/{scenario}",
+            "formats": [{"format_id": "hls", "url": "https://cdn.fake.test/m.m3u8?token=signed", "height": 1080,
+                         "cookies": "session=hidden"}], **more}
+
+
+def traces(folder: Path, *words: str) -> list[str]:
+    """The files below a folder that hold any of these words, in their names or their bytes."""
+    found = []
+    for path in folder.rglob("*"):
+        data = path.read_bytes() if path.is_file() else b""
+        if any(word in path.name or word.encode() in data for word in words):
+            found.append(path.name)
+    return found
+
+
+def test_a_pages_video_downloads_and_keeps_its_page_link(qapp, queue, context, tmp_path):
+    page = "https://videos.fake.test/watch/7"
+    assert queue.add_page_video(page_info("ok"), page, {"kind": "video", "max_height": 720})
+    job = context.store.jobs()[0]
+    assert (job["origin"], job["url"], job["title"], job["site"]) == ("page", page, "Secret film", "videos.fake.test")
+    assert wait_for(qapp, lambda: states(context) == ["done"])
+    assert len(context.store.history()) == 1 and not queue._page_videos
+    assert not traces(tmp_path / "local", "signed", "hidden")  # its addresses and session are in no file
+
+
+def test_a_pages_video_that_ran_out_goes_on_once_its_page_is_opened_again(qapp, queue, context):
+    page = "https://fake.test/watch/7"
+    assert queue.add_page_video(page_info("refused"), page, {"kind": "video"})
+    assert wait_for(qapp, lambda: states(context) == ["failed"])
+    row = queue.model.get(0)
+    assert (row["action"], row["canRetry"], row["url"]) == ("open_browser", True, page)
+    assert queue.add_page_video(page_info("ok"), page, {"kind": "video"})  # the same video, found again
+    assert wait_for(qapp, lambda: states(context) == ["done"])
+    assert len(context.store.jobs()) == 1
+
+
+def test_a_pages_video_waiting_across_a_restart_asks_for_its_page(qapp, queue, context):
+    queue.pauseAll()
+    queue.add_page_video(page_info("ok"), "https://fake.test/watch/7", {"kind": "video"})
+    assert queue.add_page_video(page_info("ok"), "https://fake.test/watch/7", {"kind": "video"})
+    assert len(context.store.jobs()) == 1  # already in the list
+    queue._page_videos.clear()  # as after a restart
+    queue.resumeAll()
+    assert wait_for(qapp, lambda: states(context) == ["failed"])
+    assert context.store.jobs()[0]["error_key"] == "page_expired"
+
+
+def test_a_private_download_leaves_only_its_file(qapp, queue, context, tmp_path):
+    """Its title and page show while it is in memory; the library, the logs, and the app's folders hold
+    neither, during the download and after it."""
+    settings = load_settings()
+    settings["notifications"] = {"enabled": True}
+    save_settings(settings)
+    posted = []
+    queue._notifier.posted.connect(lambda title, body, has_file: posted.append((title, body, has_file)))
+    page = "https://private.fake.test/watch/7"
+    assert queue.add_page_video(page_info("ok"), page, {"kind": "video"}, private=True)
+    row = queue.model.get(0)
+    assert (row["title"], row["site"], row["url"], row["thumbnail"]) == ("Secret film", "Incognito", "", "")
+    job = context.store.jobs()[0]
+    assert (job["title"], job["url"], job["thumbnail"], job["site"]) == ("Private download", "", "", "incognito")
+    assert json.loads(job["options_json"])["lyrics_online"] is False  # a search would send the title away
+    assert wait_for(qapp, lambda: states(context) == ["done"] and posted)
+    record = context.store.history()[0]
+    assert Path(record["filepath"]).is_file() and record["title"] == Path(record["filepath"]).stem
+    assert (record["url"], record["site"], record["video_id"], record["thumbnail"], record["uploader"]) == ("",) * 5
+    assert posted == [("Download finished", "Private download\n1 video saved", False)]
+    row = queue.model.get(0)
+    assert row["title"] == "Private download" and not (row["canRedownload"] or row["canRetry"] or row["canResume"])
+    assert not queue._page_videos and not list(context.run_root.glob("private-*"))
+    assert not list((tmp_path / "Downloads" / ".incomplete").glob("*")) and not list((tmp_path / "Downloads").glob(".archives/*"))
+    context.store._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    assert not traces(tmp_path / "local", "Secret film", "private.fake.test", "signed", "hidden")
+
+
+def test_a_private_download_that_fails_or_is_removed_keeps_nothing(qapp, queue, context, tmp_path):
+    queue.add_page_video(page_info("refused"), "https://fake.test/w", {"kind": "video"}, private=True)
+    assert wait_for(qapp, lambda: states(context) == ["failed"])
+    row = queue.model.get(0)
+    assert (row["title"], row["action"], row["canRetry"]) == ("Private download", "", False)
+    assert not queue._page_videos and not list(context.run_root.glob("private-*"))
+    queue.pauseAll()
+    queue.add_page_video(page_info("ok"), "https://fake.test/w", {"kind": "video"}, private=True)
+    queue.remove(context.store.jobs()[1]["id"], False)
+    assert len(context.store.jobs()) == 1 and not queue._page_videos
+
+
+def test_private_downloads_do_not_outlive_the_app(qapp, queue, context, tmp_path):
+    """One left unfinished by a crash goes at the next start, with its partial files and notes."""
+    queue.pauseAll()
+    queue.add_page_video(page_info("ok"), "https://fake.test/w", {"kind": "video"}, private=True)
+    job = context.store.jobs()[0]
+    partial = Path(job["output_root"]) / ".incomplete" / f"private-{job['id']}" / "Secret film.mp4.part"
+    notes = context.run_root / f"private-{job['id']}" / "files.jsonl"
+    for path in (partial, notes):
+        path.parent.mkdir(parents=True)
+        path.write_text("Secret film")
+    again = QueueController(context, ToolManager(context), Notifier(lambda: None, lambda path: None))
+    assert context.store.jobs() == [] and not partial.parent.exists() and not notes.parent.exists()
+    again.shutdown()

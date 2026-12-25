@@ -27,9 +27,11 @@ from gfgmd.core.analyze import Analysis, AnalyzeError, Entry, analyze, analyze_l
 from gfgmd.core.archive import archive_path, read_archive_ids
 from gfgmd.core.command import Auth
 from gfgmd.core.describe import Details, describe, shared_uploader, unnamed, with_details
+from gfgmd.core.details import can_start
 from gfgmd.core.errors import Failure
 from gfgmd.core.gallery import LIST_LIMIT, GallerySpec, list_pictures, photos_only
 from gfgmd.core.options import DownloadOptions
+from gfgmd.core.page_media import media_kind, nameless, page_source
 from gfgmd.core.progress import is_container
 from gfgmd.core.public_pages import Pages, read_public
 from gfgmd.core.quick_info import QuickInfo, quick_info
@@ -42,7 +44,7 @@ from gfgmd.core.youtube import Fetch as YouTubeFetch, page_video_id, read_list, 
 from gfgmd.controllers.queue_ctrl import QueueController, base_options, with_network
 from gfgmd.models.entry_model import EntryModel
 from gfgmd.services.context import VAULT_METHODS, AppContext
-from gfgmd.services.tasks import TaskRunner
+from gfgmd.services.tasks import TaskRunner, unnamed_errors
 from gfgmd.utils.format import count_media, format_bytes, format_duration
 from gfgmd.utils.languages import language_name, subtitle_tracks
 from gfgmd.utils.logging import write_log
@@ -51,9 +53,17 @@ from gfgmd.utils.settings import load_settings
 
 # What reading a link says when it failed for a reason the app doesn't recognize.
 _UNREADABLE = "This link couldn't be read. Check that it opens in your browser, then try again."
+_NOT_PRIVATE = "This can't be downloaded from Incognito. Open one finished video, or switch to Normal."
 _NO_TOOLS = "The download tools aren't installed yet. Click Download tools."
 # Sites whose lists are songs, not videos (for "19 songs").
 _MUSIC_SITES = ("soundcloud.com", "bandcamp.com", "mixcloud.com", "audiomack.com", "jiosaavn.com", "deezer.com")
+# Sites whose videos the app reads whole: their pages hold nothing better, and Spotify's hold no video.
+READ_WHOLE = ("youtube", "spotify")
+# Failures that a page opened in the browser can get past, unlike a full disk or missing tools.
+_BROWSER_MAY_HELP = frozenset({"unsupported", "no_formats", "extractor_broken", "refused", "bot_check", "auth_required",
+                               "limited_or_private", "format", "reload", "unknown"})
+# What Best expects at least of a site the app doesn't know, whose link often gives only a small fallback file.
+_BEST_AT_LEAST = 720
 _PAGE = re.compile(r"Downloading (?:API JSON )?page (\d+)", re.IGNORECASE)
 # Finished reads are kept this long, and this many at most, for opening the same link again.
 KEEP_SECONDS = 600
@@ -86,6 +96,12 @@ class _Read:
     found: list[Details] = field(default_factory=list)
     described: dict[str, Details] = field(default_factory=dict)
     describing: bool = False
+    # A video found on the Browser page, with its details read there already; an Incognito page's names
+    # neither the page nor a picture (which would be fetched again outside its session).
+    page_info: dict[str, Any] | None = None
+    private: bool = False
+    # Why reading failed (see core.errors), "" when it didn't.
+    error_key: str = ""
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     @property
@@ -191,8 +207,37 @@ class AnalyzeController(QObject):
         return self._current.action if self._current is not None and self._current.error else self._action
 
     @Property(str, notify=changed)
+    def errorSite(self) -> str:
+        """The key of the site the error's Sign in is for."""
+        return self._current.source.site if self._current is not None else ""
+
+    @Property(bool, notify=changed)
+    def suggestsBrowser(self) -> bool:
+        """True when the page may hold a better video than the link gave: nothing usable was found, or
+        less than Preferences asks for. Of a site the app doesn't know, Best expects 720p, and a file of
+        unknown quality may be a small stand-in for what the page plays."""
+        current = self._current
+        if current is None or current.page_info is not None or current.private or current.source.site in READ_WHOLE:
+            return False
+        if current.error:
+            return current.error_key in _BROWSER_MAY_HELP
+        result = self._result
+        if result is None or result.kind != "video":
+            return False
+        known = site_by_key(current.source.site) is not None
+        if not result.heights:
+            return not known and not media_kind(current.url)[0]  # a link to the file itself has no page
+        limit = int(load_settings().get("formats", {}).get("max_height", 0) or 0)
+        return result.heights[0] < (limit or (0 if known else _BEST_AT_LEAST))
+
+    @Property(bool, notify=changed)
+    def private(self) -> bool:
+        """True for a video from an Incognito page."""
+        return self._current is not None and self._current.private
+
+    @Property(str, notify=changed)
     def url(self) -> str:
-        return self._current.url if self._current else ""
+        return self._current.url if self._current and not self._current.private else ""
 
     @Property(str, notify=changed)
     def link(self) -> str:
@@ -245,7 +290,7 @@ class AnalyzeController(QObject):
         current = self._current
         if current is None:
             return ""
-        if self._result is not None:
+        if self._result is not None and not current.private:
             cover = _cover(self._result)
             if cover:
                 return cover
@@ -351,7 +396,9 @@ class AnalyzeController(QObject):
         """The resolution limits; for one video, the qualities it offers with about how big each is."""
         result = self._result
         if result is None or not result.heights:
-            return [{"label": label, "code": code} for label, code in FormatDefaults.HEIGHT_OPTIONS]
+            # One video whose qualities the site doesn't tell has only its best to give.
+            limits = FormatDefaults.HEIGHT_OPTIONS[:1] if result is not None and result.kind == "video" else FormatDefaults.HEIGHT_OPTIONS
+            return [{"label": label, "code": code} for label, code in limits]
         rows, seen = [], set()
         for _label, limit in FormatDefaults.HEIGHT_OPTIONS:
             height = next((height for height in result.heights if not limit or height <= limit), 0)
@@ -424,6 +471,46 @@ class AnalyzeController(QObject):
             self._show_failure(_NO_TOOLS, "repair_tools")
             return
         self._show(read)
+
+    def show_page_video(self, info: dict[str, Any], page: str, private: bool) -> None:
+        """Show a video found on the Browser page, whose details are known already."""
+        self._links, self._scope, self._link = [], "", "" if private else page
+        source = page_source(str(info["id"]), page, private)
+        self._show(_Read(self._link, source, (self._link, 0), False, finished_at=time.monotonic(),
+                         result=parse_info(info, _read_options()), page_info=info, private=private))
+
+    def read_private(self, url: str) -> None:
+        """Read the link of a page open in Incognito: without a sign-in, and remembered nowhere."""
+        try:
+            source = source_from_url(url)
+            tools = self._context.tools()
+        except ValueError as error:
+            self._show_failure(str(error), "")
+            return
+        except RuntimeError as error:
+            write_log(f"Reading a link can't start: {error}", "critical")
+            self._show_failure(_NO_TOOLS, "repair_tools")
+            return
+        if source.video_id:
+            url, source = video_link(source, url), single_video(source)
+        self._links, self._scope, self._link = [], "", ""
+        read = _Read(canonical_url(source, url), source, ("", 0), False, private=True)
+        self._runner.start(unnamed_errors(self._private_work), read, tools, _read_options(),
+                           on_done=lambda outcome: self._finished(read, outcome),
+                           on_error=lambda _message: self._finished(read, (None, None)))
+        self._show(read)
+
+    def _private_work(self, read: _Read, tools: Any, options: DownloadOptions) -> tuple[Analysis | None, Failure | None]:
+        """On the pool: read an Incognito page's link; its details are what the download then starts from."""
+        found: list[dict[str, Any]] = []
+        try:
+            result = analyze(read.url, tools, self._context.cache_dir, None, options, single=True, stop=read.stop,
+                             on_info=found.append)
+        except AnalyzeError as error:
+            return None, error.failure
+        if found and can_start(found[-1], options):
+            read.page_info = nameless(found[-1])
+        return result, None
 
     @Slot(str)
     def prefetch(self, url: str) -> None:
@@ -609,14 +696,19 @@ class AnalyzeController(QObject):
     def _finished(self, read: _Read, outcome: tuple[Analysis | None, Failure | None]) -> None:
         result, failure = outcome
         read.finished_at = time.monotonic()
-        if result is None:
+        if read.private and result is not None and read.page_info is None:
+            read.error = _NOT_PRIVATE  # a list, or live: its download would need the link itself
+        elif result is None:
             if read.stop.is_set():
                 self._reads.pop(read.key, None)
                 return
             # A reason the app knows names it; anything else is said plainly, as nothing was downloading yet.
             known = failure is not None and failure.category.key != "unknown"
             read.error = failure.category.final if failure is not None and known else _UNREADABLE
-            read.action = failure.category.action if failure is not None else ""
+            read.error_key = failure.category.key if failure is not None else "unknown"
+            action = failure.category.action if failure is not None else ""
+            # The page itself is offered beside it (suggestsBrowser); Incognito uses none of the app's sign-ins.
+            read.action = "" if action == "open_browser" or read.private and action == "signin" else action
         else:
             read.result = result
             self._describe(read)
@@ -799,6 +891,12 @@ class AnalyzeController(QObject):
         result = self._result
         if current is None or result is None:
             return False
+        if current.page_info is not None:
+            queued = self._queue.add_page_video(current.page_info, "" if current.private else current.url, options,
+                                                current.private)
+            if queued:
+                self.clear()
+            return queued
         self._apply_details(current)
         chosen = dict(options)
         if result.kind == "photo":

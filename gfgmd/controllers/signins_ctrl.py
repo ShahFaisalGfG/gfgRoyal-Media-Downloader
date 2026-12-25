@@ -4,7 +4,9 @@
 # members-only, private playlists, Instagram and Facebook posts). Cookies stay encrypted on this PC
 # (see core/auth.py); each download gets a short-lived copy of only its own site's cookies.
 #
-# The everyday way in is a browser window: Google Chrome (or the user's default browser) opens the
+# Signing in happens in a tab of the app's own Browser, whose sign-in at a site downloads then share: what
+# its pages renew, the next download uses. YouTube ends a sign-in that is used in two places, and a PC may
+# have no WebView2, so there the way in is a browser window: Google Chrome (or the user's default browser) opens the
 # site's sign-in page on a profile of its own; the user signs in and clicks Done here, and the app
 # closes that window and reads the sign-in. A YouTube sign-in is then checked by opening Watch later.
 
@@ -19,7 +21,16 @@ from typing import Any
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
-from gfgmd.core.auth import Cookie, drop_expired, for_site, import_cookies, session_expiry, signed_in
+from gfgmd.core.auth import (
+    Cookie,
+    WebSession,
+    compare_session,
+    drop_expired,
+    for_site,
+    import_cookies,
+    session_expiry,
+    signed_in,
+)
 from gfgmd.core.command import Auth, account_check_command
 from gfgmd.core.errors import classify
 from gfgmd.core.runner import Runner
@@ -44,10 +55,11 @@ from gfgmd.services.context import AppContext
 from gfgmd.services.recycle import to_recycle_bin
 from gfgmd.services.tasks import TaskRunner
 from gfgmd.utils.logging import write_log
+from gfgmd.utils.settings import load_settings, save_settings
 
 ROLES = ("siteKey", "label", "status", "statusText", "method", "methodText", "detail", "busy", "canRefresh", "known",
          "windowOpen", "library")
-_METHOD_TEXT = {"browser": "Browser window", "extension": "Browser extension", "firefox": "Firefox",
+_METHOD_TEXT = {"app": "This app's Browser", "browser": "Browser window", "extension": "Browser extension", "firefox": "Firefox",
                 "file": "Imported file"}
 # Failures that mean a sign-in doesn't work (as opposed to a network hiccup during the check).
 _SIGNED_OUT = {"auth_required", "cookies_stale", "private_signin", "bot_check", "removed"}
@@ -64,6 +76,8 @@ class SignInsController(QObject):
     notice = Signal(str)
     # A site now has a working sign-in (the queue retries what waited for it).
     signedIn = Signal(str)
+    # A site was signed out of, which the app's Browser does too.
+    signedOut = Signal(str)
     # A cookies file was imported; QML offers to move the original to the Recycle Bin.
     offerDeleteOriginal = Signal(str)
 
@@ -81,6 +95,8 @@ class SignInsController(QObject):
         # site key -> (works: True, False, or None when the check couldn't tell, when it ran)
         self._checks: dict[str, tuple[bool | None, float]] = {}
         self._auto_refreshed: dict[str, float] = {}
+        # What the app's Browser held for a site when the site's sign-in last followed it.
+        self._seen: dict[str, list[Cookie]] = {}
         self._watch = QTimer(self)
         self._watch.setInterval(1000)
         self._watch.timeout.connect(self._watch_windows)
@@ -97,7 +113,8 @@ class SignInsController(QObject):
         return [{"label": browser.label + (" (your default)" if browser.key == default else ""), "code": browser.key}
                 for browser in self._browsers]
 
-    def _site(self, key: str) -> Site:
+    def site(self, key: str) -> Site:
+        """A site of the page, one the user added included."""
         return self._extra.get(key) or self._context.site(key)
 
     # ── Methods ───────────────────────────────────────────────────────────
@@ -123,7 +140,7 @@ class SignInsController(QObject):
     @Slot(str, str)
     def importFile(self, site_key: str, file_path: str) -> None:
         """Import the site's cookies from a Netscape cookies.txt exported from a browser."""
-        site = self._site(site_key)
+        site = self.site(site_key)
         path = Path(file_path)
         try:
             if path.stat().st_size > _MAX_IMPORT_BYTES:
@@ -151,7 +168,7 @@ class SignInsController(QObject):
     @Slot(str, str)
     def useFirefox(self, site_key: str, profile: str) -> None:
         """Read the site's cookies from Firefox on each download (Firefox must have signed in)."""
-        site = self._site(site_key)
+        site = self.site(site_key)
         browser = "firefox" + (f":{profile.strip()}" if profile.strip() else "")
         self._context.store.save_account(site.key, site.label, "firefox", list(site.cookie_domains), browser)
         self.notice.emit(f"{site.label} downloads will use your Firefox sign-in.")
@@ -164,7 +181,7 @@ class SignInsController(QObject):
 
         Clicking Done (or closing the window) finishes the sign-in.
         """
-        site = self._site(site_key)
+        site = self.site(site_key)
         browser = next((b for b in self._browsers if b.key == browser_key or not browser_key), None)
         if browser is None:
             self.notice.emit("No supported browser was found (Edge, Chrome, Brave, Vivaldi, or Firefox).")
@@ -217,7 +234,7 @@ class SignInsController(QObject):
 
     def _read_browser(self, site_key: str, browser: Browser,
                       process: subprocess.Popen[bytes] | None = None) -> None:
-        site = self._site(site_key)
+        site = self.site(site_key)
         profile = self._profile(site_key, browser.key)
         self._busy.add(site_key)
         self._sync()
@@ -282,13 +299,64 @@ class SignInsController(QObject):
 
     def receive_cookies(self, site_key: str, cookies: list[Cookie]) -> None:
         """Cookies sent by the companion browser extension for one site."""
-        site = self._site(site_key)
+        site = self.site(site_key)
         mine = drop_expired(for_site(cookies, site))
         if not signed_in(mine, site):
             self.notice.emit(f"The browser extension sent no {site.label} sign-in. Sign in to {site.label} "
                              "in your browser, then try again.")
             return
         self._save(site, mine, "extension")
+
+    # ── The app's Browser ─────────────────────────────────────────────────
+
+    def web_session(self, site: Site, web: list[Cookie]) -> WebSession:
+        """How the Browser's session at a site, by its cookies there, stands to the site's saved sign-in."""
+        account = self._context.store.account_for_site(site.key)
+        if account is None:
+            return compare_session(web, None, site)
+        if account["method"] != "app":  # another browser's session, which the Browser's always differs from
+            session = compare_session(web, None, site)
+            return WebSession.SAME if session is WebSession.NEW and account["status"] == "ok" else session
+        try:
+            return compare_session(web, self._context.vault.load(account["id"]), site)
+        except (FileNotFoundError, SecretError):
+            return compare_session(web, None, site)
+
+    def use_web_session(self, site: Site, web: list[Cookie]) -> bool:
+        """Use the Browser's session at a site for its downloads; False when there is none."""
+        cookies = drop_expired(for_site(web, site))
+        if not signed_in(cookies, site):
+            return False
+        account = self._context.store.account_for_site(site.key)
+        renewed = account is not None and account["method"] == "app" and account["status"] == "ok"
+        self.keep_apart(site, False)
+        self._save(site, cookies, "app", quiet=renewed)
+        self._seen[site.key] = cookies
+        return True
+
+    def follow_web_session(self, site: Site, web: list[Cookie]) -> None:
+        """The same session as the saved one: take over the other cookies its pages have changed since."""
+        account = self._context.store.account_for_site(site.key)
+        if account is None or account["method"] != "app":
+            return
+        cookies = drop_expired(for_site(web, site))
+        before = self._seen.get(site.key)
+        self._seen[site.key] = cookies
+        if before is not None and set(before) != set(cookies):
+            self._runner.start(self._context.vault.update, account["id"], before, cookies)
+
+    def kept_apart(self, site: Site) -> bool:
+        """True when the user left the Browser's sign-in at a site to the Browser."""
+        return site.key in load_settings()["browser"]["sign_ins_kept_apart"]
+
+    def keep_apart(self, site: Site, apart: bool = True) -> None:
+        """Leave the Browser's sign-in at a site to the Browser, or no longer."""
+        if self.kept_apart(site) == apart:
+            return
+        settings = load_settings()
+        sites = set(settings["browser"]["sign_ins_kept_apart"]) ^ {site.key}
+        settings["browser"]["sign_ins_kept_apart"] = sorted(sites)
+        save_settings(settings)
 
     @Slot(str)
     def signOut(self, site_key: str) -> None:
@@ -299,13 +367,15 @@ class SignInsController(QObject):
             self._context.store.delete_account(account["id"])
         for browser in self._browsers:
             shutil.rmtree(self._profile(site_key, browser.key), ignore_errors=True)
-        self.notice.emit(f"Signed out of {self._site(site_key).label} on this PC. To sign out everywhere, "
+        self._seen.pop(site_key, None)
+        self.signedOut.emit(site_key)
+        self.notice.emit(f"Signed out of {self.site(site_key).label} on this PC. To sign out everywhere, "
                          "also sign out on the site.")
         self._sync()
 
     # ── Shared ────────────────────────────────────────────────────────────
 
-    def _save(self, site: Site, cookies: list[Cookie], method: str, browser: str = "") -> None:
+    def _save(self, site: Site, cookies: list[Cookie], method: str, browser: str = "", quiet: bool = False) -> None:
         try:
             account_id = self._context.store.save_account(site.key, site.label, method, list(site.cookie_domains),
                                                           browser, session_expiry(cookies, site))
@@ -318,7 +388,8 @@ class SignInsController(QObject):
             self._check(site, account_id)
             return
         self._busy.discard(site.key)
-        self.notice.emit(f"Signed in to {site.label}.")
+        if not quiet:
+            self.notice.emit(f"Signed in to {site.label}.")
         self.signedIn.emit(site.key)
         self._sync()
 

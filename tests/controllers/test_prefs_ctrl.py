@@ -7,6 +7,7 @@ import pytest
 
 from gfgmd.controllers import prefs_ctrl
 from gfgmd.controllers.prefs_ctrl import PrefsController
+from gfgmd.core.secure_dns import DnsError
 from gfgmd.core.tools import ToolSet, ToolsMissing
 from gfgmd.services.context import AppContext
 from gfgmd.utils.settings import get_default_settings, load_settings, save_settings
@@ -81,3 +82,34 @@ def test_a_reset_keeps_the_note_of_the_installers_choices(qapp, prefs):
     saved = load_settings()
     assert saved["install"]["connections"] == "OnlineLyrics=0;ToolUpdates=1;UpdateChecks=1"
     assert saved["formats"]["lyrics_online"] is True
+
+
+def test_a_custom_dns_server_or_search_page_is_saved_only_when_it_can_work(prefs):
+    assert "https://" in prefs.saveCustomDns("dns.test") and prefs.value("network.dns") == "auto"
+    assert prefs.saveCustomDns(" https://dns.test/q ") == ""
+    assert (prefs.value("network.dns"), prefs.value("network.dns_custom")) == ("custom", "https://dns.test/q")
+    assert "%s" in prefs.saveCustomSearch("https://find.test/") and prefs.value("browser.search") == "duckduckgo"
+    assert prefs.saveCustomSearch("https://find.test/?q=%s") == "" and prefs.value("browser.search") == "custom"
+
+
+def test_the_dns_server_is_tested_without_holding_up_the_window(qapp, prefs, monkeypatch):
+    said, answers = [], iter([24, DnsError("no answer")])
+
+    def measure(server):
+        answer = next(answers)
+        if isinstance(answer, DnsError):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(prefs_ctrl, "measure_server", measure)
+    prefs.dnsTested.connect(said.append)
+    prefs.testDns()
+    assert not prefs.testingDns  # Automatic has no server to test
+    prefs.saveSettings({"network.dns": "google"})
+    for count, words in ((1, "works (24 ms)"), (2, "didn't answer")):
+        prefs.testDns()
+        assert prefs.testingDns
+        deadline = time.monotonic() + 10
+        while len(said) < count and time.monotonic() < deadline:
+            qapp.processEvents()
+        assert len(said) == count and words in said[-1] and not prefs.testingDns

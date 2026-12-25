@@ -29,6 +29,8 @@ MARKER = "@@gfgr:"
 CHAPTERS_FOLDER = ".chapters-"
 # The archive file of a Download again, in the job's folder (see RunPaths.session_archive).
 SESSION_ARCHIVE = "session-archive.txt"
+# The folder below a download root that holds unfinished files.
+INCOMPLETE = ".incomplete"
 # The archive of a download saved into a gfgLock vault, kept in its job's folder (removed with the job).
 VAULT_ARCHIVE = "vault-archive.txt"
 # More links than this go through a batch file, which keeps the command line short.
@@ -36,9 +38,11 @@ MAX_INLINE_URLS = 50
 # --match-filters entries beyond this are dropped; the skipped items then fail fast and are skipped again.
 MAX_SKIP_FILTERS = 200
 
-# An item line's filename is where the video will be saved, known before it downloads.
+# An item line's filename is where the video will be saved, known before it downloads. Its sizes are those of
+# a stream with picture and sound in one, which yt-dlp doesn't list among the "parts" (see progress.py).
 _ITEM_FIELDS = ("id,extractor_key,title,uploader,channel,duration,live_status,playlist_title,"
-                "playlist_index,n_entries,format_id,webpage_url,filename,thumbnail,release_timestamp")
+                "playlist_index,n_entries,format_id,webpage_url,filename,thumbnail,release_timestamp,"
+                "filesize,filesize_approx,tbr,section_start,section_end")
 # requested_subtitles: the subtitle languages yt-dlp fetched for the file (saved beside or inside it).
 _FILE_FIELDS = ("id,extractor_key,title,filepath,height,width,vcodec,acodec,webpage_url,duration,uploader,"
                 "channel,playlist_title,playlist_index,thumbnail,artist,creator,track,album,chapters,"
@@ -57,14 +61,15 @@ _STAGES = {"video", "after_move", "playlist", "before_dl", "pre_process", "after
 # Each order ranks "lang" before any audio field, so the audio track in the video's original language
 # wins over dubbed ones. yt-dlp always ranks its own "ie_pref" first, which keeps watermarked TikTok
 # formats last.
-# "balanced" takes a video's plain files first: they start at once and their size is known.
+# At the same resolution, prefer separate video so yt-dlp can select the audio track. Among
+# equivalent streams, "balanced" prefers plain files: they start at once and their size is known.
 SORT_PROFILES = {
-    "balanced": "lang,res,proto:https,vcodec:h264,acodec:aac",
-    "compatible": "vcodec:h264,lang,quality,res,fps,hdr:12,acodec:aac",
-    "best": "lang,res,fps,hdr:12",
+    "balanced": "res,+hasaud,lang,proto:https,vcodec:h264,acodec:aac",
+    "compatible": "vcodec:h264,lang,quality,res,+hasaud,fps,hdr:12,acodec:aac",
+    "best": "res,+hasaud,lang,fps,hdr:12",
 }
 # "balanced" after plain files failed: the streams that come in pieces, from other servers.
-_PIECES_SORT = "lang,res,proto:m3u8,vcodec:h264,acodec:aac"
+_PIECES_SORT = "res,+hasaud,lang,proto:m3u8,vcodec:h264,acodec:aac"
 # yt-dlp's name for the YouTube client whose links need no JavaScript challenge, which takes seconds.
 _QUICK_CLIENT = "youtube:player_client=visionos"
 _QUICK_MAX_HEIGHT = 2160
@@ -110,12 +115,14 @@ _FILENAME_PREFIX = {
 
 @dataclass(frozen=True)
 class RunPaths:
-    """Where one download writes: its root folder, archive, scratch folder, and yt-dlp cache."""
+    """Where one download writes: its root folder, archive, scratch folder, and yt-dlp cache. `private`
+    names a folder for its partial files alone, which goes with everything in it."""
 
     root: Path
     archive: Path
     job_dir: Path
     cache_dir: Path
+    private: str = ""
 
     @property
     def journal(self) -> Path:
@@ -125,12 +132,13 @@ class RunPaths:
     @property
     def incomplete(self) -> Path:
         """Where partial files live until yt-dlp moves them into the download folder."""
-        return self.root / ".incomplete"
+        return self.root / INCOMPLETE / self.private
 
     def prepare(self) -> None:
         """Create the folders a download writes to, hiding the archive and unfinished-file folders."""
         self.job_dir.mkdir(parents=True, exist_ok=True)
-        for folder in (self.archive.parent, self.incomplete):
+        self.incomplete.mkdir(parents=True, exist_ok=True)
+        for folder in (self.archive.parent, self.root / INCOMPLETE):
             folder.mkdir(parents=True, exist_ok=True)
             hide_folder(folder)
 
@@ -144,12 +152,6 @@ class RunPaths:
         """The videos a Download again saved so far, so a pause, a restart, or a retry doesn't fetch
         them a second time; the queue clears it when Download again starts over."""
         return self.job_dir / SESSION_ARCHIVE
-
-    @property
-    def details(self) -> Path:
-        """The link's details as already read, for one attempt to download from; gone once it ends, as
-        they can hold the site's cookies."""
-        return self.job_dir / "details.json"
 
     @property
     def lists(self) -> Path:
@@ -253,24 +255,26 @@ def format_selector(options: DownloadOptions) -> str:
 
     Portrait formats (aspect ratio below 1) are capped by width and landscape ones by height, so
     one limit fits Shorts and regular videos alike. The last pair accepts formats a site reports
-    without a height. Audio selectors prefer a stream that needs no conversion.
+    without a height. Each group ranks combined and video-only streams together so a lower quality
+    cannot win just because it has separate audio. Audio selectors prefer streams needing no conversion.
     """
     if options.kind == "audio":
         return _AUDIO_SELECTORS[options.audio_format]
     height = options.max_height
     if not height:
         return _with_audio("bv*", "b", options)
-    portrait = _with_audio(f"bv[width<={height}][aspect_ratio<1]", f"b[width<={height}][aspect_ratio<1]", options)
-    landscape = _with_audio(f"bv[height<={height}]", f"b[height<={height}]", options)
-    unknown = _with_audio(f"bv[height<=?{height}]", f"b[height<=?{height}]", options)
+    portrait = _with_audio(f"bv*[width<={height}][aspect_ratio<1]", f"b[width<={height}][aspect_ratio<1]", options)
+    landscape = _with_audio(f"bv*[height<={height}]", f"b[height<={height}]", options)
+    unknown = _with_audio(f"bv*[height<=?{height}]", f"b[height<=?{height}]", options)
     return f"{portrait}/{landscape}/{unknown}"
 
 
 def _with_audio(video: str, combined: str, options: DownloadOptions) -> str:
-    """`video` with the best audio, or one file holding both; dubbed tracks added when asked for.
+    """The best `video`, with separate audio when needed, and dubbed tracks when requested.
 
     The original-language track comes from the "lang" sort; each chosen language adds its own best
-    track. When a video lacks one of them, the next alternative keeps just the original.
+    track. When a video lacks one of them, the next alternative keeps just the original. The combined
+    fallback covers sites without standalone audio. yt-dlp keeps one audio stream unless asked for more.
     """
     plain = f"{video}+{FULL_AUDIO}/{video}+ba/{combined}"
     if not options.multi_audio:
@@ -285,7 +289,7 @@ def format_sort(options: DownloadOptions, pieces: bool = False) -> str:
     if options.kind == "audio":
         return AUDIO_SORT
     if options.container == "webm":
-        return "lang,res,vcodec:vp9,acodec:opus"
+        return "res,+hasaud,lang,vcodec:vp9,acodec:opus"
     return _PIECES_SORT if pieces and options.codec_profile == "balanced" else SORT_PROFILES[options.codec_profile]
 
 
@@ -456,7 +460,7 @@ def structured_output_args(journal: Path, marker: str = MARKER) -> list[str]:
         "--progress-template", f"download:{marker}{_DOWNLOAD_PROGRESS}",
         "--progress-template", f"postprocess:{marker}{_POSTPROCESS_PROGRESS}",
         *print_arg("video", f"{marker}item %(.{{{_ITEM_FIELDS}}})j"),
-        *print_arg("video", f"{marker}parts %(requested_formats.:.{{format_id,vcodec,acodec,filesize,filesize_approx}})j"),
+        *print_arg("video", f"{marker}parts %(requested_formats.:.{{format_id,vcodec,acodec,filesize,filesize_approx,tbr}})j"),
         *print_arg("after_move", f"{marker}file {file_line}"),
         "--print-to-file", f"after_move:{file_line}", escape_template(str(journal)),
     ]
@@ -522,7 +526,7 @@ def quick_read(source: Source, options: DownloadOptions, signed_in: bool) -> boo
 
 def download_command(url: str, source: Source, options: DownloadOptions, tools: ToolSet, paths: RunPaths,
                      auth: Auth | None = None, skip_ids: Sequence[str] = (), urls: Sequence[str] = (),
-                     folder: str = "", marker: str = MARKER, video_encoder: str = "", details: str = "",
+                     folder: str = "", marker: str = MARKER, video_encoder: str = "", details: bool = False,
                      quick: bool = False, pieces: bool = False) -> list[str]:
     """One download attempt: resumable, archived, and reporting progress as JSON lines.
 
@@ -530,8 +534,8 @@ def download_command(url: str, source: Source, options: DownloadOptions, tools: 
     MAX_INLINE_URLS they go through a batch file the caller writes (see url_args). `folder` names the
     folder outright (see output_template). `marker` starts the lines the app reads (see run_marker).
     `video_encoder` is the graphics card encoder an Exact cut encodes with (see core/gpu.py).
-    `details` names a file with the link's details as already read, which yt-dlp downloads from without
-    reading the link again; `quick` reads YouTube only as the client that needs no JavaScript challenge.
+    With `details`, yt-dlp reads the link's details from its input and downloads from them without reading
+    the link again (they can hold the site's cookies, so they are never written to a file); `quick` reads YouTube only as the client that needs no JavaScript challenge.
     `pieces` prefers streams that come in pieces (see format_sort).
     """
     root = paths.root
@@ -577,7 +581,7 @@ def download_command(url: str, source: Source, options: DownloadOptions, tools: 
     command += structured_output_args(paths.journal, marker)
     command += playlist_list_args(paths.lists)
     if details:
-        return command + ["--load-info-json", details]
+        return command + ["--load-info-json", "-"]
     return command + (url_args(urls, paths.job_dir)[0] if urls else ["--", url])
 
 

@@ -1,6 +1,7 @@
 package com.gfgroyal.mediadownloader.ui
 
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,17 +11,24 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedIconToggleButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,13 +37,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gfgroyal.kit.ChipRow
-import com.gfgroyal.kit.GfgSwitch
 import com.gfgroyal.kit.GlassSheet
 import com.gfgroyal.kit.MorphLoader
 import com.gfgroyal.kit.PillButton
@@ -48,8 +60,10 @@ import com.gfgroyal.kit.tileSecondary
 import com.gfgroyal.mediadownloader.core.Analysis
 import com.gfgroyal.mediadownloader.core.Entry
 import com.gfgroyal.mediadownloader.core.FormatDefaults
-import com.gfgroyal.mediadownloader.core.audioSize
 import com.gfgroyal.mediadownloader.core.MIX_LIMIT
+import com.gfgroyal.mediadownloader.core.Site
+import com.gfgroyal.mediadownloader.core.audioSize
+import com.gfgroyal.mediadownloader.core.browserMayHaveBetter
 import com.gfgroyal.mediadownloader.core.isMix
 import com.gfgroyal.mediadownloader.core.itemsSpec
 import com.gfgroyal.mediadownloader.core.urlSplit
@@ -60,24 +74,29 @@ private val SHEET_AUDIO = listOf("mp3" to "MP3", "m4a" to "M4A", "opus" to "Opus
 /**
  * What a pasted link holds, and how to save it: video or audio, the quality, and a list's videos. The
  * sheet is glass over the link's own cover art (blurred, or its colour where blur is off). Opened over
- * another app ([overApp]), it leaves that app in view.
+ * another app ([overApp]), it leaves that app in view. [onBrowse] opens the link's page in the Browser, offered
+ * when the page may hold what the link doesn't (null where that page is open already); [onOthers] lists the other videos of the Browser's page.
  */
 @Composable
-fun LinkSheet(model: MainViewModel, state: LinkState, overApp: Boolean = false) {
+fun LinkSheet(model: MainViewModel, state: LinkState, onBrowse: ((String) -> Unit)?, onSignIn: (Site) -> Unit,
+              onOthers: () -> Unit = {}, overApp: Boolean = false) {
+    val browse = onBrowse?.let { open -> { url: String -> model.closeLink(); open(url) } }
+    val others = { model.closeLink(); onOthers() }
     val thumbnail = (state as? LinkState.Open)?.let { it.analysis?.thumbnail?.ifEmpty { null } ?: it.quick?.thumbnail }.orEmpty()
     GlassSheet(onDismiss = model::closeLink, artwork = rememberArtwork(thumbnail), overApp = overApp) {
         Column(Modifier.fillMaxWidth().padding(horizontal = SCREEN_EDGE).padding(bottom = 12.dp)) {
             when (state) {
-                is LinkState.Open -> OpenContent(model, state)
+                is LinkState.Open -> OpenContent(model, state, browse, others)
                 is LinkState.Failed -> Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(vertical = 8.dp)) {
                     Text("Couldn't read this link", style = MaterialTheme.typography.titleLarge)
                     Text(state.message, style = MaterialTheme.typography.bodyMedium)
                     val signIn = state.signIn
                     if (signIn != null) {
-                        val context = LocalContext.current
-                        Buttons(onCancel = { model.readLink(state.url) }, cancel = "Try again", action = "Sign in") {
-                            context.startActivity(SignInActivity.intent(context, signIn))
-                        }
+                        Buttons(onCancel = { model.readLink(state.url) }, cancel = "Try again", action = "Sign in") { onSignIn(signIn) }
+                    } else if (state.browse && browse != null) {
+                        Buttons(onCancel = { model.readLink(state.url) }, cancel = "Try again", action = BROWSE) { browse(state.url) }
+                    } else if (state.url.isEmpty()) { // an Incognito page's, which it can be tried from again
+                        PillButton("Close", model::closeLink, Modifier.fillMaxWidth(), kind = PillKind.Ghost)
                     } else {
                         Buttons(onCancel = model::closeLink, cancel = "Close", action = "Try again") { model.readLink(state.url) }
                     }
@@ -87,6 +106,9 @@ fun LinkSheet(model: MainViewModel, state: LinkState, overApp: Boolean = false) 
         }
     }
 }
+
+/** Opens a link's page in the Browser. */
+const val BROWSE = "Open in Browser"
 
 /** The sheet's header: the picture, the title, and a line of facts under it. */
 @Composable
@@ -115,7 +137,7 @@ private val LIST_HEIGHTS = listOf(0) + FormatDefaults.HEIGHT_OPTIONS.map { it.se
  * start, Download included, and the rest fills in: a video's qualities, or a list's videos.
  */
 @Composable
-private fun OpenContent(model: MainViewModel, state: LinkState.Open) {
+private fun OpenContent(model: MainViewModel, state: LinkState.Open, onBrowse: ((String) -> Unit)?, onOthers: () -> Unit) {
     val prefs by model.prefs.collectAsStateWithLifecycle()
     var videoOnly by remember(state.url) { mutableStateOf(state.inList) }
     var kind by remember(state.url) { mutableStateOf(state.kind) }
@@ -129,53 +151,79 @@ private fun OpenContent(model: MainViewModel, state: LinkState.Open) {
     val listed = if (read != null) read.kind == "playlist" else wholeList || (!state.inList && state.source.kind in LISTS)
     // A video lists the qualities it has, each with its size (as Snaptube does).
     val heights = if (read != null && !listed) read.heights else emptyList()
-    val height = (heights.ifEmpty { LIST_HEIGHTS }).let { offered -> picked?.takeIf { it in offered } ?: usualHeight(offered, prefs.maxHeight) }
+    // One video whose qualities the site doesn't tell has only its best to give.
+    val limits = if (read != null && !listed) listOf(0) else LIST_HEIGHTS
+    val height = (heights.ifEmpty { limits }).let { offered -> picked?.takeIf { it in offered } ?: usualHeight(offered, prefs.maxHeight) }
     val entries = read?.entries?.takeIf { listed && read.selectable }.orEmpty()
 
-    Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OpenHeader(state, read, wholeList)
-        if (state.inList) {
-            SegmentedPill(listOf(true to "This video", false to "Whole playlist"), videoOnly, { only -> videoOnly = only; if (!only) model.readList() },
-                Modifier.fillMaxWidth(), onGlass = true)
-        }
-        if (heights.isNotEmpty()) {
-            Label("Video")
-            TileGrid(heights, columns = 3) { value ->
-                QualityTile(kind == "video" && height == value, "${value}p", sizeNote(read?.heightSizes?.get(value) ?: 0, qualityName(value))) {
-                    kind = "video"; picked = value
+    // The choices scroll; Download stays in reach under them.
+    Column(Modifier.padding(vertical = 8.dp)) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            OpenHeader(state, read, wholeList)
+            if (state.inList) {
+                SegmentedPill(listOf(true to "This video", false to "Whole playlist"), videoOnly, { only -> videoOnly = only; if (!only) model.readList() },
+                    Modifier.fillMaxWidth(), onGlass = true)
+            }
+            if (heights.isNotEmpty()) {
+                Label("Video")
+                // The low qualities wait behind More, unless the chosen one is among them.
+                var all by remember(state.url) { mutableStateOf(false) }
+                val top = heights.take(SHOWN_QUALITIES - 1)
+                val folded = !all && heights.size > SHOWN_QUALITIES && height in top
+                TileGrid(if (folded) top + MORE else heights, columns = if (roomForThree()) 3 else 2) { value ->
+                    if (value == MORE) {
+                        QualityTile(false, "More", "${heights[top.size]}p to ${heights.last()}p", badge = "", fact = "", role = Role.Button) { all = true }
+                    } else QualityTile(kind == "video" && height == value, "${value}p", sizeNote(read?.heightSizes?.get(value) ?: 0, ""),
+                        badge = qualityName(value), fact = read?.heightRates?.get(value)?.let { "$it fps" }.orEmpty()) {
+                        kind = "video"; picked = value
+                    }
+                }
+                Label("Audio")
+                TileGrid(SHEET_AUDIO, columns = 2) { (value, label) ->
+                    val source = read?.audio?.get(value)
+                    val lossless = value in FormatDefaults.LOSSLESS_AUDIO
+                    val size = if (lossless) 0 else if (source?.kept == true) source.size else audioSize(read?.duration ?: 0.0, prefs.audioQuality)
+                    // The site's own bitrate, or what converting leaves of it: a higher setting adds no quality.
+                    val kbps = source?.let { if (it.kept || lossless) it.kbps else minOf(it.kbps, prefs.audioQuality) } ?: 0
+                    QualityTile(kind == "audio" && audioFormat == value, label, sizeNote(size, if (lossless) "Lossless" else ""),
+                        badge = if (kbps >= HIGH_KBPS) "HQ" else "", fact = if (kbps > 0) "${kbps}k" else "") { kind = "audio"; audioFormat = value }
+                }
+            } else if ((read != null && read.pictures == 0) || listed) {
+                Label("Video")
+                ChipRow(limits.map { it to (if (it == 0) "Best" else "${it}p") }, if (kind == "video") height else -1, { kind = "video"; picked = it })
+                Label("Audio")
+                ChipRow(SHEET_AUDIO, if (kind == "audio") audioFormat else "", { kind = "audio"; audioFormat = it })
+            }
+            when {
+                read != null -> Unit
+                wholeList && state.listError.isNotEmpty() -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(state.listError, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                    PillButton("Try again", model::readList, kind = PillKind.Ghost)
+                }
+                else -> Loading()
+            }
+            if (entries.isNotEmpty()) {
+                EntryList(entries, unticked) { unticked = it }
+                // A mix goes on without end, so it comes in batches; a playlist is all here.
+                if (isMix(state.source)) {
+                    PillButton(if (state.loadingMore) "Loading" else "Load $MIX_LIMIT more", model::loadMore, Modifier.fillMaxWidth(),
+                        kind = PillKind.Tonal, enabled = !state.loadingMore)
                 }
             }
-            Label("Audio")
-            TileGrid(SHEET_AUDIO, columns = 4) { (value, label) ->
-                val size = if (value in FormatDefaults.LOSSLESS_AUDIO) 0 else audioSize(read?.duration ?: 0.0, prefs.audioQuality)
-                QualityTile(kind == "audio" && audioFormat == value, label, sizeNote(size, "Lossless")) { kind = "audio"; audioFormat = value }
+            if (onBrowse != null && state.info == null && !state.private && !listed && read != null &&
+                browserMayHaveBetter(state.url, state.source.site, read, prefs.maxHeight)) {
+                OtherWay(Icons.Outlined.Language, BROWSE, "The page may have a higher quality") { onBrowse(state.url) }
             }
-        } else if ((read != null && read.pictures == 0) || listed) {
-            // A single video's own qualities are on their way; a list's are always these.
-            Label("Video")
-            ChipRow(LIST_HEIGHTS.map { it to (if (it == 0) "Best" else "${it}p") }, if (kind == "video") height else -1, { kind = "video"; picked = it })
-            Label("Audio")
-            ChipRow(SHEET_AUDIO, if (kind == "audio") audioFormat else "", { kind = "audio"; audioFormat = it })
+            if (state.others > 0) OtherWay(Icons.Outlined.VideoLibrary, "Other videos", "${state.others} more on this page", onOthers)
         }
-        when {
-            read != null -> Unit
-            wholeList && state.listError.isNotEmpty() -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(state.listError, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
-                PillButton("Try again", model::readList, kind = PillKind.Ghost)
-            }
-            else -> Loading()
-        }
-        if (entries.isNotEmpty()) {
-            EntryList(entries, unticked) { unticked = it }
-            // A mix goes on without end, so it comes in batches; a playlist is all here.
-            if (isMix(state.source)) {
-                PillButton(if (state.loadingMore) "Loading" else "Load $MIX_LIMIT more", model::loadMore, Modifier.fillMaxWidth(),
-                    kind = PillKind.Tonal, enabled = !state.loadingMore)
-            }
-        }
-        VaultChoice(prefs.vaultId.isNotEmpty(), prefs.vaultName, vault) { vault = it }
+        Spacer(Modifier.height(8.dp))
         val chosen = entries.map { it.index }.filter { it !in unticked }
-        Buttons(onCancel = model::closeLink, enabled = entries.isEmpty() || chosen.isNotEmpty()) {
+        // An Incognito page's link downloads from its details, so those come first.
+        Buttons(
+            onCancel = model::closeLink,
+            enabled = (entries.isEmpty() || chosen.isNotEmpty()) && (!state.private || state.info != null),
+            between = { if (prefs.vaultId.isNotEmpty()) VaultToggle(prefs.vaultName, vault) { vault = it } },
+        ) {
             val items = if (chosen.size == entries.size) "" else itemsSpec(chosen)
             val urls = entries.filter { it.index !in unticked }.map { it.url }
             model.download(state, Choice(kind, height, audioFormat, items, videoOnly, vault, urls))
@@ -199,7 +247,7 @@ private fun OpenHeader(state: LinkState.Open, read: Analysis?, wholeList: Boolea
     )
     Header(
         read?.thumbnail?.ifEmpty { null } ?: quick?.thumbnail.orEmpty(),
-        read?.title ?: if (wholeList) "Playlist" else quick?.title ?: urlSplit(state.url).hostname.removePrefix("www."),
+        read?.title ?: if (wholeList) "Playlist" else quick?.title ?: urlSplit(state.url).hostname.removePrefix("www.").ifEmpty { "Incognito" },
         facts.filter { it.isNotEmpty() }.joinToString(" \u00b7 "),
     )
 }
@@ -222,8 +270,9 @@ private fun EntryList(entries: List<Entry>, unticked: Set<Int>, onChange: (Set<I
         Spacer(Modifier.width(8.dp))
         PillButton("None", { onChange(entries.map { it.index }.toSet()) }, kind = PillKind.Ghost)
     }
+    val covers = entries.any { it.thumbnail.isNotEmpty() }
     TintedCard(Modifier.fillMaxWidth()) {
-        LazyColumn(Modifier.heightIn(max = 280.dp)) {
+        LazyColumn(Modifier.heightIn(max = if (covers) 340.dp else 280.dp)) {
             items(entries, key = { "${it.index}-${it.id}" }) { entry ->
                 val ticked = entry.index !in unticked
                 Row(
@@ -232,6 +281,7 @@ private fun EntryList(entries: List<Entry>, unticked: Set<Int>, onChange: (Set<I
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Checkbox(checked = ticked, onCheckedChange = null, modifier = Modifier.padding(12.dp))
+                    if (covers) Thumbnail(entry.thumbnail, "", Modifier.padding(vertical = 6.dp).padding(end = 12.dp).width(84.dp))
                     Text("${entry.index}. ${entry.title}", maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.bodyMedium)
                     if (entry.duration > 0) {
@@ -249,6 +299,13 @@ private fun Label(text: String) {
     Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
 }
 
+/** True where three tiles side by side have room for a size and a frame rate; large text needs more of it. */
+@Composable
+private fun roomForThree(): Boolean {
+    val width = LocalWindowInfo.current.containerSize.width
+    return with(LocalDensity.current) { width.toDp() / fontScale } >= 400.dp
+}
+
 /** [options] as tiles, [columns] to a row. */
 @Composable
 private fun <T> TileGrid(options: List<T>, columns: Int, tile: @Composable (T) -> Unit) {
@@ -262,51 +319,102 @@ private fun <T> TileGrid(options: List<T>, columns: Int, tile: @Composable (T) -
     }
 }
 
-/** One quality as a tile: its name, and its size or a [note] under it. */
+/** How many quality tiles show at first, and what stands for the More tile among the heights. */
+private const val SHOWN_QUALITIES = 6
+private const val MORE = -1
+
+/** Sound at this bitrate or above is marked HQ. */
+private const val HIGH_KBPS = 256
+
+/** One quality as a tile: its name with a [badge] ("HD"), and under it its size and a [fact] ("60 fps") where they are known. */
 @Composable
-private fun QualityTile(selected: Boolean, label: String, note: String, onClick: () -> Unit) {
-    ShapeTile(selected, onClick, Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
-        Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-        Text(note.ifEmpty { "\u2013" }, style = MaterialTheme.typography.labelSmall, color = tileSecondary(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun QualityTile(selected: Boolean, label: String, note: String, badge: String, fact: String,
+                        role: Role = Role.RadioButton, onClick: () -> Unit) {
+    ShapeTile(selected, onClick, Modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp), role = role) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+            if (badge.isNotEmpty()) Badge(badge)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(note.ifEmpty { "\u2013" }, style = MaterialTheme.typography.labelSmall, color = tileSecondary(), maxLines = 1)
+            if (fact.isNotEmpty()) {
+                Text(fact, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = tileSecondary(), maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
+            }
+        }
     }
+}
+
+/** A quality's class in a small outlined box. */
+@Composable
+private fun Badge(text: String) {
+    val color = MaterialTheme.colorScheme.primary
+    Text(text, Modifier.border(1.dp, color, RoundedCornerShape(4.dp)).padding(horizontal = 4.dp), color = color, maxLines = 1,
+        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 13.sp, fontWeight = FontWeight.Bold))
 }
 
 /** "80.5 MB", or [otherwise] when the size isn't known. */
 private fun sizeNote(size: Long, otherwise: String): String = if (size > 0) formatBytes(size) else otherwise
 
-/** Cancel and the main action, at the sheet's foot. */
+/** Cancel and the main action, at the sheet's foot, with a small control [between] them when there is one. */
 @Composable
-private fun Buttons(onCancel: () -> Unit, cancel: String = "Cancel", action: String = "Download", enabled: Boolean = true, onAction: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+private fun Buttons(
+    onCancel: () -> Unit,
+    cancel: String = "Cancel",
+    action: String = "Download",
+    enabled: Boolean = true,
+    between: @Composable () -> Unit = {},
+    onAction: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
         PillButton(cancel, onCancel, Modifier.weight(1f), kind = PillKind.Ghost)
+        between()
         PillButton(action, onAction, Modifier.weight(1.4f), kind = PillKind.Primary,
-            icon = if (action == "Download") Icons.Outlined.Download else null, enabled = enabled)
+            icon = if (action == "Download") DownloadIcon else null, enabled = enabled)
     }
 }
 
-/** Save into the paired gfgLock vault instead of the phone's folders; shown only once a vault is paired. */
+/** Leave the sheet for something that may suit better: the link's page, or the page's other videos. */
 @Composable
-private fun VaultChoice(paired: Boolean, name: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    if (!paired) return
-    TintedCard(Modifier.fillMaxWidth(), onClick = { onChange(!checked) }) {
+private fun OtherWay(icon: ImageVector, title: String, note: String, onClick: () -> Unit) {
+    TintedCard(Modifier.fillMaxWidth(), onClick = onClick) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Outlined.Lock, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text("Save to gfgLock", style = MaterialTheme.typography.titleSmall)
-                if (name.isNotEmpty()) Text(name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            GfgSwitch(checked, onCheckedChange = onChange)
         }
     }
 }
 
-/** What people call a quality: "4K", "Full HD"; "" for the rest. */
+/** Save into the paired gfgLock vault ([name]) instead of the phone's folders: a closed, filled lock when on. */
+@Composable
+private fun VaultToggle(name: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val label = if (name.isEmpty()) "Save to gfgLock" else "Save to gfgLock, $name"
+    OutlinedIconToggleButton(
+        checked = checked,
+        onCheckedChange = onChange,
+        modifier = Modifier.size(48.dp),
+        colors = IconButtonDefaults.outlinedIconToggleButtonColors(
+            contentColor = MaterialTheme.colorScheme.primary,
+            checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ),
+        border = BorderStroke(1.dp, if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Icon(if (checked) Icons.Filled.Lock else Icons.Outlined.LockOpen, contentDescription = label)
+    }
+}
+
+/** What people call a quality: "4K", "FHD"; "" for the rest. */
 private fun qualityName(height: Int): String = when {
     height >= 4320 -> "8K"
     height >= 2160 -> "4K"
     height >= 1440 -> "2K"
-    height >= 1080 -> "Full HD"
+    height >= 1080 -> "FHD"
     height >= 720 -> "HD"
     else -> ""
 }

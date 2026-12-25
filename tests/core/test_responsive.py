@@ -137,7 +137,7 @@ def test_the_runner_follows_the_setting(monkeypatch: pytest.MonkeyPatch) -> None
         def __init__(self, responsive: bool = False, on_wait: object = None) -> None:
             made.append(responsive)
 
-        def launch(self, *_args: object) -> None:
+        def launch(self, *_args: object, **_options: object) -> None:
             started.set()
             raise OSError("not started in this test")
 

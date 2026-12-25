@@ -15,6 +15,8 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
+from gfgmd.core.speed_dial import START_PAGES
+
 # The layout number older versions check: one that sees a higher number refuses the library. Raise it
 # only for a change an older version would misread; columns it doesn't know it ignores, so those are
 # added without raising it (see _add_columns) and 1.0.0 still opens a library a newer version used.
@@ -30,6 +32,40 @@ CREATE TABLE IF NOT EXISTS playback (
     updated REAL NOT NULL
 );
 """
+
+# Pages kept for the Browser page's address suggestions (the newest ones); Incognito adds none.
+MAX_VISITS = 2000
+_VISITS = """
+CREATE TABLE IF NOT EXISTS web_visits (
+    address TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    visits INTEGER NOT NULL DEFAULT 1,
+    updated REAL NOT NULL
+);
+"""
+
+# The Browser page's Normal tabs, to open again after a restart, and its speed dial. Like the history, tables
+# of their own.
+_TABS = """
+CREATE TABLE IF NOT EXISTS web_tabs (
+    position INTEGER PRIMARY KEY,
+    address TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    front INTEGER NOT NULL DEFAULT 0
+);
+"""
+_DIALS = """
+CREATE TABLE speed_dial (
+    id INTEGER PRIMARY KEY,
+    address TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    position INTEGER NOT NULL
+);
+"""
+
+# A job's origin: a video found on the Browser page, and one found there in Incognito, whose row names
+# neither the video nor the page.
+PAGE_ORIGIN, PRIVATE_ORIGIN = "page", "private"
 
 ACTIVE_STATES = ("queued", "scheduled", "waiting_live", "running", "paused", "retry_wait", "needs_auth")
 FINISHED_STATES = ("failed", "done", "cancelled")
@@ -49,6 +85,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     input_path TEXT NOT NULL DEFAULT '',
     folder TEXT NOT NULL DEFAULT '',
     batch INTEGER NOT NULL DEFAULT 0,
+    origin TEXT NOT NULL DEFAULT '',
     account_id INTEGER,
     subscription_id INTEGER,
     state TEXT NOT NULL,
@@ -160,6 +197,14 @@ _INDEXES = (
 # How many video IDs one lookup names (SQLite allows 32,766 values in a query).
 _IDS_PER_QUERY = 500
 
+
+
+def _like(words: str) -> str:
+    """Words as a LIKE pattern that finds them anywhere (with ESCAPE '\\')."""
+    escaped = words.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
 class Store:
     """Thread-safe access to library.db."""
 
@@ -174,6 +219,8 @@ class Store:
             self._db.execute("PRAGMA synchronous=NORMAL")
             self._db.execute("PRAGMA foreign_keys=ON")
             self._db.execute("PRAGMA busy_timeout=5000")
+            # What is deleted is overwritten too: a private or vault download's name mustn't stay in the file.
+            self._db.execute("PRAGMA secure_delete=ON")
             self._migrate()
 
     def close(self) -> None:
@@ -182,6 +229,16 @@ class Store:
             self._db.close()
 
     def _migrate(self) -> None:
+        self._make_tables()
+        self._db.execute(_VISITS)  # a table of its own, which earlier versions leave alone
+        self._db.execute(_TABS)
+        if self._db.execute("SELECT 1 FROM sqlite_master WHERE name = 'speed_dial'").fetchone() is None:
+            with self._transaction() as db:
+                db.execute(_DIALS)
+                db.executemany("INSERT INTO speed_dial (title, address, position) VALUES (?, ?, ?)",
+                               [(title, address, place) for place, (title, address) in enumerate(START_PAGES)])
+
+    def _make_tables(self) -> None:
         version = int(self._db.execute("PRAGMA user_version").fetchone()[0])
         if version > SCHEMA_VERSION:
             raise RuntimeError("Your downloads list was saved by a newer version of this app. Install the newest "
@@ -213,9 +270,10 @@ class Store:
         """
         added = {
             # The file a job works on (a video whose audio it extracts); a folder named outright; and
-            # whether it downloads its items' own links (a subscription's new uploads).
+            # whether it downloads its items' own links (a subscription's new uploads). Where it came
+            # from: PAGE_ORIGIN, PRIVATE_ORIGIN, or '' for a link.
             "jobs": ("input_path TEXT NOT NULL DEFAULT ''", "folder TEXT NOT NULL DEFAULT ''",
-                     "batch INTEGER NOT NULL DEFAULT 0"),
+                     "batch INTEGER NOT NULL DEFAULT 0", "origin TEXT NOT NULL DEFAULT ''"),
             # Each listed video's link and thumbnail.
             "job_items": ("url TEXT NOT NULL DEFAULT ''", "thumbnail TEXT NOT NULL DEFAULT ''"),
             # The playlist or channel folder a file belongs to (NULL until worked out; '' for none), its
@@ -253,22 +311,23 @@ class Store:
                 output_root: str, tab: str = "", title: str = "", thumbnail: str = "",
                 items: list[dict[str, Any]] | None = None, account_id: int | None = None,
                 subscription_id: int | None = None, state: str = "queued", not_before: float = 0.0,
-                input_path: str = "", folder: str = "", batch: bool = False) -> int:
+                input_path: str = "", folder: str = "", batch: bool = False, origin: str = "") -> int:
         """Add a job at the end of the queue; returns its id.
 
         `input_path` is set for a job that works on a file on disk instead of downloading: a video
         whose audio it extracts (`url` is then the video's page, for its link). `folder` names the
-        download's folder outright; `batch` downloads the items' own links (a subscription's uploads).
+        download's folder outright; `batch` downloads the items' own links (a subscription's uploads);
+        `origin` marks a video found on the Browser page.
         """
         now = time.time()
         with self._transaction() as db:
             top = db.execute("SELECT COALESCE(MAX(position), 0) FROM jobs").fetchone()[0]
             cursor = db.execute(
                 "INSERT INTO jobs (url, source_kind, source_id, site, tab, title, thumbnail, options_json, output_root,"
-                " input_path, folder, batch, account_id, subscription_id, state, position, not_before, items_total,"
-                " created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " input_path, folder, batch, origin, account_id, subscription_id, state, position, not_before,"
+                " items_total, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (url, source_kind, source_id, site, tab, title, thumbnail, json.dumps(options), output_root,
-                 input_path, folder, int(batch), account_id, subscription_id, state, top + 1, not_before,
+                 input_path, folder, int(batch), origin, account_id, subscription_id, state, top + 1, not_before,
                  len(items or []), now, now))
             job_id = int(cursor.lastrowid or 0)
             if items:
@@ -482,6 +541,74 @@ class Store:
         with self._transaction() as db:
             db.execute("DELETE FROM playback WHERE filepath = ?", (filepath,))
 
+    # ── The Browser page's history ────────────────────────────────────────
+
+    def note_visit(self, address: str, title: str) -> None:
+        """Remember a page opened on the Browser page, or count another visit to it."""
+        with self._transaction() as db:
+            db.execute("INSERT INTO web_visits (address, title, updated) VALUES (?, ?, ?) ON CONFLICT (address) DO "
+                       "UPDATE SET title = excluded.title, visits = visits + 1, updated = excluded.updated",
+                       (address, title, time.time()))
+            db.execute("DELETE FROM web_visits WHERE address NOT IN "
+                       "(SELECT address FROM web_visits ORDER BY updated DESC, rowid DESC LIMIT ?)", (MAX_VISITS,))
+
+    def name_visit(self, address: str, title: str) -> None:
+        """Give a remembered page the title it has now; one that was cleared stays cleared."""
+        with self._transaction() as db:
+            db.execute("UPDATE web_visits SET title = ? WHERE address = ?", (title, address))
+
+    def visits(self, words: str, limit: int) -> list[dict[str, Any]]:
+        """Pages whose address or title holds every one of these words, the most visited first."""
+        parts = words.split() or [""]
+        where = " AND ".join("(address LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\')" for _part in parts)
+        marks = [mark for part in parts for mark in [_like(part)] * 2]
+        return self._rows(f"SELECT address, title FROM web_visits WHERE {where} "
+                          "ORDER BY visits DESC, updated DESC, rowid DESC LIMIT ?", [*marks, limit])
+
+    def clear_visits(self) -> None:
+        """Forget every page opened on the Browser page."""
+        with self._transaction() as db:
+            db.execute("DELETE FROM web_visits")
+
+    # ── The Browser page's tabs and speed dial ────────────────────────────
+
+    def open_tabs(self) -> list[dict[str, Any]]:
+        """Normal's tabs as they were last saved, in their order."""
+        return self._rows("SELECT address, title, front FROM web_tabs ORDER BY position")
+
+    def save_tabs(self, tabs: Iterable[tuple[str, str, bool]]) -> None:
+        """Keep these tabs (address, title, and whether it is in front) in place of the last ones."""
+        with self._transaction() as db:
+            db.execute("DELETE FROM web_tabs")
+            db.executemany("INSERT INTO web_tabs (position, address, title, front) VALUES (?, ?, ?, ?)",
+                           [(place, *tab) for place, tab in enumerate(tabs)])
+
+    def speed_dial(self) -> list[dict[str, Any]]:
+        """The speed dial's tiles, in their order."""
+        return self._rows("SELECT id, address, title FROM speed_dial ORDER BY position, id")
+
+    def add_dial(self, address: str, title: str) -> bool:
+        """Add a tile at the end; False when its address is there already."""
+        with self._transaction() as db:
+            added = db.execute("INSERT OR IGNORE INTO speed_dial (address, title, position) VALUES "
+                               "(?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM speed_dial))", (address, title))
+            return added.rowcount > 0
+
+    def change_dial(self, dial_id: int, address: str, title: str) -> bool:
+        """Change a tile; False when another one has the address."""
+        with self._transaction() as db:
+            return db.execute("UPDATE OR IGNORE speed_dial SET address = ?, title = ? WHERE id = ?",
+                              (address, title, dial_id)).rowcount > 0
+
+    def remove_dial(self, dial_id: int) -> None:
+        with self._transaction() as db:
+            db.execute("DELETE FROM speed_dial WHERE id = ?", (dial_id,))
+
+    def arrange_dials(self, dial_ids: Iterable[int]) -> None:
+        """Keep the tiles in this order."""
+        with self._transaction() as db:
+            db.executemany("UPDATE speed_dial SET position = ? WHERE id = ?", list(enumerate(dial_ids)))
+
     def add_history(self, filepath: str, **fields: Any) -> int:
         """Record a finished file (replacing an older record of the same path)."""
         allowed = {"job_id", "video_id", "site", "kind", "title", "uploader", "url", "height", "duration", "size",
@@ -565,9 +692,8 @@ class Store:
     def _history_filter(query: str, kind: str, site: str) -> tuple[str, list[Any]]:
         clauses, params = [], []
         if query:
-            escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             clauses.append("(title LIKE ? ESCAPE '\\' OR uploader LIKE ? ESCAPE '\\' OR filepath LIKE ? ESCAPE '\\')")
-            params += [f"%{escaped}%"] * 3
+            params += [_like(query)] * 3
         if kind:
             clauses.append("kind = ?")
             params.append(kind)

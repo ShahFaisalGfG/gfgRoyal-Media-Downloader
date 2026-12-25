@@ -70,6 +70,70 @@ fun findLink(text: String): String {
     return if (bare.startsWith("https://")) bare else ""
 }
 
+// Typed without "https://": a server's name ("site.com", "site.com/video"), and one on the local network,
+// which rarely has a certificate ("localhost:8000", "192.168.1.5/film").
+private val SERVER = Regex("^(?:[a-z0-9-]+\\.)+[a-z][a-z0-9-]*\\.?(?::\\d+)?(?:[/?#]\\S*)?$", RegexOption.IGNORE_CASE)
+private val LOCAL_SERVER = Regex("^(?:localhost|\\d{1,3}(?:\\.\\d{1,3}){3})(?::\\d+)?(?:[/?#]\\S*)?$", RegexOption.IGNORE_CASE)
+private val SCHEME = Regex("^[a-z][a-z0-9+.-]*:", RegexOption.IGNORE_CASE)
+
+/** The Browser's search engines, and where each searches: %s stands for the words. */
+val SEARCH_OPTIONS = listOf("google" to "Google", "bing" to "Bing", "duckduckgo" to "DuckDuckGo", "brave" to "Brave",
+    "startpage" to "Startpage", "ecosia" to "Ecosia", CUSTOM to "Custom")
+const val DEFAULT_SEARCH = "duckduckgo"
+private val SEARCH_PAGES = mapOf(
+    "google" to "https://www.google.com/search?q=%s",
+    "bing" to "https://www.bing.com/search?q=%s",
+    "duckduckgo" to "https://duckduckgo.com/?q=%s",
+    "brave" to "https://search.brave.com/search?q=%s",
+    "startpage" to "https://www.startpage.com/sp/search?query=%s",
+    "ecosia" to "https://www.ecosia.org/search?q=%s",
+)
+val SEARCH_PAGE = SEARCH_PAGES.getValue(DEFAULT_SEARCH)
+
+/** A custom search engine's address without surrounding spaces, or throw IllegalArgumentException when it can't be one. */
+fun checkSearch(typed: String): String {
+    val address = typed.trim()
+    require("%s" in address && webAddress(address) == address && "%s" !in address.substringAfter("://").substringBefore('/').substringBefore('?')) {
+        "Type the search page's address with %s for the words, such as https://site.example/?q=%s."
+    }
+    return address
+}
+
+/** Where a choice in Settings searches, as an address with %s for the words. */
+fun searchPage(code: String, custom: String): String =
+    if (code == CUSTOM) runCatching { checkSearch(custom) }.getOrDefault(SEARCH_PAGE) else SEARCH_PAGES[code] ?: SEARCH_PAGE
+
+/** The web page's address that was typed, made whole; "" when it is none. */
+fun webAddress(typed: String): String {
+    val text = typed.trim()
+    return when {
+        LOCAL_SERVER.containsMatchIn(text) -> "http://$text"
+        SERVER.containsMatchIn(text) -> "https://$text"
+        text.startsWith("https://", ignoreCase = true) || text.startsWith("http://", ignoreCase = true) ->
+            runCatching { checkUrl(text) }.getOrDefault("")
+        else -> ""
+    }
+}
+
+/**
+ * An address as the bar shows it while nobody types: "m.site.test" for "https://m.site.test/". One that isn't
+ * encrypted keeps its "http://".
+ */
+fun shownAddress(address: String): String {
+    if (!address.startsWith("https://")) return address
+    val rest = address.removePrefix("https://").removePrefix("www.")
+    return if (rest.substringAfter('/', "").isEmpty()) rest.substringBefore('/') else rest
+}
+
+/**
+ * The page an address bar opens for what was typed: the address, or a web search for words. "" for nothing,
+ * and for addresses that aren't web pages ("file:", "javascript:").
+ */
+fun browseAddress(typed: String, search: String = SEARCH_PAGE): String {
+    val text = typed.trim()
+    return webAddress(text).ifEmpty { if (text.isEmpty() || SCHEME.containsMatchIn(text)) "" else search.replace("%s", quotePlus(text)) }
+}
+
 /** The link without surrounding spaces, or throw IllegalArgumentException when it can't be a web link. */
 fun checkUrl(url: String): String {
     val trimmed = url.trim()

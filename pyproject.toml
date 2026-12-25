@@ -38,6 +38,8 @@ gfgmd = [
     "assets/icons/*.ico",
     "assets/fonts/*.ttf",
     "assets/fonts/*.txt",
+    "assets/page.js",
+    "assets/webview2/*",
     "qml/*.qml",
     "qml/GfgmdStyle/*.qml",
     "qml/GfgmdStyle/qmldir",

@@ -14,12 +14,13 @@ from gfgmd.core.details import DetailsStore
 from gfgmd.core.sites import Site, resolve_site, site_by_key
 from gfgmd.core.store import Store
 from gfgmd.core.tools import ToolSet, find_tools, resolve_tools
+from gfgmd.services.browser_profiles import BrowserProfiles
 from gfgmd.utils.paths import (cache_dir, default_audio_root, default_download_root, default_photo_root, local_dir,
                                local_subdir, tools_dir)
 from gfgmd.utils.settings import load_settings
 
 # Sign-in methods whose cookies live in the vault (the others read a browser on each run).
-VAULT_METHODS = ("file", "browser", "extension")
+VAULT_METHODS = ("file", "browser", "extension", "app")
 
 
 class AppContext:
@@ -36,6 +37,9 @@ class AppContext:
         self.run_root = local_subdir("run") if local is None else base / "run"
         self.jobs_root = local_subdir("jobs") if local is None else base / "jobs"
         self.signin_profiles = local_subdir("browser-profiles") if local is None else base / "browser-profiles"
+        self.web_profiles = BrowserProfiles(base)
+        self.blockers_root = base / "blockers"
+        self.site_icons_dir = base / "site-icons"
         self.thumbnails_dir = local_subdir("thumbnails") if local is None else base / "thumbnails"
 
     def close(self) -> None:

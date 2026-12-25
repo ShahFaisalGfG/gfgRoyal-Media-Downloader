@@ -1,5 +1,7 @@
 package com.gfgroyal.mediadownloader.core
 
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -28,7 +30,7 @@ class CommandTest {
                 url, sourceFromUrl(url), options, tools, paths,
                 auth = if (cookies.isNotEmpty()) Auth(cookies) else null,
                 skipIds = case.field("skip").strings, urls = case.field("urls").strings,
-                folder = case.field("folder").string, marker = marker,
+                folder = case.field("folder").string, marker = marker, pieces = case.field("pieces").jsonPrimitive.boolean,
             )
             val base = baseArgs(tools, paths.cacheDir)
             assertEquals(case.field("name").string, base, built.take(base.size))
@@ -77,24 +79,39 @@ class CommandTest {
     }
 
     @Test
+    fun theVideoServerIsPickedOnlyWhereThePluginIsInstalled() {
+        val url = "https://youtu.be/dQw4w9WgXcQ"
+        val withPlugins = tools.copy(pluginDir = "/app/no_backup/yt-dlp-plugins")
+        for (command in listOf(
+            downloadCommand(url, sourceFromUrl(url), DownloadOptions(), withPlugins, paths),
+            downloadCommand(url, sourceFromUrl(url), DownloadOptions(), withPlugins, paths, details = true),
+        )) {
+            assertEquals("GfgmdStreams:when=before_dl", command.value("--use-postprocessor"))
+            assertEquals("8", command.value("--concurrent-fragments"))
+            assertEquals("the step works on plain files", "res,+hasaud,lang,proto:https,vcodec:h264,acodec:aac", command.value("--format-sort"))
+        }
+        // yt-dlp refuses to start with a step it can't find.
+        assertFalse("--use-postprocessor" in downloadCommand(url, sourceFromUrl(url), DownloadOptions(), tools, paths))
+        assertEquals("Connecting", stageOf("GfgmdStreams"))
+    }
+
+    @Test
     fun aQuickDownloadOnlyNamesTheClientThatNeedsNoChallenge() {
         val url = "https://youtu.be/dQw4w9WgXcQ"
         val usual = downloadCommand(url, sourceFromUrl(url), DownloadOptions(), tools, paths)
         val quick = downloadCommand(url, sourceFromUrl(url), DownloadOptions(), tools, paths, quick = true)
         assertEquals("youtube:player_client=visionos", quick.value("--extractor-args"))
-        assertEquals("lang,res,proto:https,vcodec:h264,acodec:aac", quick.value("--format-sort"))
-        assertEquals(usual.map { it.replace("proto:m3u8", "proto:https") }, quick - setOf("--extractor-args", "youtube:player_client=visionos"))
+        assertEquals(usual, quick - setOf("--extractor-args", "youtube:player_client=visionos"))
     }
 
     @Test
     fun aDownloadFromReadDetailsDoesNotReadTheLinkAgain() {
         val url = "https://www.reddit.com/r/videos/comments/6rrwyj/x/"
         val usual = downloadCommand(url, sourceFromUrl(url), DownloadOptions(), tools, paths)
-        val ready = downloadCommand(url, sourceFromUrl(url), DownloadOptions(), tools, paths, details = "/job/details.json")
-        assertEquals("/job/details.json", ready.value("--load-info-json"))
+        val ready = downloadCommand(url, sourceFromUrl(url), DownloadOptions(), tools, paths, details = true)
+        assertEquals("-", ready.value("--load-info-json"))
         assertFalse(url in ready)
-        assertEquals("plain files start at once and their size is known", "lang,res,proto:https,vcodec:h264,acodec:aac", ready.value("--format-sort"))
-        assertEquals(usual.dropLast(2).map { it.replace("proto:m3u8", "proto:https") }, ready.dropLast(2))
+        assertEquals(usual.dropLast(2), ready.dropLast(2))
     }
 
     @Test
