@@ -20,6 +20,7 @@ from gfgmd.core.lyrics import fetch_json
 from gfgmd.core.platform import set_responsive
 from gfgmd.core.public_pages import WebPages
 from gfgmd.core.quick_info import fetch_json as oembed_fetch
+from gfgmd.core.secure_dns import proxy_for
 from gfgmd.core.sources import likely_media
 from gfgmd.core.youtube import fetch as youtube_fetch
 from gfgmd.services import autostart
@@ -86,12 +87,15 @@ class _Startup:
         try:
             from gfgmd.controllers.analyze_ctrl import AnalyzeController
             from gfgmd.controllers.app_ctrl import AppController
+            from gfgmd.controllers.blockers_ctrl import BlockersController
+            from gfgmd.controllers.browser_ctrl import BrowserController
             from gfgmd.controllers.library_ctrl import LibraryController
             from gfgmd.controllers.player_ctrl import PlayerController
             from gfgmd.controllers.prefs_ctrl import PrefsController
             from gfgmd.controllers.queue_ctrl import QueueController
             from gfgmd.controllers.search_ctrl import SearchController
             from gfgmd.controllers.signins_ctrl import SignInsController
+            from gfgmd.controllers.speed_dial_ctrl import SpeedDialController
             from gfgmd.controllers.subscriptions_ctrl import SubscriptionsController
             from gfgmd.controllers.tools_ctrl import ToolsController
             from gfgmd.controllers.update_ctrl import UpdateController
@@ -114,17 +118,24 @@ class _Startup:
                                          pages=WebPages())
             analyze_ctrl = AnalyzeController(context, queue_ctrl, quick_fetch=oembed_fetch, youtube_fetch=youtube_fetch,
                                              pages=WebPages())
+            signins_ctrl = SignInsController(context)
+            blockers_ctrl = BlockersController(context, manager.hold_updates)
+            browser_ctrl = BrowserController(context, analyze_ctrl, signins_ctrl, blockers_ctrl)
+            speed_dial_ctrl = SpeedDialController(context)
             search_ctrl = SearchController(context, quick_fetch=oembed_fetch)
             library_ctrl = LibraryController(context, release_files=queue_ctrl.release_files)
             subs_ctrl = SubscriptionsController(context, queue_ctrl, notifier)
-            signins_ctrl = SignInsController(context)
             vault_ctrl = VaultController()
             update_ctrl = UpdateController(_update_config())
             update_ctrl.set_busy_sources([queue_ctrl])
             thumbnails = ThumbnailCache(context.thumbnails_dir)
 
             prefs_ctrl.settingsChanged.connect(update_ctrl.preferencesChanged)
+            prefs_ctrl.settingsChanged.connect(browser_ctrl.preferencesChanged)
+            prefs_ctrl.settingsChanged.connect(blockers_ctrl.preferencesChanged)
             prefs_ctrl.settingsChanged.connect(self._apply_preferences)
+            player_ctrl.videoRequested.connect(browser_ctrl.pausePlayers)  # one of them plays at a time
+            player_ctrl.audioRequested.connect(browser_ctrl.pausePlayers)
             queue_ctrl.settingsSaved.connect(prefs_ctrl.reload)
             queue_ctrl.fileSaved.connect(library_ctrl.file_saved)
             queue_ctrl.filesRemoved.connect(library_ctrl.reload)
@@ -134,14 +145,15 @@ class _Startup:
             queue_ctrl.signInNeeded.connect(signins_ctrl.autoRefresh)
             signins_ctrl.signedIn.connect(queue_ctrl.retrySignIn)
             signins_ctrl.signedIn.connect(analyze_ctrl.signedIn)
+            signins_ctrl.signedOut.connect(browser_ctrl.forgetSite)
             library_ctrl.redownloadRequested.connect(queue_ctrl.download_again)
             queue_ctrl.quitRequested.connect(self._quit_now)
             tools_ctrl.toolsReady.connect(queue_ctrl.refresh_settings)
             tools_ctrl.toolsReady.connect(queue_ctrl.retry_after_tools)
             app_ctrl.closedToTray.connect(notifier.tell_once_in_tray)
             vault_ctrl.changed.connect(prefs_ctrl.reload)  # the chosen vault is a Preferences > Downloads value
-            for source in (queue_ctrl, analyze_ctrl, library_ctrl, subs_ctrl, signins_ctrl, tools_ctrl, player_ctrl,
-                           vault_ctrl):
+            for source in (queue_ctrl, analyze_ctrl, browser_ctrl, library_ctrl, subs_ctrl, signins_ctrl, tools_ctrl,
+                           player_ctrl, vault_ctrl, speed_dial_ctrl, blockers_ctrl):
                 source.notice.connect(app_ctrl.notice)
             # The lookups that start programs (yt-dlp, FFmpeg, and Deno for their versions; gfgLock's
             # command line) start now, off this thread, while the splash still shows, so the window
@@ -158,11 +170,12 @@ class _Startup:
             ctx = engine.rootContext()
             controllers = {
                 "appController": app_ctrl, "prefsController": prefs_ctrl, "queueController": queue_ctrl,
-                "analyzeController": analyze_ctrl, "searchController": search_ctrl, "libraryController": library_ctrl,
-                "subscriptionsController": subs_ctrl, "signInsController": signins_ctrl,
-                "toolsController": tools_ctrl, "updateController": update_ctrl, "thumbnails": thumbnails,
-                "playerController": player_ctrl, "vaultController": vault_ctrl, "notifier": notifier,
-                "windowChrome": chrome,
+                "analyzeController": analyze_ctrl, "browserController": browser_ctrl, "searchController": search_ctrl,
+                "speedDialController": speed_dial_ctrl, "blockersController": blockers_ctrl,
+                "libraryController": library_ctrl, "subscriptionsController": subs_ctrl,
+                "signInsController": signins_ctrl, "toolsController": tools_ctrl, "updateController": update_ctrl,
+                "thumbnails": thumbnails, "playerController": player_ctrl, "vaultController": vault_ctrl,
+                "notifier": notifier, "windowChrome": chrome,
             }
             for name, controller in controllers.items():
                 ctx.setContextProperty(name, controller)
@@ -176,6 +189,7 @@ class _Startup:
 
             self._root = cast(QWindow, engine.rootObjects()[0])
             queue_ctrl.attach_window(int(self._root.winId()))
+            browser_ctrl.attach_window(self._root)
             # Kept alive for the app's lifetime; QML's context properties hold only weak references.
             self._engine = engine
             self._controllers = controllers
@@ -320,7 +334,7 @@ class _Startup:
                          repr(settings.get("network", {}))),
         }
         previous = self._applied
-        web.use_proxy(str(settings.get("network", {}).get("proxy", "")))
+        web.use_proxy(proxy_for(settings.get("network", {})))
         set_responsive(bool(settings.get("downloads", {}).get("keep_responsive", True)))
         app_ctrl = self._controllers.get("appController")
         if current["start_with_windows"] != previous.get("start_with_windows") and autostart.available():
@@ -343,9 +357,9 @@ class _Startup:
 
     def shutdown(self) -> None:
         """Stop downloads (they resume next time), background work, and the tray before exit."""
-        for name in ("queueController", "analyzeController", "searchController", "subscriptionsController",
-                     "signInsController", "toolsController", "prefsController", "updateController", "thumbnails",
-                     "playerController"):
+        for name in ("browserController", "blockersController", "speedDialController", "queueController",
+                     "analyzeController", "searchController", "subscriptionsController", "signInsController",
+                     "toolsController", "prefsController", "updateController", "thumbnails", "playerController"):
             controller = self._controllers.get(name)
             if controller is not None:
                 controller.shutdown()

@@ -15,6 +15,11 @@ This page lists the messages the app shows when a download can't go on, and what
 | **The site is getting too many downloads from you** | Downloads from that site wait and resume; lower **Downloads at once** if it keeps happening |
 | **This is private** / **removed** / **isn't available in your country** | The video is skipped; the rest of the playlist continues |
 | **Waiting for its server** / **The download server didn't answer** | The site sent the video from a server that isn't answering your PC; the rest of the list downloads first, then it tries again with fresh links. If it keeps happening, pause and resume the download later |
+| **The video's link has expired** | A page's video addresses work for a limited time. Click **Open in Browser**, play the video, and click **Download**: the same download goes on |
+| **Blocking isn't working** on the shield in Browser | Click the shield, then **Try again**; the blockers come from GitHub, which your network must reach |
+| A page in Browser misses a part or doesn't work | Click the shield, then **Allow ads on** the site |
+| **Download** in Browser finds no video | Play the video, then click **Download** again |
+| **This PC needs Microsoft Edge WebView2** | Click **Get WebView2**, install it from Microsoft, then click **Try again**; Windows 11 includes it |
 | **The drive is full** | Downloads pause; free some space or choose another folder, then **Resume all** |
 | **The app isn't allowed to save in this folder** | Click **Choose folder** on the download, or allow the app in Windows Security > Ransomware protection |
 | **The download folder can't be reached** | Plug in the drive the folder is on, or click **Choose folder** on the download |

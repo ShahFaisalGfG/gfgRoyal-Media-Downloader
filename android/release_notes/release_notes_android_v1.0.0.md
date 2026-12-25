@@ -9,6 +9,9 @@ other sites yt-dlp supports, saved in Download/gfgRoyal on your phone (Audio, Vi
 - **Music done right.** Songs get their cover, artist and title, and timed lyrics (from the video's
   captions or LRCLIB). A saved video's sound can be saved as a song too.
 - **Sign-ins.** Sign in to a site in the app, or import a cookies file, for videos that need one.
+- **A browser with everything.** Tabs you can group, slide away, and drag; a speed dial; ads and trackers
+  blocked; Incognito, with a lock if you like; your own search engine and DNS server; and a download
+  button on the videos of a page.
 - **gfgLock vaults.** Downloads can go straight into an encrypted gfgLock vault.
 - **Resumable queue.** Pause, resume, and pick up after a restart; the notification shows progress.
 

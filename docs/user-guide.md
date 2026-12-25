@@ -1,6 +1,6 @@
 # User Guide
 
-This page covers everyday use in full: the Downloads list, every format choice, extracting audio and removing downloads, parts and chapters, pictures, the players, the other ways to sign in, and every keyboard shortcut. The README has the short version of each.
+This page covers everyday use in full: the Downloads list, every format choice, the browser, extracting audio and removing downloads, parts and chapters, pictures, the players, the other ways to sign in, and every keyboard shortcut. The README has the short version of each.
 
 [Back to the README](../README.md)
 
@@ -13,6 +13,37 @@ The app starts reading a link as soon as it is pasted, so Download options are u
 **Downloads** lists what is downloading, waiting, paused, or failed, and what finished since you opened the app; the **Library** keeps every finished file. What is happening comes first: downloads in progress, then those that failed, try again soon, or need a sign-in, then those waiting their turn (paused ones too), then those that ended. Each group keeps the queue's order, so the waiting ones show the order they start in, and **Move up** and **Move down** move a download within its group. Rows glide to their new place as downloads start and end. Each row's own button fits what it is doing: **Pause** while it downloads or waits, **Resume** once paused, **Download first** while it waits (it starts next), and **Try again** once it failed. A finished one plays on a double-click or its thumbnail's Play.
 
 A playlist, channel, or several new uploads from a subscription make one download that lists every video under it, numbered, as soon as the site names them: **Saved**, **Downloading** with its size, speed, and time left, **Waiting**, **Downloaded before**, **Skipped** with the reason, **Waiting for its server**, or **Paused**. Each video has its own button too, acting on it alone while the rest of the list goes on: **Pause** stops it (its partial file waits) and **Resume** lets it go on; **Download first** makes it the next one the list downloads (for a playlist or a subscription's uploads; a channel counts its tabs, not its videos); **Try again** gives a video that couldn't download, or was skipped, another chance. When the list has ended, Resume, Download first, and Try again queue it again for that video. The same order applies there: the videos downloading, then those that couldn't download, were skipped, or wait for their server, then those still to come, then those saved, each video keeping its number in the playlist; a video that finishes takes its place among the saved ones. Its button (**8 videos**, **8 songs**) shows or hides the list, and each song lands in the Library the moment it is saved. When a video's download stops moving for a minute and a half (its server stopped answering), it waits while the rest of the list downloads, then tries again with fresh links; the playlist's progress counts what is saved and never jumps back. **Clear finished** above the list tidies it at any time, and finished downloads leave it on their own when you quit the app (Preferences > Downloads can keep them). Failed and unfinished downloads stay, to be tried again or resumed.
+
+## Browser
+
+The **Browser** page opens web pages inside the app. Type an address, or words to search the web; pages you opened in Normal before are suggested as you type. Preferences > Network picks the search engine. Back, Forward, and Reload sit beside the address, and a video's own full-screen button fills the screen.
+
+**Download** counts the videos found on the page:
+
+- **One video**, or one that clearly matches what is playing: Download options open with the qualities it has. **Other videos** there shows the rest.
+- **Several**: a list with each one's title, quality, and length. The one playing is marked.
+- **None**: Download options read the page's link the usual way. If they find nothing, play the video, then click **Download** again.
+
+**Tabs** sit above the address: **+** or Ctrl+T opens one, Ctrl+W closes it, Ctrl+Shift+T opens the last closed one again, and Ctrl+Tab goes to the next. Normal's tabs come back after a restart. A link that asks for a new window opens in a new tab. The eight tabs used last stay loaded; older ones load again when you open them, but a tab that plays is never put to sleep.
+
+**The speed dial** is what a new tab shows. **Add site** or the pin beside the address adds a tile, and a tile's menu renames, moves, or removes it.
+
+**Ads and trackers** are blocked on every page. The shield beside the address shows it and has **Allow ads on** the site you are on; Preferences > Network lists the allowed sites and turns blocking off altogether. The blockers download the first time you open the Browser, and the app looks for new versions at every start and every three hours. Sites change often to get ads past blockers, so one can show until the next version.
+
+**DNS** (Preferences > Network) looks up site names through Cloudflare, Google, Quad9, AdGuard, Mullvad, or a server of your own, encrypted, for the Browser and for downloads. It opens sites that your internet provider blocks by name only. When the server doesn't answer, the page says so and offers another.
+
+**Open in Browser** opens a link's page there. Download options offer it when the link holds no video the app can use, or only a quality below your limit (below 720p with no limit) on a site the app doesn't know. A download whose address has expired offers it too; finding the video again continues the same download.
+
+| | Normal | Incognito |
+|---|---|---|
+| History, cookies, and sign-ins | Kept for the Browser page until you clear them (Preferences > Network > **Browsing data**) | Deleted when you leave Incognito, or at the next start after a crash |
+| In Downloads | The video's title and page | "Private download", with the video's title only until it ends |
+| In the Library | Title, thumbnail, and page | The saved file by its name, without a link |
+| After a restart | Continues, or asks to open the page again | Unfinished downloads are removed |
+
+Leaving Incognito doesn't stop its downloads: each keeps what it needs in memory until it ends. Pop-ups that open by themselves are blocked, with **Open** to allow one. Pages can't use the camera, the microphone, your location, or notifications, or open other apps.
+
+What it can't do: download copy-protected videos (Netflix and similar), record live streams found only on a page, or sign in to Google, which refuses browsers inside apps (use the Sign-ins page for YouTube). A few players build their video without a stream list or a file; those can be watched, not downloaded. You can't add bookmarks or other extensions. The page needs Microsoft Edge WebView2, which Windows 11 includes; without it, the page links to Microsoft's download.
 
 ## Selecting Several
 
@@ -73,7 +104,9 @@ Media keys play, pause, and skip songs while the app is in front, and the tray m
 
 ## Other Ways to Sign In
 
-On the **Sign-ins** page, click **Sign in** next to the site. The site's sign-in page opens in Google Chrome, or without Chrome in your default browser (Edge, Brave, Vivaldi, or Firefox; otherwise Edge), in a window of its own with its own profile, so your everyday browsing isn't touched. Sign in there, then click **Done** in the app: it closes that window and saves the sign-in. A YouTube sign-in is then checked by opening Watch later, and the site's card offers **Watch later**, **Liked videos**, and **Your playlists** to download from.
+On the **Sign-ins** page, click **Sign in** next to the site. It opens in a tab of the Browser, which closes once you are signed in, and downloads use that sign-in. When you sign in to a site while browsing in Normal, the app asks whether downloads may use it too.
+
+YouTube ends a sign-in that is used in two places, so its page opens in Google Chrome, or without Chrome in your default browser (Edge, Brave, Vivaldi, or Firefox; otherwise Edge), in a window of its own with its own profile, so your everyday browsing isn't touched. Sign in there, then click **Done** in the app: it closes that window and saves the sign-in. A YouTube sign-in is then checked by opening Watch later, and the site's card offers **Watch later**, **Liked videos**, and **Your playlists** to download from.
 
 **Other ways to sign in** (in the site's ⋯ menu) offers:
 
@@ -96,7 +129,7 @@ On the **Sign-ins** page, click **Sign in** next to the site. The site's sign-in
 | Enter | Download (at once with Smart on, or through Download options) |
 | Ctrl+Shift+O | Open Download options for the link |
 | Esc / Ctrl+Enter | In Download options: close them / download |
-| Ctrl+K or Ctrl+L | Go to the search box |
+| Ctrl+K or Ctrl+L | Go to the search box; Ctrl+L goes to the address bar in Browser |
 | Space | Pause or resume the selected download |
 | Delete | Remove the selected download from the list (asks first when it is unfinished or has saved files) |
 | Ctrl+click, Shift+click | Select several downloads or library files, or a range of them |
@@ -105,7 +138,10 @@ On the **Sign-ins** page, click **Sign in** next to the site. The site's sign-in
 | Enter | Play the current file or group (Library); check now (Subscriptions); sign in (Sign-ins) |
 | Right / Left | Show or hide a playlist's videos (Downloads) or a group's files (Library) |
 | Ctrl+Shift+P | Pause or resume every download |
-| Ctrl+1 to Ctrl+5 | Downloads, Library, Subscriptions, Sign-ins, Vault |
+| Ctrl+T, Ctrl+W, Ctrl+Shift+T | New tab, close the tab, open the last closed one again (Browser) |
+| Ctrl+Tab, Ctrl+Shift+Tab | The next or the previous tab (Browser) |
+| Alt+Left, Alt+Right, F5 | Back, Forward, Reload (Browser) |
+| Ctrl+1 to Ctrl+6 | Downloads, Browser, Library, Subscriptions, Sign-ins, Vault |
 | Ctrl+, | Preferences |
 | F5 | Check subscriptions now (on Subscriptions) |
 | F1 | About |

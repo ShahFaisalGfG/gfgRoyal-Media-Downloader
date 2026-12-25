@@ -1,6 +1,5 @@
 package com.gfgroyal.mediadownloader.engine
 
-import android.util.Log
 import com.gfgroyal.mediadownloader.core.MAX_CHECKSUM_BYTES
 import com.gfgroyal.mediadownloader.core.MAX_TOOL_BYTES
 import com.gfgroyal.mediadownloader.core.YTDLP_ASSET
@@ -16,7 +15,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
-import java.security.MessageDigest
 
 /**
  * Keeps yt-dlp current, as the desktop's tool installer does: the release's SHA2-256SUMS names the hash
@@ -46,7 +44,7 @@ class ToolUpdater(private val ytdlp: YtDlp, private val userAgent: String) {
             val download = File(target.parentFile, "$YTDLP_ASSET.download")
             val backup = File(target.parentFile, "$YTDLP_ASSET.previous")
             try {
-                fetch(base + YTDLP_ASSET, download, expected)
+                Http.get(base + YTDLP_ASSET, userAgent, ::allowedToolUrl).use { it.save(download, MAX_TOOL_BYTES, expected) }
                 ytdlp.replacing {
                     target.copyTo(backup, overwrite = true)
                     if (!download.renameTo(target)) throw IOException("the new yt-dlp couldn't be put in place")
@@ -61,33 +59,6 @@ class ToolUpdater(private val ytdlp: YtDlp, private val userAgent: String) {
                 download.delete()
                 backup.delete()
             }
-        }
-    }
-
-    private fun fetch(url: String, target: File, sha256: String) {
-        val digest = MessageDigest.getInstance("SHA-256")
-        Http.get(url, userAgent, ::allowedToolUrl).use { response ->
-            if (response.code != 200) throw IOException("$url answered HTTP ${response.code}")
-            var total = 0L
-            target.outputStream().use { out ->
-                response.body.use { input ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        total += read
-                        if (total > MAX_TOOL_BYTES) throw IOException("yt-dlp's download is unexpectedly large")
-                        digest.update(buffer, 0, read)
-                        out.write(buffer, 0, read)
-                    }
-                }
-            }
-        }
-        val actual = digest.digest().joinToString("") { "%02x".format(it) }
-        if (actual != sha256) {
-            target.delete()
-            Log.w("ToolUpdater", "yt-dlp hash mismatch: expected $sha256, got $actual")
-            throw IOException("the downloaded yt-dlp doesn't match its published checksum")
         }
     }
 }

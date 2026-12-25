@@ -163,6 +163,8 @@ _NAMES = {
     "dropbox.com": "Dropbox", "drive.google.com": "Google Drive", "patreon.com": "Patreon",
     "deezer.com": "Deezer", "tidal.com": "TIDAL", "apple.com": "Apple", "kakao.com": "Kakao", "naver.com": "NAVER",
     "weibo.com": "Weibo", "douyin.com": "Douyin", "kuaishou.com": "Kuaishou", "likee.video": "Likee",
+    # A video from an Incognito page names no site (see page_media.PRIVATE_SITE).
+    "incognito": "Incognito",
     "triller.co": "Triller", "trovo.live": "Trovo", "dlive.tv": "DLive", "vidio.com": "Vidio", "iq.com": "iQIYI",
     "youku.com": "Youku", "peertube.tv": "PeerTube", "jiosaavn.com": "JioSaavn", "gaana.com": "Gaana",
 }

@@ -1,0 +1,400 @@
+{
+ "dash": [
+  {
+   "text": "<MPD mediaPresentationDuration=\"PT1M20.5S\"><Period>\n<AdaptationSet><Representation id=\"v2\" bandwidth=\"800000\" codecs=\"avc1.4d401f\" width=\"1280\" height=\"720\" frameRate=\"30\">\n<BaseURL>DASH_720.mp4?a=1&amp;b=2</BaseURL></Representation>\n<Representation id=\"v1\" bandwidth=\"400000\" width=\"640\" height=\"360\"><BaseURL>DASH_360.mp4</BaseURL></Representation></AdaptationSet>\n<AdaptationSet><Representation id=\"a1\" bandwidth=\"128000\" codecs=\"mp4a.40.2\"><BaseURL>DASH_AUDIO_128.mp4</BaseURL></Representation>\n<Representation id=\"bad\" bandwidth=\"1\"><BaseURL>http://plain.test/x.mp4</BaseURL></Representation></AdaptationSet>\n</Period></MPD>",
+   "address": "https://v.redd.it/abc/DASHPlaylist.mpd",
+   "seconds": 80.5,
+   "formats": [
+    {
+     "format_id": "v2",
+     "url": "https://v.redd.it/abc/DASH_720.mp4?a=1&b=2",
+     "protocol": "https",
+     "ext": "mp4",
+     "vcodec": "avc1.4d401f",
+     "acodec": "none",
+     "height": 720,
+     "width": 1280,
+     "fps": 30.0,
+     "tbr": 800.0,
+     "filesize_approx": 8050000.0
+    },
+    {
+     "format_id": "v1",
+     "url": "https://v.redd.it/abc/DASH_360.mp4",
+     "protocol": "https",
+     "ext": "mp4",
+     "vcodec": "avc1",
+     "acodec": "none",
+     "height": 360,
+     "width": 640,
+     "fps": null,
+     "tbr": 400.0,
+     "filesize_approx": 4025000.0
+    },
+    {
+     "format_id": "a1",
+     "url": "https://v.redd.it/abc/DASH_AUDIO_128.mp4",
+     "protocol": "https",
+     "ext": "m4a",
+     "vcodec": "none",
+     "acodec": "mp4a.40.2",
+     "tbr": 128.0,
+     "filesize_approx": 1288000.0
+    }
+   ]
+  },
+  {
+   "text": "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" mediaPresentationDuration=\"PT10S\"><BaseURL>v/</BaseURL>\n<Period><AdaptationSet mimeType=\"video/mp4\"><SegmentTemplate timescale=\"10\" initialization=\"$RepresentationID$/i.mp4\" media=\"$RepresentationID$/$Time$-$Bandwidth$.m4s\">\n<SegmentTimeline><S t=\"0\" d=\"40\" r=\"1\"/><S d=\"20\" r=\"-1\"/></SegmentTimeline></SegmentTemplate>\n<Representation id=\"hd\" bandwidth=\"800\" width=\"1920\" height=\"1080\" frameRate=\"30000/1001\"/></AdaptationSet>\n<AdaptationSet contentType=\"audio\" lang=\"en\"><Representation id=\"a\" bandwidth=\"64000\"><SegmentList><Initialization sourceURL=\"a0\"/>\n<SegmentURL media=\"a1\"/><SegmentURL media=\"a2\"/></SegmentList></Representation></AdaptationSet>\n<AdaptationSet contentType=\"text\"><Representation id=\"t\"><BaseURL>sub.vtt</BaseURL></Representation></AdaptationSet></Period></MPD>",
+   "address": "https://a.test/x/list.mpd",
+   "seconds": 10.0,
+   "formats": [
+    {
+     "format_id": "hd",
+     "url": "https://a.test/x/list.mpd",
+     "protocol": "http_dash_segments",
+     "fragments": [
+      {
+       "url": "https://a.test/x/v/hd/i.mp4"
+      },
+      {
+       "url": "https://a.test/x/v/hd/0-800.m4s"
+      },
+      {
+       "url": "https://a.test/x/v/hd/40-800.m4s"
+      },
+      {
+       "url": "https://a.test/x/v/hd/80-800.m4s"
+      }
+     ],
+     "ext": "mp4",
+     "vcodec": "avc1",
+     "acodec": "none",
+     "height": 1080,
+     "width": 1920,
+     "fps": 29.97002997002997,
+     "tbr": 0.8,
+     "filesize_approx": 1000.0
+    },
+    {
+     "format_id": "a",
+     "url": "https://a.test/x/list.mpd",
+     "protocol": "http_dash_segments",
+     "fragments": [
+      {
+       "url": "https://a.test/x/v/a0"
+      },
+      {
+       "url": "https://a.test/x/v/a1"
+      },
+      {
+       "url": "https://a.test/x/v/a2"
+      }
+     ],
+     "ext": "m4a",
+     "vcodec": "none",
+     "acodec": "mp4a",
+     "language": "en",
+     "tbr": 64.0,
+     "filesize_approx": 80000.0
+    }
+   ]
+  },
+  {
+   "text": "<MPD><Period><BaseURL>p1/</BaseURL><AdaptationSet><Representation id=\"v\" height=\"720\" width=\"1280\"><SegmentList>\n<SegmentURL media=\"1\"/><SegmentURL media=\"2\"/></SegmentList></Representation></AdaptationSet></Period><Period><BaseURL>p2/</BaseURL><AdaptationSet><Representation id=\"v\" height=\"720\" width=\"1280\"><SegmentList>\n<SegmentURL media=\"1\"/><SegmentURL media=\"2\"/></SegmentList></Representation></AdaptationSet></Period></MPD>",
+   "address": "https://a.test/list.mpd",
+   "seconds": 0.0,
+   "formats": [
+    {
+     "format_id": "v",
+     "url": "https://a.test/list.mpd",
+     "protocol": "http_dash_segments",
+     "fragments": [
+      {
+       "url": "https://a.test/p1/1"
+      },
+      {
+       "url": "https://a.test/p1/2"
+      },
+      {
+       "url": "https://a.test/p2/1"
+      },
+      {
+       "url": "https://a.test/p2/2"
+      }
+     ],
+     "ext": "mp4",
+     "vcodec": "avc1",
+     "acodec": "none",
+     "height": 720,
+     "width": 1280,
+     "fps": null
+    }
+   ]
+  },
+  {
+   "text": "<MPD><Period>",
+   "address": "https://a.test/list.mpd",
+   "seconds": 0.0,
+   "formats": []
+  },
+  {
+   "text": "<!DOCTYPE x [<!ENTITY a 'b'>]><MPD/>",
+   "address": "https://a.test/list.mpd",
+   "seconds": 0.0,
+   "formats": []
+  }
+ ],
+ "hls": [
+  {
+   "text": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=9000\nhttp://a.test/v.m3u8",
+   "address": "http://a.test/m.m3u8",
+   "seconds": 0,
+   "unsized": false,
+   "formats": []
+  },
+  {
+   "text": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=9000\nhttp://a.test/v.m3u8",
+   "address": "http://a.test/m.m3u8",
+   "seconds": 0,
+   "unsized": true,
+   "formats": [
+    {
+     "format_id": "hls-9",
+     "url": "http://a.test/v.m3u8",
+     "protocol": "m3u8_native",
+     "ext": "mp4",
+     "vcodec": "avc1",
+     "acodec": "mp4a",
+     "width": null,
+     "height": null,
+     "fps": null,
+     "tbr": 9.0
+    }
+   ]
+  },
+  {
+   "text": "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=9000\nhttp://a.test/v.m3u8",
+   "address": "https://a.test/m.m3u8",
+   "seconds": 0,
+   "unsized": true,
+   "formats": []
+  },
+  {
+   "text": "#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",LANGUAGE=\"en\",URI=\"../sub.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio-high\",NAME=\"English\",LANGUAGE=\"en\",URI=\"../a.m3u8?st=audio\"\n\n#EXT-X-STREAM-INF:BANDWIDTH=3063040,AVERAGE-BANDWIDTH=2400000,RESOLUTION=1280x720,CODECS=\"avc1.64001F,mp4a.40.2\",AUDIO=\"audio-high\"\n../v720.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,CODECS=\"avc1.64001F,mp4a.40.2\",AUDIO=\"audio-high\"\n../v360.m3u8",
+   "address": "https://b.test/x/y/m.m3u8",
+   "seconds": 60,
+   "unsized": false,
+   "formats": [
+    {
+     "format_id": "hls-audio-high",
+     "url": "https://b.test/x/a.m3u8?st=audio",
+     "protocol": "m3u8_native",
+     "ext": "mp4",
+     "vcodec": "none",
+     "acodec": "mp4a",
+     "language": "en"
+    },
+    {
+     "format_id": "hls-720p-2400",
+     "url": "https://b.test/x/v720.m3u8",
+     "protocol": "m3u8_native",
+     "ext": "mp4",
+     "vcodec": "avc1.64001F",
+     "acodec": "none",
+     "width": 1280,
+     "height": 720,
+     "fps": null,
+     "tbr": 2400.0,
+     "filesize_approx": 18000000.0
+    },
+    {
+     "format_id": "hls-360p-800",
+     "url": "https://b.test/x/v360.m3u8",
+     "protocol": "m3u8_native",
+     "ext": "mp4",
+     "vcodec": "avc1.64001F",
+     "acodec": "none",
+     "width": 640,
+     "height": 360,
+     "fps": null,
+     "tbr": 800.0,
+     "filesize_approx": 6000000.0
+    }
+   ]
+  }
+ ],
+ "protected": [
+  {
+   "key": "METHOD=NONE",
+   "locked": false
+  },
+  {
+   "key": "METHOD=AES-128,URI=\"k.bin\"",
+   "locked": false
+  },
+  {
+   "key": "METHOD=AES-128,URI=\"k\",KEYFORMAT=\"identity\"",
+   "locked": false
+  },
+  {
+   "key": "METHOD=SAMPLE-AES,URI=\"k\"",
+   "locked": true
+  },
+  {
+   "key": "METHOD=AES-128,URI=\"k\",KEYFORMAT=\"com.widevine\"",
+   "locked": true
+  }
+ ],
+ "joins": [
+  {
+   "address": "https://a.test/x/list.mpd?t=1",
+   "link": "",
+   "url": "https://a.test/x/list.mpd?t=1"
+  },
+  {
+   "address": "https://a.test/x/list.mpd?t=1",
+   "link": "v.mp4",
+   "url": "https://a.test/x/v.mp4"
+  },
+  {
+   "address": "https://a.test/x/list.mpd?t=1",
+   "link": "../v.mp4",
+   "url": "https://a.test/v.mp4"
+  },
+  {
+   "address": "https://a.test/x/list.mpd?t=1",
+   "link": "/v//w.mp4",
+   "url": "https://a.test/v//w.mp4"
+  },
+  {
+   "address": "https://a.test/x/list.mpd?t=1",
+   "link": "?t=2",
+   "url": "https://a.test/x/list.mpd?t=2"
+  },
+  {
+   "address": "https://a.test/x/list.mpd?t=1",
+   "link": "//b.test/v",
+   "url": "https://b.test/v"
+  },
+  {
+   "address": "https://a.test/x/list.mpd?t=1",
+   "link": "http://c.test/v",
+   "url": "http://c.test/v"
+  },
+  {
+   "address": "https://a.test/x/list.mpd?t=1",
+   "link": "./a/./b/..",
+   "url": "https://a.test/x/a/"
+  },
+  {
+   "address": "https://a.test/x/list.mpd?t=1",
+   "link": "../../../up",
+   "url": "https://a.test/up"
+  },
+  {
+   "address": "https://a.test/x/list.mpd?t=1",
+   "link": "data:x",
+   "url": "data:x"
+  },
+  {
+   "address": "http://a.test",
+   "link": "",
+   "url": "http://a.test"
+  },
+  {
+   "address": "http://a.test",
+   "link": "v.mp4",
+   "url": "http://a.test/v.mp4"
+  },
+  {
+   "address": "http://a.test",
+   "link": "../v.mp4",
+   "url": "http://a.test/v.mp4"
+  },
+  {
+   "address": "http://a.test",
+   "link": "/v//w.mp4",
+   "url": "http://a.test/v//w.mp4"
+  },
+  {
+   "address": "http://a.test",
+   "link": "?t=2",
+   "url": "http://a.test?t=2"
+  },
+  {
+   "address": "http://a.test",
+   "link": "//b.test/v",
+   "url": "http://b.test/v"
+  },
+  {
+   "address": "http://a.test",
+   "link": "http://c.test/v",
+   "url": "http://c.test/v"
+  },
+  {
+   "address": "http://a.test",
+   "link": "./a/./b/..",
+   "url": "http://a.test/a/"
+  },
+  {
+   "address": "http://a.test",
+   "link": "../../../up",
+   "url": "http://a.test/up"
+  },
+  {
+   "address": "http://a.test",
+   "link": "data:x",
+   "url": "data:x"
+  },
+  {
+   "address": "https://a.test/x/y/",
+   "link": "",
+   "url": "https://a.test/x/y/"
+  },
+  {
+   "address": "https://a.test/x/y/",
+   "link": "v.mp4",
+   "url": "https://a.test/x/y/v.mp4"
+  },
+  {
+   "address": "https://a.test/x/y/",
+   "link": "../v.mp4",
+   "url": "https://a.test/x/v.mp4"
+  },
+  {
+   "address": "https://a.test/x/y/",
+   "link": "/v//w.mp4",
+   "url": "https://a.test/v//w.mp4"
+  },
+  {
+   "address": "https://a.test/x/y/",
+   "link": "?t=2",
+   "url": "https://a.test/x/y/?t=2"
+  },
+  {
+   "address": "https://a.test/x/y/",
+   "link": "//b.test/v",
+   "url": "https://b.test/v"
+  },
+  {
+   "address": "https://a.test/x/y/",
+   "link": "http://c.test/v",
+   "url": "http://c.test/v"
+  },
+  {
+   "address": "https://a.test/x/y/",
+   "link": "./a/./b/..",
+   "url": "https://a.test/x/y/a/"
+  },
+  {
+   "address": "https://a.test/x/y/",
+   "link": "../../../up",
+   "url": "https://a.test/up"
+  },
+  {
+   "address": "https://a.test/x/y/",
+   "link": "data:x",
+   "url": "data:x"
+  }
+ ]
+}

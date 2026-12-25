@@ -30,7 +30,7 @@ class Category:
     key: str
     policy: Policy
     message: str
-    action: str = ""  # the button the UI offers: signin, update_tools, choose_folder, repair_tools
+    action: str = ""  # the button the UI offers: signin, update_tools, choose_folder, repair_tools, open_browser
     final_message: str = ""
 
     @property
@@ -75,10 +75,10 @@ CATEGORIES = {category.key: category for category in (
     Category("format", Policy.SKIP, "This isn't offered in the quality or type you chose. Pick another and try again."),
     # The site gave nothing at all to download (not a choice the user made).
     Category("no_formats", Policy.SKIP, "The site offered nothing to download here. It may be protected or blocked "
-             "in your country."),
+             "in your country.", "open_browser"),
     Category("empty_tab", Policy.SKIP, "This channel has nothing in that tab."),
     Category("unsupported", Policy.STOP, "The app can't download from this link. Check that it opens a video, song, "
-             "or playlist."),
+             "or playlist.", "open_browser"),
     Category("extractor_broken", Policy.UPDATE, "The site changed and the app couldn't read it. Update the download "
              "tools, then try again.", "update_tools"),
     Category("disk_full", Policy.PAUSE_QUEUE, "The drive is full. Free up some space or choose another folder.",
@@ -106,9 +106,14 @@ CATEGORIES = {category.key: category for category in (
     Category("bad_video", Policy.STOP, "The video file couldn't be read. It may be damaged or open in another program."),
     Category("extract_failed", Policy.STOP, "The audio couldn't be extracted. Try again; if it fails again, the video "
              "file may be damaged."),
+    # A video found on the Browser page: its addresses work for a while, and only for that visit.
+    Category("page_expired", Policy.STOP, "The video's link has expired. Open its page again to continue.",
+             "open_browser"),
     # A video's download server that stopped answering (see JobExecutor's stall check).
     Category("stalled", Policy.RETRY, "The download server didn't answer; trying again soon.",
              final_message="The download server didn't answer. Try again later."),
+    Category("dns", Policy.RETRY, "The DNS server didn't answer; trying again.",
+             final_message="The DNS server chosen in Preferences > Network didn't answer. Test it, or choose another."),
     Category("network", Policy.RETRY, "The connection dropped; trying again.",
              final_message="The connection kept dropping. Check your internet connection and try again."),
     Category("unknown", Policy.RETRY, "Something went wrong; trying again.", "update_tools",
@@ -144,6 +149,7 @@ _RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple((key, re.compile(pattern
     ("format", r"requested format is not available"),
     ("no_formats", r"no video formats found|no formats? (?:found|available)"),
     ("unsupported", r"unsupported url|is not a valid url|no suitable (?:extractor|infoextractor)"),
+    ("dns", r"tunnel connection failed: 597|connect tunnel failed, response 597|HTTP Error 597|DNS server failed"),
     ("rate_limited", r"HTTP Error 429|too many requests|rate.?limit"),
     ("disk_full", r"no space left|not enough space|disk full|WinError 112|errno 28"),
     ("access_denied", r"WinError 5\b|errno 13|permission denied|access is denied"),

@@ -77,7 +77,8 @@ Rectangle {
     }
     readonly property string _fixText: job.action === "signin" ? "Sign in"
         : job.action === "update_tools" || job.action === "repair_tools" ? "Update tools"
-        : job.action === "choose_folder" ? "Choose folder" : ""
+        : job.action === "choose_folder" ? "Choose folder"
+        : job.action === "open_browser" ? "Open in Browser" : ""
 
     implicitHeight: Math.max(Theme.rowJob, texts.implicitHeight + 2 * Theme.spaceSm)
     color: "transparent"
@@ -202,7 +203,8 @@ Rectangle {
         AppButton {
             visible: job._fixText.length > 0 && (job.jobState === "failed" || job.jobState === "needs_auth" || job.jobState === "paused")
             text: job._fixText
-            iconName: job.action === "signin" ? "key" : job.action === "choose_folder" ? "folder" : "repair"
+            iconName: job.action === "signin" ? "key" : job.action === "choose_folder" ? "folder"
+                : job.action === "open_browser" ? "globe" : "repair"
             onClicked: job.fixRequested(job.jobId, job.action)
         }
         AppButton {

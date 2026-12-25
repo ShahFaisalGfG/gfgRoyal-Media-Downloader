@@ -19,7 +19,8 @@ Item {
     id: page
 
     signal openPreferences()
-    signal openSignIns()
+    signal signInRequested(string siteKey)
+    signal openBrowser(string url)
 
     property bool optionsOpen: false
     // Download options show (or the link is being read).
@@ -239,32 +240,10 @@ Item {
             onChooseLocations: page.openPreferences()
         }
 
-        WarningNotice {
+        LinkNotice {
             Layout.fillWidth: true
-            visible: analyzeController.error.length > 0
-            iconName: "error"
-            text: analyzeController.error
-            AppButton {
-                visible: analyzeController.errorAction === "signin"
-                compact: true
-                text: "Sign in"
-                iconName: "key"
-                onClicked: page.openSignIns()
-            }
-            AppButton {
-                visible: analyzeController.errorAction === "repair_tools" || analyzeController.errorAction === "update_tools"
-                compact: true
-                text: "Update tools"
-                iconName: "repair"
-                onClicked: toolsController.updateAll()
-            }
-            AppButton {
-                kind: "ghost"
-                compact: true
-                iconName: "close"
-                toolTipText: "Dismiss"
-                onClicked: analyzeController.clear()
-            }
+            onSignInRequested: function (siteKey) { page.signInRequested(siteKey) }
+            onBrowserRequested: function (url) { page.openBrowser(url) }
         }
 
         SearchResults {
@@ -281,6 +260,7 @@ Item {
             kind: page.kind
             onClosed: page.optionsOpen = false
             onQueued: linkField.clear()
+            onBrowserRequested: function (url) { page.openBrowser(url) }
         }
 
         SelectionBar {
@@ -423,7 +403,9 @@ Item {
                             if (files.length > 0) playerController.playFrom(files[0], files)
                         }
                         onFixRequested: function (jobId, action) {
-                            if (action === "signin") page.openSignIns()
+                            if (action === "signin") page.signInRequested(queueController.siteOf(jobId))
+                            else if (action === "open_browser")
+                                page.openBrowser(queueController.model.get(jobRow.index).url)
                             else if (action === "choose_folder") {
                                 folderDialog.jobId = jobId
                                 folderDialog.kind = jobRow.kind

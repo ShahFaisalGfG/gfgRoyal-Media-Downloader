@@ -6,11 +6,11 @@ from pathlib import Path
 import pytest
 
 from gfgmd.controllers.signins_ctrl import SignInsController
-from gfgmd.core.auth import Cookie, format_netscape
+from gfgmd.core.auth import Cookie, WebSession, format_netscape
 from gfgmd.core.tools import ToolSet
 from gfgmd.services.browser_signin import Browser
 from gfgmd.services.context import AppContext
-from gfgmd.utils.settings import get_default_settings, save_settings
+from gfgmd.utils.settings import get_default_settings, load_settings, save_settings
 
 FUTURE = int(time.time()) + 86400 * 30
 BOTH = [Browser("chrome", "Google Chrome", "chrome.exe"), Browser("edge", "Microsoft Edge", "msedge.exe")]
@@ -55,6 +55,49 @@ def test_a_file_without_the_sites_sign_in_says_how_to_fix_it(signins, tmp_path):
     assert "no YouTube sign-in" in notices[-1] and "cookie" not in notices[-1].lower()
 
 
+def vimeo(value: str, other: str = "1") -> list[Cookie]:
+    return [Cookie(".vimeo.com", "/", "vimeo", value, expires=FUTURE), Cookie(".vimeo.com", "/", "place", other, expires=FUTURE)]
+
+
+def test_the_browsers_sign_in_is_used_renewed_and_followed(signins, qapp):
+    controller, notices = signins
+    site, store, vault = controller.site("vimeo"), controller._context.store, controller._context.vault
+    assert controller.web_session(site, []) is WebSession.NONE
+    assert controller.web_session(site, vimeo("a")) is WebSession.NEW
+    assert not controller.use_web_session(site, vimeo("a")[1:])
+    assert controller.use_web_session(site, vimeo("a")) and notices == ["Signed in to Vimeo."]
+    account = store.account_for_site("vimeo")
+    assert account["method"] == "app" and controller.web_session(site, vimeo("a", "2")) is WebSession.SAME
+    # A download changed one cookie in the meantime, and the Browser another: both changes stay.
+    vault.update(account["id"], [], [Cookie(".vimeo.com", "/", "from_run", "x", expires=FUTURE)])
+    controller.follow_web_session(site, vimeo("a", "2"))
+    assert wait_for(qapp, lambda: {c.name: c.value for c in vault.load(account["id"])}
+                    == {"vimeo": "a", "place": "2", "from_run": "x"})
+    assert controller.web_session(site, vimeo("b")) is WebSession.CHANGED
+    assert controller.use_web_session(site, vimeo("b")) and len(notices) == 1, "a renewal is quiet"
+
+
+def test_the_browsers_sign_in_leaves_another_browsers_alone_while_it_works(signins):
+    controller, _notices = signins
+    controller.receive_cookies("vimeo", vimeo("from the extension"))
+    site = controller.site("vimeo")
+    assert controller.web_session(site, vimeo("mine")) is WebSession.SAME
+    controller.follow_web_session(site, vimeo("mine"))
+    account = controller._context.store.account_for_site("vimeo")
+    assert controller._context.vault.load(account["id"])[0].value == "from the extension"
+    controller._context.store.update_account(account["id"], status="expired")
+    assert controller.web_session(site, vimeo("mine")) is WebSession.NEW
+
+
+def test_a_sign_in_left_to_the_browser_is_remembered_until_it_is_used(signins):
+    controller, _notices = signins
+    site = controller.site("vimeo")
+    controller.keep_apart(site)
+    assert controller.kept_apart(site) and load_settings()["browser"]["sign_ins_kept_apart"] == ["vimeo"]
+    controller.use_web_session(site, vimeo("a"))
+    assert not controller.kept_apart(site)
+
+
 def test_an_unusable_site_address_gets_an_example(signins):
     controller, notices = signins
     assert controller.addSite("not a site at all") == ""
@@ -78,7 +121,7 @@ def test_a_window_that_saved_no_sign_in_points_to_chrome_and_logs_the_cookie_nam
     controller._browsers = BOTH
     anonymous = [Cookie(".youtube.com", "/", "PREF", "secret-pref", expires=FUTURE),
                  Cookie(".example.com", "/", "other", "x", expires=FUTURE)]
-    controller._browser_done(controller._site("youtube"), controller._browsers[1], anonymous, closed=False)
+    controller._browser_done(controller.site("youtube"), controller._browsers[1], anonymous, closed=False)
     assert notices == ["The app found no YouTube sign-in. Click Sign in, sign in to the site, then click Done. "
                        "If it keeps failing, choose Google Chrome under Other ways to sign in."]
     assert logged == ["The Microsoft Edge window saved no YouTube sign-in: 2 cookies, 1 for the site (PREF); "
@@ -90,7 +133,7 @@ def test_a_failed_chrome_sign_in_has_no_hint_to_use_chrome(signins, monkeypatch)
     controller, notices = signins
     monkeypatch.setattr("gfgmd.controllers.signins_ctrl.write_log", lambda message, level="general": True)
     controller._browsers = BOTH
-    controller._browser_done(controller._site("youtube"), controller._browsers[0], [])
+    controller._browser_done(controller.site("youtube"), controller._browsers[0], [])
     assert notices == ["The app found no YouTube sign-in. Click Sign in, sign in to the site, then click Done."]
 
 

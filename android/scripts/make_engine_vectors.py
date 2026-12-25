@@ -12,15 +12,19 @@ root with the desktop's virtual environment whenever gfgmd/core changes:
 
 from __future__ import annotations
 
+import inspect
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
-from typing import cast
+from types import ModuleType
+from typing import Any, cast
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from gfgmd.core import analyze, command, errors, naming, options, progress, sources  # noqa: E402
+from gfgmd.core import (analyze, command, errors, naming, options, page_media, progress, sources,  # noqa: E402
+                        speed_dial, stream_lists)
 from gfgmd.core.tools import ToolSet  # noqa: E402
 
 OUT = ROOT / "android" / "app" / "src" / "test" / "resources" / "vectors"
@@ -75,6 +79,8 @@ def command_vectors() -> list[dict]:
         ("date title", youtube_list, {"filename_style": "date-title", "ignore_archive": True}, {}),
         ("many links", "https://www.youtube.com/@c/videos", {}, {"urls": [f"https://www.youtube.com/watch?v=v{i:010d}" for i in range(60)]}),
         ("few links", "https://www.youtube.com/@c/videos", {}, {"urls": [f"https://www.youtube.com/watch?v=v{i:010d}" for i in range(3)]}),
+        ("streams in pieces", video, {}, {"pieces": True}),
+        ("streams in pieces, best codec", video, {"codec_profile": "best"}, {"pieces": True}),
     ]
     vectors = []
     for name, url, changes, extra in cases:
@@ -82,10 +88,11 @@ def command_vectors() -> list[dict]:
         auth = command.Auth(cookies_file=extra["cookies"]) if "cookies" in extra else None
         built = command.download_command(url, sources.source_from_url(url), chosen, TOOLS, PATHS, auth,
                                          skip_ids=extra.get("skip", ()), urls=extra.get("urls", ()),
-                                         folder=extra.get("folder", ""), marker=MARKER)
+                                         folder=extra.get("folder", ""), marker=MARKER, pieces=extra.get("pieces", False))
         vectors.append({"name": name, "url": url, "options": chosen.to_dict(), "cookies": extra.get("cookies", ""),
                         "skip": list(extra.get("skip", [])), "urls": list(extra.get("urls", [])),
-                        "folder": extra.get("folder", ""), "command": built[_base_size():]})
+                        "folder": extra.get("folder", ""), "pieces": extra.get("pieces", False),
+                        "command": built[_base_size():]})
     return vectors
 
 
@@ -163,6 +170,12 @@ def progress_vectors() -> list[dict]:
                   "fragment_index": 2, "fragment_count": 10},
             "i": {"id": "aaaaaaaaaaa", "format_id": fmt, "vcodec": vcodec, "acodec": acodec}})
 
+    def piece(megabytes, index, fmt, status="downloading"):
+        done = int(megabytes * 1_000_000)
+        size = {"total_bytes": done} if status == "finished" else {"total_bytes_estimate": done * 3}
+        return "@@gfgr:dl " + json.dumps({"p": {"status": status, "downloaded_bytes": done, "fragment_index": index,
+                                                "fragment_count": 100, **size}, "i": {"id": "v", "format_id": fmt}})
+
     scenarios = {
         "two parts": [
             ("out", '@@gfgr:item {"id":"aaaaaaaaaaa","title":"Clip","live_status":"not_live"}'),
@@ -182,6 +195,39 @@ def progress_vectors() -> list[dict]:
                       "fragment_index": index, "fragment_count": 9},
                 "i": {"id": "v", "format_id": "616", "vcodec": "vp09", "acodec": "none"}}))
               for done, index in ((2000, 2), (4000, 4), (8000, 8))],
+        ],
+        "size from the bitrate": [
+            ("out", '@@gfgr:item {"id":"v","title":"Film"}'),
+            ("out", '@@gfgr:parts [{"format_id":"401","filesize_approx":1000000},{"format_id":"251","filesize":200000}]'),
+            *[("out", "@@gfgr:dl " + json.dumps({
+                "p": {"status": "downloading", "downloaded_bytes": done, "total_bytes_estimate": estimate,
+                      "fragment_index": index, "fragment_count": 40},
+                "i": {"id": "v", "format_id": "401"}}))
+              for done, estimate, index in ((100000, 1050000, 2), (200000, 2900000, 3))],
+            ("out", dl(500000, 1100000, "401", "avc1", "none")),
+        ],
+        "one stream, sized on the video": [
+            ("out", '@@gfgr:item {"id":"v","title":"Film","duration":600,"format_id":"hls","tbr":2400}'),
+            ("out", "@@gfgr:parts NA"),
+            *[("out", piece(done, index, "hls")) for done, index in ((2, 0), (47, 25), (130, 72), (158, 87))],
+            ("out", piece(179, 100, "hls", "finished")),
+            ("out", '@@gfgr:file {"id":"v","filepath":"/data/root/x.mp4"}'),
+        ],
+        "highest bitrate": [
+            ("out", '@@gfgr:item {"id":"v","title":"Film","duration":600,"format_id":"hls","tbr":4800}'),
+            *[("out", piece((index + 4) * 1.8, index, "hls")) for index in (5, 15, 25, 40, 60, 90)],
+        ],
+        "two streams from their bitrates": [
+            ("out", '@@gfgr:item {"id":"v","title":"Film","duration":600,"format_id":"v+a","tbr":2600}'),
+            ("out", '@@gfgr:parts [{"format_id":"v","tbr":2400},{"format_id":"a","filesize_approx":0,"tbr":160}]'),
+            ("out", piece(90, 46, "v")),
+            ("out", piece(165, 100, "v", "finished")),
+            ("out", piece(6, 50, "a")),
+            ("out", piece(12.5, 100, "a", "finished")),
+        ],
+        "part of a video": [
+            ("out", '@@gfgr:item {"id":"v","title":"Film","duration":60,"format_id":"18","filesize":900000000,"section_end":60}'),
+            ("out", piece(5, 20, "18")),
         ],
         "fragments only": [
             ("out", '@@gfgr:dl {"p":{"status":"downloading","downloaded_bytes":10,"fragment_index":3,'
@@ -253,6 +299,7 @@ def progress_vectors() -> list[dict]:
                         "errors": [{"text": event.text, "id": event.data.get("id", "")} for event in tracker.errors],
                         "warnings": [event.text for event in tracker.warnings],
                         "archived_ids": tracker.archived_ids, "partials": sorted(tracker.partials),
+                        "received": tracker.received,
                         "updates": [[kind, list(value)] for kind, value in tracker.take_updates()]})
     return vectors
 
@@ -301,6 +348,19 @@ def analyze_vectors() -> list[dict]:
             {"format_id": "251-1", "acodec": "opus", "vcodec": "none", "language": "es", "format_note": "Spanish, medium"},
             {"format_id": "251-0", "acodec": "opus", "vcodec": "none", "language": "en",
              "format_note": "English original (default), medium", "language_preference": 10}]}, {"kind": "audio"}),
+        ({"id": "c", "title": "Codecs", "formats": [
+            {"format_id": "270", "vcodec": "avc1", "acodec": "none", "height": 1080, "protocol": "m3u8_native", "filesize_approx": 9000},
+            {"format_id": "137", "vcodec": "avc1", "acodec": "none", "height": 1080, "protocol": "https", "filesize": 4000},
+            {"format_id": "399", "vcodec": "av01", "acodec": "none", "height": 1080, "protocol": "https", "filesize": 3000},
+            {"format_id": "140-drc", "vcodec": "none", "acodec": "mp4a", "protocol": "https", "filesize": 800},
+            {"format_id": "140", "vcodec": "none", "acodec": "mp4a", "protocol": "https", "filesize": 500}]},
+         {"codec_profile": "best"}),
+        ({"id": "mixed", "title": "Mixed formats", "formats": [
+            {"format_id": "hd", "width": 1920, "height": 1080, "vcodec": "avc1", "acodec": "mp4a",
+             "protocol": "m3u8_native", "filesize_approx": 7000},
+            {"format_id": "sd-video", "width": 854, "height": 480, "vcodec": "avc1", "acodec": "none",
+             "protocol": "https", "filesize": 1000},
+            {"format_id": "audio", "vcodec": "none", "acodec": "mp4a", "protocol": "https", "filesize": 500}]}, {}),
     ]
     vectors = []
     for info, changes in infos:
@@ -314,6 +374,63 @@ def analyze_vectors() -> list[dict]:
     return [{"parse": vectors, "items_spec": specs}]
 
 
+def recorded(module: ModuleType, name: str) -> list[tuple[tuple[Any, ...], dict[str, Any], Any]]:
+    """Every call of `name` that a desktop test module's tests without fixtures make: its arguments and result."""
+    calls: list[tuple[tuple[Any, ...], dict[str, Any], Any]] = []
+    run: Callable[..., Any] = getattr(module, name)
+
+    def noted(*args: Any, **named: Any) -> Any:
+        result = run(*args, **named)
+        calls.append((args, named, result))
+        return result
+
+    setattr(module, name, noted)
+    try:
+        for test in [value for key, value in vars(module).items() if key.startswith("test_")]:
+            if not inspect.signature(test).parameters:
+                test()
+    finally:
+        setattr(module, name, run)
+    return calls
+
+
+def stream_vectors() -> dict:
+    from tests.core import test_page_media, test_public_pages
+    dash = [{"text": args[0], "address": args[1], "seconds": stream_lists.mpd_seconds(args[0]), "formats": formats}
+            for args, _named, formats in recorded(test_public_pages, "mpd_formats")]
+    hls = [{"text": args[0], "address": args[1], "seconds": args[2], "unsized": named.get("unsized", False), "formats": formats}
+           for args, named, formats in recorded(test_public_pages, "hls_formats")]
+    joins = [(address, link) for address in ("https://a.test/x/list.mpd?t=1", "http://a.test", "https://a.test/x/y/")
+             for link in ("", "v.mp4", "../v.mp4", "/v//w.mp4", "?t=2", "//b.test/v", "http://c.test/v", "./a/./b/..", "../../../up", "data:x")]
+    protected = [{"key": key, "locked": locked} for key, locked in params(test_page_media, "test_a_plain_key_is_no_copy_protection")]
+    return {"dash": dash, "hls": hls, "protected": protected,
+            "joins": [{"address": address, "link": link, "url": stream_lists.urljoin(address, link)} for address, link in joins]}
+
+
+def page_vectors() -> dict:
+    from tests.core import test_page_media, test_sources, test_speed_dial
+    kinds = [{"address": address, "type": kind, "kind": found[0], "extension": found[1]}
+             for address, kind, found in params(test_page_media, "test_lists_and_files_are_told_from_pieces_and_pages")]
+    pages = []
+    for (page, requests, fetch), _named, found in recorded(test_page_media, "read_page"):
+        videos = [{"info": video.info, "kind": video.kind, "duration": video.duration, "height": video.height,
+                   "size": video.size, "playing": video.playing, "address": video.address, "parts": sorted(video.parts)}
+                  for video in found.videos]
+        for video in videos if page.private else ():
+            video["info"] = {**video["info"], "id": ""}  # made up anew each time
+        pages.append({
+            "page": {**page.__dict__, "players": [player.__dict__ for player in page.players],
+                     "cookies": [cookie.__dict__ for cookie in page.cookies]},
+            "requests": [request.__dict__ for request in requests], "texts": fetch.texts, "sizes": fetch.sizes,
+            "videos": videos, "protected": found.protected, "live": found.live,
+            "clear": found.videos.index(found.clear) if found.clear is not None else -1})
+    typed = [{"typed": text, "address": address} for text, address in params(test_sources, "test_what_the_address_bar_opens")]
+    return {"kinds": kinds, "pages": pages, "typed": typed, "script": page_media.PLAYERS_SCRIPT,
+            "startPages": [list(page) for page in speed_dial.START_PAGES],
+            "icons": [{"html": html, "page": page, "links": links}
+                      for html, page, links in params(test_speed_dial, "test_a_sites_icons_come_best_first")]}
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     files = {
@@ -325,6 +442,8 @@ def main() -> None:
         "progress.json": progress_vectors(),
         "naming.json": naming_vectors(),
         "analyze.json": analyze_vectors()[0],
+        "streams.json": stream_vectors(),
+        "pages.json": page_vectors(),
     }
     for name, data in files.items():
         # LF line endings on every system, as the repository keeps them.

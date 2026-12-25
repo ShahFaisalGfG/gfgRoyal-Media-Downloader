@@ -35,7 +35,7 @@ import java.util.zip.ZipInputStream
  * Starting Python and loading yt-dlp still takes seconds, so while the app is on screen ([keepWarm]) one
  * copy waits already loaded (assets/ytdlp-warm.py) and the next run is handed to it.
  */
-class YtDlp(private val context: Context, private val solver: JsSolver) {
+class YtDlp(private val context: Context, private val solver: JsSolver, private val proxy: () -> String) {
     private val prepared = Mutex()
     // Python reads yt-dlp's files as it runs, so they are never swapped under a running copy: each run
     // holds one permit until it exits, and a swap ([replacing]) takes them all.
@@ -79,7 +79,7 @@ class YtDlp(private val context: Context, private val solver: JsSolver) {
             if (missing.isNotEmpty()) throw ToolsMissing("Missing download tools: ${missing.joinToString { it.name }}")
             withContext(Dispatchers.IO) {
                 unpack() // no run has started yet, so old copies can go
-                installPlugin()
+                installPlugins()
                 installWarmScript()
             }
             ready = true
@@ -88,19 +88,34 @@ class YtDlp(private val context: Context, private val solver: JsSolver) {
     }
 
     /**
-     * Start yt-dlp with [args] (a command from core/Command.kt, without the program). Each output line
-     * goes to [onLine] with its stream ("out" or "err"), from one thread at a time, in arrival order.
+     * Start yt-dlp with [command] (from core/Command.kt, without the program), and give it [input]
+     * where it reads its input. It goes through the app's [proxy] when a DNS server is chosen. Each output line goes to [onLine] with its stream ("out" or "err"), from one
+     * thread at a time, in arrival order.
      */
-    fun start(args: List<String>, onLine: (stream: String, line: String) -> Unit): YtDlpProcess {
+    fun start(command: List<String>, input: String = "", onLine: (stream: String, line: String) -> Unit): YtDlpProcess {
         check(ready) { "yt-dlp isn't prepared" }
+        val args = proxy().let { if (it.isEmpty()) command else listOf("--proxy", it) + command }
         inUse.acquireUninterruptibly()
-        handToWarm(args)?.let { return YtDlpProcess(it, onLine, inUse::release) }
-        return try {
-            launch(listOf(File(nativeDir, PYTHON).path, (program ?: ytdlpFile).path) + args, onLine, onExit = inUse::release)
+        handToWarm(args, input)?.let { return YtDlpProcess(it, onLine, inUse::release) }
+        val process = try {
+            spawn(listOf(File(nativeDir, PYTHON).path, (program ?: ytdlpFile).path) + args)
         } catch (error: ToolsMissing) {
             inUse.release()
             throw error
         }
+        if (input.isNotEmpty()) feed(process, input)
+        return YtDlpProcess(process, onLine, inUse::release)
+    }
+
+    /** Write [input] to [process] from a thread of its own: it can be longer than the pipe to a process that is still loading. */
+    private fun feed(process: Process, input: String) {
+        Thread({
+            try {
+                process.outputStream.use { it.write(input.toByteArray()) }
+            } catch (error: IOException) {
+                Log.i(TAG, "yt-dlp ended before it had read its input")
+            }
+        }, "yt-dlp-in").apply { isDaemon = true; start() }
     }
 
     /**
@@ -154,13 +169,17 @@ class YtDlp(private val context: Context, private val solver: JsSolver) {
         warm = null
     }
 
-    /** Give [args] to the waiting copy, which becomes that run, and start another; null when there is none to take. */
-    private fun handToWarm(args: List<String>): Process? {
+    /** Give [args] and [input] to the waiting copy, which becomes that run, and start another; null when there is none to take. */
+    private fun handToWarm(args: List<String>, input: String): Process? {
         val process = synchronized(warmLock) { warm.also { warm = null } } ?: return null
         warmUp(REWARM_MILLIS) // once the run it became has had the processor to itself for a while
         return try {
             if (!process.isAlive) return null
-            process.outputStream.use { it.write((JsonArray(args.map(::JsonPrimitive)).toString() + "\n").toByteArray()) }
+            process.outputStream.run {
+                write((JsonArray(args.map(::JsonPrimitive)).toString() + "\n").toByteArray())
+                if (input.isEmpty()) close() else flush()
+            }
+            if (input.isNotEmpty()) feed(process, input)
             process
         } catch (error: IOException) {
             process.destroy()
@@ -198,7 +217,7 @@ class YtDlp(private val context: Context, private val solver: JsSolver) {
      */
     suspend fun run(args: List<String>, onLine: (stream: String, line: String) -> Unit): Int = withContext(Dispatchers.IO) {
         prepare()
-        val process = start(args, onLine)
+        val process = start(args, onLine = onLine)
         try {
             while (process.alive) {
                 if (!isActive) process.stop(graceMillis = 500)
@@ -257,15 +276,18 @@ class YtDlp(private val context: Context, private val solver: JsSolver) {
     }
 
     /**
-     * Copy the app's yt-dlp plugin (its V8 challenge solver) into the folder --plugin-dirs names, laid out
-     * as yt-dlp looks for plugins: <folder>/<package>/yt_dlp_plugins/extractor/<module>.py.
+     * Copy the app's yt-dlp plugins (its V8 challenge solver, and the step that picks YouTube's video
+     * server) into the folder --plugin-dirs names, laid out as yt-dlp looks for plugins:
+     * <folder>/<package>/yt_dlp_plugins/<kind>/<module>.py.
      */
-    private fun installPlugin() {
+    private fun installPlugins() {
         try {
-            val target = File(pluginRoot, "gfgmd/yt_dlp_plugins/extractor/$PLUGIN").apply { parentFile?.mkdirs() }
-            context.assets.open("ytdlp-plugin/$PLUGIN").use { input -> target.outputStream().use { input.copyTo(it) } }
+            for ((kind, module) in PLUGINS) {
+                val target = File(pluginRoot, "gfgmd/yt_dlp_plugins/$kind/$module").apply { parentFile?.mkdirs() }
+                context.assets.open("ytdlp-plugin/$module").use { input -> target.outputStream().use { input.copyTo(it) } }
+            }
         } catch (error: IOException) {
-            Log.w(TAG, "the V8 solver plugin couldn't be installed; QuickJS solves challenges", error)
+            Log.w(TAG, "the yt-dlp plugins couldn't be installed; downloads run without them", error)
             pluginRoot.deleteRecursively()
         }
     }
@@ -332,7 +354,7 @@ class YtDlp(private val context: Context, private val solver: JsSolver) {
         // More yt-dlp runs than this at once (downloads, link reads, version checks) wait for one to end.
         private const val MAX_RUNS = 64
         private const val COMPLETE = ".complete"
-        private const val PLUGIN = "gfgmd_v8.py"
+        private val PLUGINS = mapOf("extractor" to "gfgmd_v8.py", "postprocessor" to "gfgmd_streams.py")
         private const val WARM_SCRIPT = "ytdlp-warm.py"
         private const val REWARM_MILLIS = 5_000L
         private const val TAG = "YtDlp"

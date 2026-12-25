@@ -61,6 +61,9 @@ _NOT_THE_SHORTCUT = frozenset({"disk_full", "access_denied", "folder_missing", "
 _NO_ANSWER = "[download] Got error"
 # Failures of a stream's server that other streams of the same video, from other servers, can get past.
 _OTHER_STREAMS_MAY_WORK = frozenset({"refused", "stalled", "network"})
+# What a server says to addresses from the Browser page once they have run out.
+_PAGE_EXPIRED = frozenset({"refused", "removed", "auth_required", "cookies_stale", "bot_check", "limited_or_private",
+                           "private", "private_signin"})
 # After this many stalled videos in one run, each further one waits before the list goes on: every
 # restart reads the whole playlist again, and a site may count those requests.
 MAX_SET_ASIDE = 5
@@ -91,6 +94,9 @@ class JobSpec:
     # Links downloaded in place of `url` (a subscription's new uploads), and a folder named outright.
     urls: tuple[str, ...] = ()
     folder: str = ""
+    # A video found on the Browser page: only the details read there download it, never the link, which
+    # yt-dlp reads as another video or a smaller one.
+    from_page: bool = False
 
     def __post_init__(self) -> None:
         # A mix has no end: only its first videos download, unless some were picked.
@@ -393,9 +399,12 @@ class JobExecutor:
             encoder = self._video_encoder(tools)
             shortcut = shortcuts.pop(0) if shortcuts else ""
             try:
-                details = self._write_details() if shortcut == "details" else ""
+                details = self._known_details() if shortcut == "details" or spec.from_page else b""
             except AnalyzeError as error:
                 result.state, result.failure = "failed", error.failure
+                return result
+            if spec.from_page and not details:
+                result.state, result.failure = "failed", Failure(CATEGORIES["page_expired"], "No details left")
                 return result
             if shortcut == "details" and not details:
                 shortcut = shortcuts.pop(0) if shortcuts else ""
@@ -405,17 +414,14 @@ class JobExecutor:
             self._unanswered.clear()
             command = download_command(spec.url, spec.source, options, tools, spec.paths, spec.auth,
                                        deferred + list(controls.held) + skip_ids, urls=urls, folder=spec.folder,
-                                       marker=self._marker, video_encoder=encoder, details=details,
+                                       marker=self._marker, video_encoder=encoder, details=bool(details),
                                        quick=shortcut == "quick", pieces=self._pieces)
             stalled: list[str] = []
             try:
-                code, stopped = self._run_attempt(command, stalled)
+                code, stopped = self._run_attempt(command, stalled, details)
             except OSError as error:
                 result.state, result.failure = "failed", Failure(CATEGORIES["tools"], f"yt-dlp didn't start: {error}")
                 return result
-            finally:
-                if details:
-                    spec.paths.details.unlink(missing_ok=True)
             self._finalize(result)
             self._count_archived(result, saved_before)
             if self._stop.is_set():
@@ -430,6 +436,9 @@ class JobExecutor:
             signed_in, single = spec.auth is not None, not spec.source.is_collection
             failures = [classify(event.text, self._video_id(str(event.data.get("id", ""))), signed_in, single)
                         for event in self._tracker.errors if not _harmless(event.text)]
+            if spec.from_page:
+                failures = [replace(failure, category=CATEGORIES["page_expired"])
+                            if failure.category.key in _PAGE_EXPIRED else failure for failure in failures]
             usual_next = bool(shortcut) and code != 0 and (bool(stalled) or not stopped) \
                 and not any(failure.category.key in _NOT_THE_SHORTCUT for failure in failures)
             self._release_errors(usual_next)
@@ -549,21 +558,16 @@ class JobExecutor:
         """Faster ways to start than yt-dlp reading the link, in the order they are tried: from details
         known already, then as the YouTube client that needs no JavaScript challenge."""
         spec = self._spec
-        if spec.urls:
+        if spec.urls or spec.from_page:
             return []
         quick = quick_read(spec.source, spec.options, spec.auth is not None)
         return (["details"] if self._details is not None else []) + (["quick"] if quick else [])
 
-    def _write_details(self) -> str:
-        """Write the link's details for yt-dlp to download from; "" when there are none it can use.
+    def _known_details(self) -> bytes:
+        """The link's details for yt-dlp to download from; empty when there are none it can use.
         Raises AnalyzeError when the link can't be downloaded at all."""
         info = self._details() if self._details is not None else None
-        if info is None or not can_start(info, self._spec.options):
-            return ""
-        path = self._spec.paths.details
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(info), encoding="utf-8")
-        return str(path)
+        return json.dumps(info).encode() if info is not None and can_start(info, self._spec.options) else b""
 
     def _release_errors(self, retrying: bool) -> None:
         """Report the errors a shortcut met: as warnings when the usual way comes next, else as they are."""
@@ -698,8 +702,9 @@ class JobExecutor:
         label = _FORMAT_LABELS.get(options.audio_format, "") if options.kind == "audio" else ""
         return ProgressTracker(convert_label=label, marker=self._marker)
 
-    def _run_attempt(self, command: list[str], stalled: list[str]) -> tuple[int, bool]:
-        """Run yt-dlp once, stopping it when the job stops or its current video stalls (noted in `stalled`)."""
+    def _run_attempt(self, command: list[str], stalled: list[str], details: bytes = b"") -> tuple[int, bool]:
+        """Run yt-dlp once, stopping it when the job stops or its current video stalls (noted in `stalled`);
+        it reads `details` from its input."""
         attempt_stop = threading.Event()
         with self._plan_lock:  # a restart asked as this run starts stops it at once (see replan)
             self._attempt_stop = attempt_stop
@@ -725,7 +730,7 @@ class JobExecutor:
         watcher = threading.Thread(target=watch, daemon=True, name="gfgmd-stall-check")
         watcher.start()
         try:
-            return self._runner(command, self._feed, attempt_stop)
+            return self._runner(command, self._feed, attempt_stop, **({"feed": details} if details else {}))
         finally:
             done.set()
             watcher.join()

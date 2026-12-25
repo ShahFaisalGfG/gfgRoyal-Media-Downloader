@@ -29,7 +29,9 @@ A Vimeo video that its owner lets other sites show, and a `v.redd.it` video, are
 
 ## Quality and Speed
 
-A download starts from the details Download options read, kept for up to 30 minutes, so the link isn't read a second time. Without them, a signed-out YouTube video up to 2160p is first read the quick way, which skips YouTube's JavaScript challenge. When either way fails, the link is read in full at once. A video's plain files come before its streams in pieces: they start sooner, and their size is known. When their server refuses or never answers, the next try takes the other kind.
+A download starts from the details Download options read, kept for up to 30 minutes, so the link isn't read a second time. Without them, a signed-out YouTube video up to 2160p is first read the quick way, which skips YouTube's JavaScript challenge. When either way fails, the link is read in full at once. Balanced quality ranks both combined and separate video streams by resolution. At the same resolution, separate video takes priority so the downloader can pick the audio track. Among equivalent streams, plain files start sooner and their size is known. When their server refuses or never answers, the next try prefers streams in pieces.
+
+For links on `allxh.blog` and `xhopen.com`, the app checks the public stream list preloaded by the page. That list can contain higher resolutions than the fallback video in the page markup.
 
 The quality limit applies to the shorter side, so 1080 suits landscape videos and portrait Shorts alike. **Plays everywhere** prefers H.264 video and AAC sound, which every player handles; **Best quality** allows AV1 and VP9, which older devices may not play. Streams download eight pieces at a time by default; **Test** (Preferences > Speed) measures 4, 8, and 16 on your connection and keeps the fastest. Three downloads run at once by default, with at most two or three per site.
 
@@ -57,13 +59,27 @@ Spotify's own audio can't be downloaded, so a Spotify playlist, album, or song l
 
 A song with no good match is listed as skipped, by name. Spotify's page lists a playlist's first 100 songs; a longer playlist is read whole by **spotDL**, one of the download tools, which takes a few minutes, and without spotDL the first 100 songs download and the download says so. Artist and podcast links aren't supported, and no Spotify account is needed or used. `gfgmd` takes Spotify links too.
 
+## Browser
+
+The Browser page is Microsoft Edge WebView2, the Chromium engine Windows keeps up to date, with a profile of its own that shares nothing with Edge. A site you sign in to there can be used for downloads, after you say yes; the app compares the site's account cookies to know a new sign-in from one it has.
+
+**Finding a video.** The app notes which stream lists (HLS and DASH) and video files a page asks for, and asks the page's players what they are playing. Segments and lists that belong to another list are left out. The rest are ranked by how well their length matches the playing video, then by quality, so an advert's short clip doesn't win. What a page says about itself is only a hint: every address is checked and read by the app before it is offered. Encrypted lists are named as copy-protected.
+
+**Downloading it.** yt-dlp downloads the chosen stream as it does any other, so qualities, progress, retries, names, and the Library work the same. It gets the page's address, the browser's User-Agent, and the cookies for the stream's own servers through its input, never on the command line or in a file. A stream's address is often signed and expires, so it is never saved: a Normal download keeps its page's link and asks to open it again. Certificates are always checked, and an `http` stream is used only from an `http` page.
+
+**Blocking ads.** uBlock Origin Lite blocks ads and trackers; Ghostery blocks trackers and answers cookie pop-ups, with its own ad blocking off, because two full ad blockers get in each other's way. Both come from their makers' finished releases on GitHub, checked against the checksum GitHub publishes, and the version before stays for the case that a new one doesn't start. Ghostery's reports are switched off, and the address it would send them to is blocked. The first page waits a few seconds for the blockers at most.
+
+**DNS.** With a DNS server chosen, a small relay inside the app, open only to this PC, looks names up over HTTPS and passes the connection on. The Browser and the download tools go through it. The app never falls back to the provider's DNS by itself. With a proxy set, the proxy looks names up, and the choice does nothing.
+
+**Incognito** runs on a temporary profile, deleted once its browser has closed and, after a crash, at the next start. WebView2's InPrivate mode doesn't run extensions, so the app uses it only while blocking is off; while it is on, Incognito gets a copy of an empty profile that has the blockers in it, and what its pages store is on the disk until you leave it. Its downloads keep their title, page, and cookies in memory only; the library database holds "Private download", and logs leave out their titles and addresses. The lyrics lookup is off for them, since it would send the title.
+
 ## Subscriptions
 
 A subscription shares its archive with downloads of the same channel, so nothing downloads twice. A channel is checked newest first and stops at the first upload you have; a playlist is read whole each time (up to 2,000 videos), since new videos are usually added at its end.
 
 ## Sign-ins
 
-The browser window is your own browser on a profile of its own, so sites such as Google treat it like any browser; Google refuses sign-ins in browsers built into apps, which is why the app doesn't use one. Because that profile isn't used for browsing, YouTube doesn't replace the session, and the sign-in keeps working. For YouTube through the extension, use a private window that you close afterwards for the same reason.
+The browser window is your own browser on a profile of its own, so sites such as Google treat it like any browser; Google refuses sign-ins in browsers built into apps, which is why YouTube's doesn't use the Browser page as the other sites' do. Because that profile isn't used for browsing, YouTube doesn't replace the session, and the sign-in keeps working. For YouTube through the extension, use a private window that you close afterwards for the same reason.
 
 Sign-ins are saved encrypted for your Windows account (DPAPI), so a copied file is useless on another account or PC. Each download receives only its own site's cookies, in a file deleted when the download ends. **Sign out** deletes the sign-in from this PC; signing out on the site itself also ends the session there.
 
@@ -92,7 +108,7 @@ A video downloaded before isn't downloaded twice: its entry reads **Already down
 
 ## Privacy and Security
 
-- **No accounts, no telemetry, no ads.** The app contacts the sites you download from, GitHub and Codeberg (for its own updates and the tools), LRCLIB for lyrics (title, artist, album, and length only), YouTube's search when you search, Spotify's public pages for Spotify links, and nothing else. The [privacy policy](../PRIVACY.md) lists each connection; the installers let you turn off the ones the app makes on its own, and Preferences turns them off at any time.
+- **No accounts, no telemetry, no ads.** The app contacts the sites you download from, GitHub and Codeberg (for its own updates and the tools), LRCLIB for lyrics (title, artist, album, and length only), YouTube's search when you search, Spotify's public pages for Spotify links, the pages you open in Browser (and the search engine you chose there), the DNS server you choose, if any, and nothing else. The [privacy policy](../PRIVACY.md) lists each connection; the installers let you turn off the ones the app makes on its own, and Preferences turns them off at any time.
 - **No configuration from elsewhere runs.** Every yt-dlp run ignores yt-dlp's own configuration files, plugins, and remote code, and links are always passed after `--`, so nothing can add options such as `--exec`.
 - **Verified downloads.** Tools must match their published SHA-256 checksums and come only from GitHub or Codeberg over HTTPS; app updates must carry the release signature.
 - **Sign-ins stay on your PC**, encrypted for your Windows account, and are never written to logs. A download that needs one gets a copy for that run only, removed when it ends (and at the next start after a crash). A browser window's sign-in is read over a private pipe, never a network port another program could reach.
@@ -100,4 +116,4 @@ A video downloaded before isn't downloaded twice: its entry reads **Already down
 - **Text from sites is only text.** Titles and names are shown as plain text, and nothing a site puts in a title can pose as the app's own progress lines or point it at a file outside the download folder.
 - **The tools are never taken from the current folder**, so a program dropped where the command line runs can't stand in for yt-dlp or FFmpeg.
 - **No administrator rights** are needed to run the app or to install it for your account.
-- **Vault downloads leave no trace here.** A download sealed into a gfgLock vault is kept out of the Library and history, and logs name the vault, never the file. Only gfgLock, with the vault's password, can list or open it.
+- **Vault downloads leave no trace here.** A download for a gfgLock vault is shown only as "Vault download", in the list and in notifications, and logs name the vault, never the file. The app's own database holds its link and title only until it is sealed; then the download, its cached thumbnail, and its archive are deleted, and it never enters the Library. One that couldn't be sealed, or skipped a video, stays in the list under that name until you remove it. Only gfgLock, with the vault's password, can list or open it.

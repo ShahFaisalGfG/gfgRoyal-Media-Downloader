@@ -48,7 +48,20 @@ class GfgLockInbox(private val context: Context) {
      * appear in the vault. Throws VaultRefused with gfgLock's reason. Call from a background thread.
      */
     fun add(vault: PairedVault, file: File, name: String, into: String): String {
-        val reply = try {
+        repeat(TRIES) { attempt ->
+            if (attempt > 0) Thread.sleep(WAKING_MILLIS * attempt)
+            val reply = hand(vault, file, name, into)
+            // gfgLock answers every call with "ok". No reply, or an empty one, comes from a gfgLock that Android
+            // is only just starting for this call: versions up to 0.1.0 weren't ready for one that early.
+            if (reply == null || !reply.containsKey("ok")) return@repeat
+            if (!reply.getBoolean("ok")) throw VaultRefused(reply.getString("message") ?: "gfgLock didn't take the file.")
+            return reply.getString("path").orEmpty()
+        }
+        throw VaultRefused("gfgLock didn't answer. Open gfgLock once, then try again.")
+    }
+
+    private fun hand(vault: PairedVault, file: File, name: String, into: String): Bundle? =
+        try {
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
                 context.contentResolver.call(INBOX_URI, "add", null, Bundle().apply {
                     putString("vault_id", vault.id)
@@ -62,10 +75,7 @@ class GfgLockInbox(private val context: Context) {
             throw VaultRefused("gfgLock isn't installed, or this version can't take files from other apps.")
         } catch (error: SecurityException) {
             throw VaultRefused("gfgLock didn't let this app add files. Pair the vault again in Settings.")
-        } ?: throw VaultRefused("gfgLock didn't answer. Open gfgLock once, then try again.")
-        if (!reply.getBoolean("ok")) throw VaultRefused(reply.getString("message") ?: "gfgLock didn't take the file.")
-        return reply.getString("path").orEmpty()
-    }
+        }
 
     /** Forget the pairing in gfgLock too; a vault already gone is fine. */
     fun unpair(vault: PairedVault) {
@@ -80,6 +90,8 @@ class GfgLockInbox(private val context: Context) {
         const val TAG = "GfgLockInbox"
         const val PACKAGE = "io.github.shahfaisalgfg.gfglock"
         const val AUTHORITY = "io.github.shahfaisalgfg.gfglock.inbox"
+        const val TRIES = 4
+        const val WAKING_MILLIS = 700L
 
         /** ContentResolver.call with an authority string needs Android 10; the Uri form works on every version. */
         val INBOX_URI: Uri = Uri.parse("content://$AUTHORITY")

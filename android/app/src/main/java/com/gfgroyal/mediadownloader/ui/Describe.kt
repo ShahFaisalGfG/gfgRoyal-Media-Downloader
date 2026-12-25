@@ -40,16 +40,19 @@ fun formatDuration(seconds: Double): String {
 fun Snapshot.shownFraction(): Double? = when {
     phase == PHASE_WAIT || waitsForBytes -> null
     convertFraction >= 0 -> convertFraction
-    phase == PHASE_DOWNLOAD && piecesFraction >= 0 -> piecesFraction
-    phase == PHASE_DOWNLOAD && total > 0 && !sizeGuessed -> itemFraction
+    phase == PHASE_DOWNLOAD && measured -> itemFraction
     else -> null
 }
 
 /** True from a download's start until its first bytes arrive: it is "Starting", whatever yt-dlp calls it. */
 private val Snapshot.waitsForBytes: Boolean get() = phase == PHASE_DOWNLOAD && downloaded == 0L && stage == "Downloading"
 
-/** "205 of 606 MB", or only what has arrived when the site doesn't say how large the file is. */
-private fun Snapshot.sizes(): String = if (piecesFraction >= 0) formatBytes(downloaded) else bytesOf(downloaded, total, approx = sizeApprox)
+/** True once it is known how far the file is: by its size, or by its pieces when the site doesn't give one. */
+private val Snapshot.measured: Boolean get() = if (total > 0) !sizeGuessed else fragment.isNotEmpty()
+
+/** "205 of 606 MB", or "205 MB downloaded" when the whole size isn't known. */
+private fun Snapshot.sizes(): String =
+    if (total > 0 && !sizeGuessed) bytesOf(downloaded, total, approx = sizeApprox) else "${formatBytes(downloaded)} downloaded"
 
 /** [fraction] as the whole percent people read: "34". */
 fun percentOf(fraction: Double): Int = (fraction.coerceIn(0.0, 1.0) * 100).roundToInt()
@@ -69,15 +72,15 @@ fun Snapshot?.describe(): String {
             if (reason.isNotEmpty()) parts += reason
         }
         convertFraction >= 0 -> parts += "$stage ${percentOf(convertFraction)}%"
-        phase == PHASE_DOWNLOAD && (piecesFraction >= 0 || (total > 0 && !sizeGuessed)) -> {
-            parts += "$stage ${percentOf(if (piecesFraction >= 0) piecesFraction else itemFraction)}%"
+        phase == PHASE_DOWNLOAD && measured -> {
+            parts += "$stage ${percentOf(itemFraction)}%"
             parts += sizes()
             if (speed > 0) parts += "${formatBytes(speed.toLong())}/s"
             if (eta >= 0) parts += "${formatDuration(eta.toDouble())} left"
         }
         phase == PHASE_DOWNLOAD && downloaded > 0 -> {
             parts += stage
-            parts += formatBytes(downloaded)
+            parts += sizes()
             if (speed > 0) parts += "${formatBytes(speed.toLong())}/s"
         }
         else -> parts += stage
@@ -119,7 +122,7 @@ fun Snapshot.cardLine(): String {
             if (eta >= 0) parts += "${formatDuration(eta.toDouble())} left"
         }
         phase == PHASE_DOWNLOAD && downloaded > 0 -> {
-            parts += formatBytes(downloaded)
+            parts += sizes()
             if (speed > 0) parts += "${formatBytes(speed.toLong())}/s"
         }
         else -> parts += stage

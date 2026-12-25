@@ -240,7 +240,8 @@ def main() -> int:
         handle.write(json.dumps(args) + "\n")
     loaded = option(args, "--load-info-json")
     if loaded:
-        url = json.loads(Path(loaded[0]).read_text(encoding="utf-8"))["webpage_url"]
+        text = sys.stdin.buffer.read() if loaded[0] == "-" else Path(loaded[0]).read_bytes()
+        url = json.loads(text)["webpage_url"]
     elif "--" not in args:
         err("yt-dlp: error: You must provide at least one URL.")
         return 2
@@ -406,9 +407,17 @@ def main() -> int:
                 fake.video(video_id, f"Episode {video_id}", {"n_entries": len(UNTITLED), "playlist_index": number})
         return 0
     if scenario == "lanes":
-        # A list of eight that downloads the videos --playlist-items picks, slowly enough that runs
-        # side by side overlap; each run notes when it started and ended, and what it took.
+        # A list of eight that downloads the videos --playlist-items picks. Runs sharing it ("2::3")
+        # wait until all of them have started, so they overlap however slowly the PC starts them; runs
+        # that go one after another end by the time limit, without overlapping. Each run notes when it
+        # started and ended, and what it took.
         started = time.time()
+        lane, shared, lanes = "".join(option(args, "--playlist-items")).partition("::")
+        if shared:
+            (state / f"lane-{lane}-of-{lanes}").touch()
+            give_up = time.monotonic() + 20
+            while len(list(state.glob(f"lane-*-of-{lanes}"))) < int(lanes) and time.monotonic() < give_up:
+                time.sleep(0.05)
         places = requested(args, len(LANES))
         fake.write_list("Lane List", LANES, places=places)
         out(f"[download] Downloading item 1 of {len(places)}")

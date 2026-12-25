@@ -16,6 +16,17 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, Qt, Signal, Slot
 from gfgmd.utils.logging import write_log
 
 
+def unnamed_errors(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """The function with any error it raises told by its kind alone: a failed task is logged with the
+    error's words, which can name a private page or file."""
+    def run(*args: Any) -> Any:
+        try:
+            return fn(*args)
+        except Exception as error:  # noqa: BLE001 - whatever it is, only its kind may be logged
+            raise RuntimeError(type(error).__name__) from None
+    return run
+
+
 class _Signals(QObject):
     done = Signal(int, object)
     failed = Signal(int, str)

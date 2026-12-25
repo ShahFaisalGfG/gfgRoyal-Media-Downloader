@@ -99,6 +99,10 @@ class EntryModel(DictListModel):
     def totalCount(self) -> int:
         return len(self._entries)
 
+    @Property(bool, notify=selectionChanged)
+    def hasThumbnails(self) -> bool:
+        return any(entry.thumbnail for entry in self._entries)
+
     @Property(str, notify=selectionChanged)
     def selectedDuration(self) -> str:
         total = sum(entry.duration for entry in self._entries if self._checked.get(entry.id))

@@ -23,6 +23,7 @@ Running from source keeps settings next to the code and the library and tools in
 |---|---|
 | `python -m pytest` | Every test, with Qt offscreen (`$env:QT_QPA_PLATFORM = "offscreen"`); a fake yt-dlp and a fake gallery-dl mean no test contacts a site |
 | `python -m pytest tests/core tests/test_cli.py` | The engine and command line only (no PySide6 needed, also on Linux) |
+| `python tests/e2e/site.py` | A local site for trying the Browser page by hand: a page with a 480p file whose player uses a 1080p HLS list, and pages with a direct file, DASH, two videos, an advert, a framed player, and pop-ups (needs FFmpeg to make its clips) |
 | `pyright gfgmd` | Type check |
 | `pyside6-qmllint -I gfgmd/qml -I gfgmd/qml/components <files>` | QML lint |
 | `python scripts/make_icons.py` | Redraw the app's and the extension's icons |

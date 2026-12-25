@@ -9,9 +9,11 @@ from collections.abc import Callable
 from typing import Any, Dict
 
 from gfgmd.config.defaults import (
+    BrowserDefaults,
     DownloadDefaults,
     FormatDefaults,
     LoggingDefaults,
+    NetworkDefaults,
     ScheduleDefaults,
     ThemeDefaults,
     ToolDefaults,
@@ -223,6 +225,8 @@ _ALLOWED: Dict[str, Callable[[Any], bool]] = {
     "interval_hours": lambda value: value in ScheduleDefaults.INTERVALS,
     "source": lambda value: value in ToolDefaults.SOURCES,
     "channel": lambda value: value in ToolDefaults.CHANNELS,
+    "dns": lambda value: value in {code for _, code in NetworkDefaults.DNS_OPTIONS},
+    "search": lambda value: value in {code for _, code in BrowserDefaults.SEARCH_OPTIONS},
     "volume": lambda value: 0 <= value <= 1,
     "speed": lambda value: 0.25 <= value <= 2,
     "repeat": lambda value: value in ("off", "all", "one"),

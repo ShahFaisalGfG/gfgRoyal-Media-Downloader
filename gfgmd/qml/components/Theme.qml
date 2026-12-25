@@ -35,12 +35,15 @@ QtObject {
     readonly property var iconMotions: ({
         download: "dip", downArrow: "dip", "import": "dip",
         chevronRight: "right", next: "right", forward: "right", skip: "right", openExternal: "right",
-        previous: "left", rewind: "left",
+        previous: "left", rewind: "left", back: "left", onward: "right",
         up: "lift", folder: "lift", folderOpen: "lift", chevronUp: "lift",
         sync: "spin", refresh: "spin", repeatAll: "spin", repeatOne: "spin", rotate: "spin",
         settings: "turn", repair: "turn", close: "quarter", cancel: "quarter", clear: "quarter",
         play: "pulse", pause: "pulse", stop: "pulse", bell: "pulse"
     })
+
+    // A web page (the Browser page's) covers part of the main window: popups there need their own windows.
+    property bool overWebPage: false
 
     // ── Surfaces ─────────────────────────────────────────────────────────────
     // Windows 11's neutral greys. On Windows 11 the window itself is Mica (ui/window_chrome.py) and
@@ -218,6 +221,8 @@ QtObject {
         error: "\uEA39",
         warning: "\uE7BA",
         refresh: "\uE72C",
+        back: "\uE72B",
+        onward: "\uE72A",
         sync: "\uE895",
         download: "\uE896",
         chevronDown: "\uE70D",
@@ -245,6 +250,7 @@ QtObject {
         lock: "\uE72E",
         unlock: "\uE785",
         shield: "\uEA18",
+        hide: "\uED1A",
         search: "\uE721",
         filter: "\uE71C",
         calendar: "\uE787",
@@ -315,6 +321,7 @@ QtObject {
         shuffle: ["\uEF36", "\uEF36"],
         repeatAll: ["\uF171", "\uF171"],
         repeatOne: ["\uEF33", "\uEF33"],
+        hide: ["\uE5F5", "\uE602"],
         shield: ["\uF6BE", "\uF6C7"]
     })
 }

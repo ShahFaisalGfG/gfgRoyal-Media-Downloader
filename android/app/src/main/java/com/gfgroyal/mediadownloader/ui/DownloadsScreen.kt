@@ -11,25 +11,26 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.IconButton
-import com.gfgroyal.kit.ThumbnailShape
-import com.gfgroyal.mediadownloader.data.Job
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.PlaylistRemove
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,34 +39,34 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import com.gfgroyal.kit.GfgTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gfgroyal.kit.ArtworkBackdrop
 import com.gfgroyal.kit.EmptyState
+import com.gfgroyal.kit.GfgTheme
 import com.gfgroyal.kit.Illustration
 import com.gfgroyal.kit.PillButton
 import com.gfgroyal.kit.PillKind
 import com.gfgroyal.kit.SCREEN_EDGE
 import com.gfgroyal.kit.SearchPill
 import com.gfgroyal.kit.SegmentedPill
+import com.gfgroyal.kit.ThumbnailShape
 import com.gfgroyal.kit.TintedCard
 import com.gfgroyal.kit.staggeredEntrance
 import com.gfgroyal.mediadownloader.core.DownloadOptions
+import com.gfgroyal.mediadownloader.core.Site
 import com.gfgroyal.mediadownloader.core.isSearch
 import com.gfgroyal.mediadownloader.core.resolveSite
 import com.gfgroyal.mediadownloader.core.siteByKey
 import com.gfgroyal.mediadownloader.core.urlSplit
+import com.gfgroyal.mediadownloader.data.Job
 import com.gfgroyal.mediadownloader.data.JobState
 
 private val SAVE_AS = listOf("auto" to "Auto", "video" to "Video", "audio" to "Audio")
@@ -79,6 +80,8 @@ fun DownloadsScreen(
     model: MainViewModel,
     clipboard: () -> String?,
     onShowLibrary: () -> Unit,
+    onBrowse: (String) -> Unit,
+    onSignIn: (Site) -> Unit,
     listState: LazyListState,
     contentPadding: PaddingValues,
 ) {
@@ -131,7 +134,7 @@ fun DownloadsScreen(
             }
         }
         itemsIndexed(rows, key = { _, row -> row.job.id }) { index, row ->
-            JobCard(row, model, onShowLibrary, Modifier.animateItem().staggeredEntrance(index))
+            JobCard(row, model, onShowLibrary, onBrowse, onSignIn, Modifier.animateItem().staggeredEntrance(index))
         }
     }
 }
@@ -143,13 +146,14 @@ fun DownloadsScreen(
  * the Library). Everything else is in the three-dot menu, also opened by a long press.
  */
 @Composable
-private fun JobCard(row: JobRow, model: MainViewModel, onShowLibrary: () -> Unit, modifier: Modifier) {
+private fun JobCard(row: JobRow, model: MainViewModel, onShowLibrary: () -> Unit, onBrowse: (String) -> Unit, onSignIn: (Site) -> Unit, modifier: Modifier) {
     val job = row.job
     val live = row.live
     val context = LocalContext.current
     val options = remember(job.optionsJson) { runCatching { DownloadOptions.fromJson(job.optionsJson) }.getOrNull() }
     val thumbnail = live?.thumbnail?.ifEmpty { null } ?: job.thumbnail
-    val title = live?.title?.ifEmpty { null } ?: job.title.ifEmpty { job.url }
+    // A private download's progress doesn't name it; its row here does.
+    val title = live?.title?.takeIf { it.isNotEmpty() && !job.isPrivate } ?: job.title.ifEmpty { job.url }
     val active = job.state == JobState.RUNNING || job.state == JobState.QUEUED
     val waiting = active || job.state == JobState.PAUSED
     // One value for the line and the bar: the live step while it runs, the last known when paused.
@@ -198,7 +202,7 @@ private fun JobCard(row: JobRow, model: MainViewModel, onShowLibrary: () -> Unit
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    WideAction(job, model)
+                    WideAction(job, model, onBrowse, onSignIn)
                 }
             }
         }
@@ -247,7 +251,8 @@ private fun ThumbnailAction(job: Job, model: MainViewModel, modifier: Modifier) 
     val (icon, label, onClick) = when (job.state) {
         JobState.RUNNING, JobState.QUEUED -> Triple(Icons.Outlined.Pause, "Pause") { model.pause(job.id); Unit }
         JobState.PAUSED -> Triple(Icons.Outlined.PlayArrow, "Resume") { model.resume(job.id); Unit }
-        JobState.FAILED -> Triple(Icons.Outlined.Refresh, "Try again") { model.resume(job.id); Unit }
+        // Without its page, a video from the Browser would only fail again: the wide button opens it.
+        JobState.FAILED -> if (job.isPrivate || (job.fromPage && job.action == OPEN_PAGE)) return else Triple(Icons.Outlined.Refresh, "Try again") { model.resume(job.id); Unit }
         else -> return
     }
     Box(modifier.clip(ThumbnailShape).background(Color.Black.copy(alpha = 0.3f)), contentAlignment = Alignment.Center) {
@@ -258,14 +263,19 @@ private fun ThumbnailAction(job: Job, model: MainViewModel, modifier: Modifier) 
     }
 }
 
-/** The wider buttons that need words, under the card's text: Sign in, Download again. */
+/** A failed download's action when opening its page in the Browser may help. */
+private const val OPEN_PAGE = "open_browser"
+
+/** The wider buttons that need words, under the card's text: Sign in, Download again, Open in Browser. */
 @Composable
-private fun WideAction(job: Job, model: MainViewModel) {
+private fun WideAction(job: Job, model: MainViewModel, onBrowse: (String) -> Unit, onSignIn: (Site) -> Unit) {
     val signIn = job.action == "signin" && job.state in listOf(JobState.FAILED, JobState.DONE)
     val again = job.action == "again" && job.state == JobState.DONE
-    if (!signIn && !again) return
+    val browse = job.action == OPEN_PAGE && job.state == JobState.FAILED && job.url.isNotEmpty()
+    if (!signIn && !again && !browse) return
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (signIn) SignInButton(job, model)
+        if (signIn) SignInButton(job, model, onSignIn)
+        if (browse) PillButton(BROWSE, { onBrowse(job.url) }, kind = PillKind.Tonal)
         if (again) PillButton("Download again", { model.again(job.id) }, kind = PillKind.Tonal)
     }
 }
@@ -294,7 +304,7 @@ private fun JobMenu(
             done -> {
                 MenuItem("Show in Library", onClose, onClick = onShowLibrary)
                 MenuItem("Remove from list", onClose) { model.remove(job.id) }
-                if (row.files.all { it.uri.isNotEmpty() }) MenuItem("Delete files", onClose, danger = true, onClick = onDelete)
+                MenuItem("Delete files", onClose, danger = true, onClick = onDelete)
             }
             job.state in listOf(JobState.RUNNING, JobState.QUEUED, JobState.PAUSED) -> MenuItem("Cancel", onClose) { model.cancel(job.id) }
             else -> MenuItem("Remove from list", onClose) { model.remove(job.id) }
@@ -304,13 +314,12 @@ private fun JobMenu(
 
 /** Sign in to the site a download needs (its error asked for it), which then tries it again. */
 @Composable
-private fun SignInButton(job: Job, model: MainViewModel) {
-    val context = LocalContext.current
+private fun SignInButton(job: Job, model: MainViewModel, onSignIn: (Site) -> Unit) {
     val site = resolveSite(urlSplit(job.url).hostname)
     if (site.signsIn && siteByKey(site.key) != null) {
         PillButton("Sign in", {
             model.awaitSignIn(job.id, site)
-            context.startActivity(SignInActivity.intent(context, site))
+            onSignIn(site)
         }, kind = PillKind.Tonal)
     }
 }
@@ -322,8 +331,7 @@ private fun statusOf(row: JobRow): String {
         JobState.QUEUED -> "Waiting"
         JobState.PAUSED -> job.message.ifEmpty { "Paused" }
         JobState.DONE -> listOfNotNull(
-            savedFacts(row.files).ifEmpty { null }
-                ?: if (job.saved > 0) "Saved ${job.saved} ${if (job.saved == 1) "file" else "files"}" else null,
+            if (job.saved > 0) "Saved ${job.saved} ${if (job.saved == 1) "file" else "files"}" else null,
             job.message.ifEmpty { null },
         ).joinToString(". ").ifEmpty { "Finished" }
         JobState.FAILED -> job.message.ifEmpty { "Failed" }

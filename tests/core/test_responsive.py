@@ -17,6 +17,7 @@ from gfgmd.core.runner import TURN_GO, TURN_STREAM, TURN_WAIT, ProcessRunner
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="job objects and turns are Windows-only")
 
 
+@windows_only
 def test_turn_changes_gives_the_turn_to_the_oldest_ready_step() -> None:
     """The oldest step past the settling time runs; later ones wait; young ones are left alone."""
     from gfgmd.core.platform.win_job import turn_changes
@@ -136,7 +137,7 @@ def test_the_runner_follows_the_setting(monkeypatch: pytest.MonkeyPatch) -> None
         def __init__(self, responsive: bool = False, on_wait: object = None) -> None:
             made.append(responsive)
 
-        def launch(self, *_args: object) -> None:
+        def launch(self, *_args: object, **_options: object) -> None:
             started.set()
             raise OSError("not started in this test")
 

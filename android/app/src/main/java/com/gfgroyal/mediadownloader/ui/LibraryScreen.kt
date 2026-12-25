@@ -127,7 +127,7 @@ private fun LibraryCard(item: LibraryItem, model: MainViewModel, playing: Boolea
     var menu by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
-    val open = { if (item.kind == "audio" && item.uri.isNotEmpty()) model.playSongs(songs, item) else openSaved(context, item) }
+    val open = { if (item.kind == "audio") model.playSongs(songs, item) else openSaved(context, item) }
     TintedCard(modifier.fillMaxWidth(), onClick = open, onClickLabel = "Open ${item.title}", onLongClick = { menu = true }) {
         Box {
             // Every card's picture is 16:9 here, so the grid's rows line up.

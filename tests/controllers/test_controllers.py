@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from gfgmd.controllers import subscriptions_ctrl
-from gfgmd.controllers.analyze_ctrl import AnalyzeController
+from gfgmd.controllers.analyze_ctrl import AnalyzeController, _Read
 from gfgmd.controllers.library_ctrl import LibraryController
 from gfgmd.controllers.prefs_ctrl import PrefsController
 from gfgmd.controllers.queue_ctrl import QueueController
@@ -21,7 +21,7 @@ from gfgmd.core.archive import archive_path, read_archive_ids
 from gfgmd.core.auth import Cookie, format_netscape
 from gfgmd.core.options import DownloadOptions
 from gfgmd.core.runner import run_to_completion
-from gfgmd.core.sources import source_from_url
+from gfgmd.core.sources import Source, source_from_url
 from gfgmd.core.tools import ToolSet
 from gfgmd.services.context import AppContext
 from gfgmd.services import recycle as recycle_module
@@ -55,8 +55,8 @@ def paused_queue(qapp, context):
 
 
 def fake_runner(prefix):
-    def run(command, on_line, stop=None, env=None, cwd=None, max_line_bytes=1024 * 1024):
-        return run_to_completion(prefix + command[1:], on_line, stop, max_line_bytes=max_line_bytes)
+    def run(command, on_line, stop=None, env=None, cwd=None, max_line_bytes=1024 * 1024, feed=b""):
+        return run_to_completion(prefix + command[1:], on_line, stop, max_line_bytes=max_line_bytes, feed=feed)
     return run
 
 
@@ -259,6 +259,26 @@ def test_the_quick_title_shows_while_the_details_are_read(qapp, context, paused_
         hold.set()
         assert wait_for(qapp, lambda: controller.ready) and controller.title == "Clip"
     controller.shutdown()
+
+
+def test_a_link_read_in_incognito_is_remembered_nowhere(qapp, context, paused_queue, fake_ytdlp, tmp_path):
+    """The Browser page's Incognito reads a page's link without the sign-in Downloads would use for it."""
+    signins = SignInsController(context)
+    signins.receive_cookies("instagram", [Cookie(".instagram.com", "/", "sessionid", "s", expires=FUTURE)])
+    controller, calls, link = AnalyzeController(context, paused_queue), [], "https://www.instagram.com/reel/abc/"
+    runner = counting_runner(fake_ytdlp + ["--paths", str(tmp_path)], calls)
+    with patch.object(analyze_module, "run_to_completion", runner):
+        controller.read_private(link)
+        assert wait_for(qapp, lambda: controller.ready)
+        assert controller.private and (controller.link, controller.url, controller.title) == ("", "", "Clip")
+        controller.addToQueue({"kind": "video"})
+        job = context.store.jobs()[0]
+        assert job["title"] == "Private download" and "instagram" not in json.dumps(job)
+        controller.analyze(link)
+        assert wait_for(qapp, lambda: len(calls) == 2 and controller.ready)  # nothing was kept from the first
+    assert ["--cookies" in call for call in calls] == [False, True]
+    controller.shutdown()
+    signins.shutdown()
 
 
 def _video_page(_url, _body):
@@ -869,3 +889,53 @@ def test_subscriptions_leave_spotify_and_picture_sites_out(qapp, context, paused
         assert "can't be followed" in subs.linkProblem(link)
         assert subs.add(link, {}, 24, False, True) is False
     assert context.store.subscriptions() == []
+
+
+# ── Videos from the Browser page ──────────────────────────────────────────
+
+def test_a_video_of_unknown_quality_offers_only_its_best(qapp, context, paused_queue):
+    controller = AnalyzeController(context, paused_queue)
+    assert len(controller.heightOptions) > 1
+    controller.show_page_video({"id": "a1b2c3d4e5", "title": "Film", "formats": [
+        {"format_id": "file", "url": "https://cdn.fake.test/v.mp4", "ext": "mp4", "vcodec": "avc1", "acodec": "mp4a"}]},
+        "https://fake.test/watch/7", False)
+    assert [option["code"] for option in controller.heightOptions] == [0]
+
+
+def test_a_pages_video_opens_download_options_with_its_qualities(qapp, context, paused_queue):
+    info = {"id": "a1b2c3d4e5", "title": "Film", "duration": 24, "thumbnail": "https://fake.test/still.jpg",
+            "formats": [{"format_id": str(height), "url": "https://cdn.fake.test/v", "vcodec": "avc1", "acodec": "mp4a",
+                         "height": height, "width": height * 16 // 9} for height in (720, 1080)]}
+    controller = AnalyzeController(context, paused_queue)
+    controller.show_page_video(info, "https://fake.test/watch/7", False)
+    assert controller.ready and controller.complete and not controller.suggestsBrowser
+    assert (controller.title, controller.url, controller.thumbnail) == ("Film", "https://fake.test/watch/7", info["thumbnail"])
+    assert [option["code"] for option in controller.heightOptions] == [0, 720]
+    assert controller.addToQueue({"kind": "video", "max_height": 720}) and not controller.hasResult
+    assert context.store.jobs()[0]["origin"] == "page"
+    controller.show_page_video(info, "https://fake.test/watch/7", True)
+    assert (controller.private, controller.url, controller.link, controller.thumbnail) == (True, "", "", "")
+    assert controller.siteLabel == "Incognito" and controller.addToQueue({"kind": "video"})
+    assert [job["origin"] for job in context.store.jobs()] == ["page", "private"]
+    controller.shutdown()
+
+
+@pytest.mark.parametrize(("site", "heights", "limit", "error", "offered"), [
+    ("videos.test", [480], 0, "", True), ("videos.test", [720], 0, "", False), ("videos.test", [720], 1080, "", True),
+    ("vimeo", [480], 0, "", False), ("vimeo", [480], 1080, "", True), ("youtube", [480], 1080, "", False),
+    ("videos.test", [], 0, "unsupported", True), ("videos.test", [], 0, "network", False),
+    ("videos.test", [], 0, "", True), ("vimeo", [], 0, "", False),
+])
+def test_open_in_browser_is_offered_when_the_link_gave_too_little(qapp, context, paused_queue, site, heights, limit,
+                                                                   error, offered):
+    settings = load_settings()
+    settings["formats"]["max_height"] = limit
+    save_settings(settings)
+    controller = AnalyzeController(context, paused_queue)
+    result = None if error else analyze_module.Analysis("video", "Film", "generic", "", heights=heights)
+    controller._current = _Read("https://videos.test/1", Source("page", "x", site), ("", 0), False,
+                                finished_at=1.0, result=result, error=error, error_key=error)
+    assert controller.suggestsBrowser is offered
+    controller._current.url = "https://videos.test/film.mp4"
+    assert result is None or heights or not controller.suggestsBrowser  # a file's own link has no page to open
+    controller.shutdown()

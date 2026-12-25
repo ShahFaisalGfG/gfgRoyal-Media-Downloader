@@ -2,6 +2,8 @@ package com.gfgroyal.mediadownloader.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.gfgroyal.mediadownloader.core.DEFAULT_SEARCH
+import com.gfgroyal.mediadownloader.core.DNS_AUTO
 import com.gfgroyal.mediadownloader.core.DownloadOptions
 import com.gfgroyal.mediadownloader.core.FormatDefaults
 import com.gfgroyal.mediadownloader.core.LANGUAGE_ORIGINAL
@@ -47,6 +49,20 @@ data class Preferences(
     val playerSubtitles: String = "on",
     val playerSubtitleLanguage: String = LANGUAGE_PHONE,
     val playerAudioLanguage: String = LANGUAGE_ORIGINAL,
+    /** Whether the queue's next video starts when one ends. */
+    val playerNext: Boolean = true,
+    /** The Browser's search engine, and a custom one's address (core/Sources.kt). */
+    val search: String = DEFAULT_SEARCH,
+    val searchCustom: String = "",
+    /** The DNS server for the Browser and every download, and a custom one's address (core/SecureDns.kt). */
+    val dns: String = DNS_AUTO,
+    val dnsCustom: String = "",
+    /** Whether the Browser blocks ads and trackers, but for the sites where they are allowed, and when it last looked for newer lists. */
+    val blockAds: Boolean = true,
+    val allowedSites: List<String> = emptyList(),
+    val blockerCheckedAt: Long = 0,
+    /** Whether open Incognito tabs ask for the phone's screen lock after the app was left. */
+    val lockIncognito: Boolean = false,
 ) {
     /** The download options for one kind, from these choices. */
     fun options(kind: String): DownloadOptions = DownloadOptions(
@@ -103,10 +119,20 @@ class Settings(context: Context) {
             playerSubtitles = prefs.getString("player_subtitles", defaults.playerSubtitles) ?: defaults.playerSubtitles,
             playerSubtitleLanguage = prefs.getString("player_subtitle_language", defaults.playerSubtitleLanguage) ?: defaults.playerSubtitleLanguage,
             playerAudioLanguage = prefs.getString("player_audio_language", defaults.playerAudioLanguage) ?: defaults.playerAudioLanguage,
+            playerNext = prefs.getBoolean("player_next", defaults.playerNext),
+            search = prefs.getString("search", defaults.search) ?: defaults.search,
+            searchCustom = prefs.getString("search_custom", "").orEmpty(),
+            dns = prefs.getString("dns", defaults.dns) ?: defaults.dns,
+            dnsCustom = prefs.getString("dns_custom", "").orEmpty(),
+            blockAds = prefs.getBoolean("block_ads", defaults.blockAds),
+            allowedSites = prefs.getString("allowed_sites", "").orEmpty().split('\n').filter { it.isNotEmpty() },
+            blockerCheckedAt = prefs.getLong("blocker_checked_at", 0),
+            lockIncognito = prefs.getBoolean("lock_incognito", false),
         ).let { saved -> if (runCatching { saved.options("video"); saved.options("audio") }.isSuccess) saved else defaults }
     }
 
     /** Save a change; a choice the options would refuse is not kept. */
+    @Synchronized
     fun update(change: (Preferences) -> Preferences) {
         val next = change(state.value)
         next.options("video")
@@ -136,6 +162,15 @@ class Settings(context: Context) {
             .putString("player_subtitles", next.playerSubtitles)
             .putString("player_subtitle_language", next.playerSubtitleLanguage)
             .putString("player_audio_language", next.playerAudioLanguage)
+            .putBoolean("player_next", next.playerNext)
+            .putString("search", next.search)
+            .putString("search_custom", next.searchCustom)
+            .putString("dns", next.dns)
+            .putString("dns_custom", next.dnsCustom)
+            .putBoolean("block_ads", next.blockAds)
+            .putString("allowed_sites", next.allowedSites.joinToString("\n"))
+            .putLong("blocker_checked_at", next.blockerCheckedAt)
+            .putBoolean("lock_incognito", next.lockIncognito)
             .putString("tools_tag", next.toolsTag)
             .putLong("tools_checked_at", next.toolsCheckedAt)
             .putLong("app_checked_at", next.appCheckedAt)

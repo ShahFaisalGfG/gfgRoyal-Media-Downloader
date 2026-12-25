@@ -1,9 +1,11 @@
 package com.gfgroyal.mediadownloader.engine
 
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 /** The server was reached and answered [code], so trying the connection again won't help. */
 class HttpRefused(address: String, val code: Int) : IOException("$address answered HTTP $code")
@@ -20,6 +22,9 @@ object Http {
     class Response(val finalUrl: String, val code: Int, private val connection: HttpURLConnection) : AutoCloseable {
         val body: InputStream get() = connection.inputStream
         val length: Long get() = connection.contentLengthLong
+        val type: String get() = connection.contentType.orEmpty()
+
+        fun header(name: String): String = connection.getHeaderField(name).orEmpty()
         private var finished = false
 
         /** At most [limit] + 1 bytes, so a caller can tell a body that was too large. */
@@ -37,6 +42,37 @@ object Http {
             out.toByteArray()
         }
 
+        /**
+         * Write the body to [target], at most [limit] bytes of it, and check it against [sha256]. Anything else than
+         * the file that was meant throws IOException and leaves none. [progress] gets the bytes written so far.
+         */
+        fun save(target: File, limit: Long, sha256: String, progress: (Long) -> Unit = {}) {
+            val name = finalUrl.substringBefore('?').substringAfterLast('/')
+            val digest = MessageDigest.getInstance("SHA-256")
+            try {
+                if (code != 200) throw IOException("$name answered HTTP $code")
+                var total = 0L
+                target.outputStream().use { out ->
+                    body.use { input ->
+                        val buffer = ByteArray(256 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            if (total > limit) throw IOException("$name is unexpectedly large")
+                            digest.update(buffer, 0, read)
+                            out.write(buffer, 0, read)
+                            progress(total)
+                        }
+                    }
+                }
+                if (digest.digest().joinToString("") { "%02x".format(it) } != sha256) throw IOException("the download doesn't match its published checksum")
+            } catch (error: IOException) {
+                target.delete()
+                throw error
+            }
+        }
+
         /** A body read to its end leaves the connection open, for the next request to the same server. */
         override fun close() {
             if (!finished) connection.disconnect()
@@ -45,19 +81,21 @@ object Http {
 
     /**
      * Open [url]; 2xx and 404 are returned (check [Response.code]), anything else throws IOException,
-     * as does an address [allowed] refuses.
+     * as does an address [allowed] refuses. Each address on the way gets its own [cookies].
      */
     fun get(url: String, userAgent: String, allowed: (String) -> Boolean, headers: Map<String, String> = emptyMap(),
-            timeoutMs: Int = TIMEOUT_MS): Response {
+            timeoutMs: Int = TIMEOUT_MS, method: String = "GET", cookies: (String) -> String = { "" }): Response {
         var address = url
         repeat(MAX_REDIRECTS) {
             if (!allowed(address)) throw IOException("refused to open $address")
             val connection = (URL(address).openConnection() as HttpURLConnection).apply {
+                requestMethod = method
                 instanceFollowRedirects = false
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
                 setRequestProperty("User-Agent", userAgent)
                 headers.forEach { (name, value) -> setRequestProperty(name, value) }
+                cookies(address).let { if (it.isNotEmpty()) setRequestProperty("Cookie", it) }
             }
             val code = connection.responseCode
             if (code in 300..399) {

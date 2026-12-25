@@ -94,7 +94,11 @@ These are the Smart Mode defaults for audio, and Download options start from the
 | Limits by time of day | `network.limit_windows` | None | Each limit is saved as `{"start": "09:00", "end": "18:00", "limit_kib": 500}` |
 | Start downloads at | `schedule.queue_start` | Empty | New downloads wait until this time (24-hour, such as `02:00`); empty starts them right away |
 | Proxy | `network.proxy` | Empty | Only if your network needs one, such as `http://proxy:8080`; downloads, lyrics, thumbnails, and the download tools go through it (a SOCKS proxy: downloads only) |
+| DNS | `network.dns`, `network.dns_custom` | `auto` | Looks up site names for the Browser and downloads, encrypted: `cloudflare`, `google`, `quad9`, `adguard`, `mullvad`, or the `https://` address of a `custom` server; `auto` leaves it to Windows. With a proxy, the proxy does it |
 | Connect over IPv4 only | `network.force_ipv4` | Off | Try this if downloads are slow or fail to connect |
+| Search engine | `browser.search`, `browser.search_custom` | `duckduckgo` | For words typed in the Browser's address bar: `google`, `bing`, `duckduckgo`, `brave`, `startpage`, `ecosia`, or a `custom` address with `%s` for the words |
+| Block ads and trackers | `browser.block_ads` | On | With uBlock Origin Lite and Ghostery, on every page of the Browser |
+| Allowed sites | `browser.allowed_sites` | None | Where ads are allowed; the shield in the Browser adds one |
 
 ## Subscriptions
 

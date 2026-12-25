@@ -42,6 +42,7 @@ class YouTubeListTest {
         assertEquals(listOf(1 to "One", 2 to "Two", 3 to "Three"), list.entries.map { it.index to it.title })
         assertEquals(listOf(235.0, 3723.0, 0.0), list.entries.map { it.duration })
         assertEquals("https://www.youtube.com/watch?v=ccccccccccc", list.entries.last().url)
+        assertEquals("each video's own cover", "https://i.ytimg.com/vi/ccccccccccc/mqdefault.jpg", list.entries.last().thumbnail)
     }
 
     @Test

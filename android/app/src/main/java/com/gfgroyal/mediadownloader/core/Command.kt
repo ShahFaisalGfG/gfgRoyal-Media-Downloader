@@ -19,11 +19,18 @@ const val SESSION_ARCHIVE = "session-archive.txt"
 const val MAX_INLINE_URLS = 50
 /** --match-filters entries beyond this are dropped; the skipped items then fail fast and are skipped again. */
 const val MAX_SKIP_FILTERS = 200
+/**
+ * The app's own step before each download (assets/ytdlp-plugin/gfgmd_streams.py): YouTube's plain files
+ * come from the server that answers first, in pieces, several at once.
+ */
+const val STREAMS_STEP = "GfgmdStreams:when=before_dl"
 /** yt-dlp's exit status when --break-on-existing stopped at an archived item. */
 const val EXIT_BREAK_ON_EXISTING = 101
 
+// The sizes are those of a stream with picture and sound in one, which yt-dlp doesn't list among the "parts".
 private const val ITEM_FIELDS = "id,extractor_key,title,uploader,channel,duration,live_status,playlist_title," +
-    "playlist_index,n_entries,format_id,webpage_url,filename,thumbnail,release_timestamp"
+    "playlist_index,n_entries,format_id,webpage_url,filename,thumbnail,release_timestamp," +
+    "filesize,filesize_approx,tbr,section_start,section_end"
 private const val FILE_FIELDS = "id,extractor_key,title,filepath,height,width,vcodec,acodec,webpage_url,duration,uploader," +
     "channel,playlist_title,playlist_index,thumbnail,artist,creator,track,album,chapters,requested_subtitles"
 private const val ENTRY_FIELDS = "id,url,title,duration,live_status,availability,release_timestamp,timestamp," +
@@ -35,11 +42,14 @@ private const val POSTPROCESS_PROGRESS = "pp {\"p\":%(progress.{status,postproce
 private val UNSAFE_NAME = Regex("[<>:\"/\\\\|?*\\x00-\\x1f]")
 private val STAGES = setOf("video", "after_move", "playlist", "before_dl", "pre_process", "after_filter", "post_process")
 
+/** "balanced" takes a video's plain files first: they start at once and their size is known. */
 val SORT_PROFILES = mapOf(
-    "balanced" to "lang,res,proto:m3u8,vcodec:h264,acodec:aac",
-    "compatible" to "vcodec:h264,lang,quality,res,fps,hdr:12,acodec:aac",
-    "best" to "lang,res,fps,hdr:12",
+    "balanced" to "res,+hasaud,lang,proto:https,vcodec:h264,acodec:aac",
+    "compatible" to "vcodec:h264,lang,quality,res,+hasaud,fps,hdr:12,acodec:aac",
+    "best" to "res,+hasaud,lang,fps,hdr:12",
 )
+/** "balanced" after plain files failed: the streams that come in pieces, from other servers. */
+private const val PIECES_SORT = "res,+hasaud,lang,proto:m3u8,vcodec:h264,acodec:aac"
 const val AUDIO_SORT = "lang,abr,asr"
 /** The best audio that isn't YouTube's "stable volume" copy (format IDs ending "-drc"). */
 const val FULL_AUDIO = "ba[format_id!*=drc]"
@@ -71,7 +81,7 @@ private val FILENAME_PREFIX = mapOf(
 
 /**
  * The programs yt-dlp hands work to, by absolute path: FFmpeg and the QuickJS JavaScript runtime; and
- * [pluginDir], the app's own yt-dlp plugin folder (its V8 challenge solver), "" for none.
+ * [pluginDir], the app's own yt-dlp plugin folder (its V8 challenge solver and [STREAMS_STEP]), "" for none.
  */
 data class ToolSet(val ffmpeg: String, val quickjs: String, val pluginDir: String = "")
 
@@ -81,6 +91,11 @@ data class RunPaths(val root: String, val archive: String, val jobDir: String, v
     val journal: String get() = "$jobDir/files.jsonl"
     /** Where partial files live until yt-dlp moves them into the download folder. */
     val incomplete: String get() = "$root/.incomplete"
+    /**
+     * Where an attempt writes its partial files. Streams in [pieces] have a folder of their own: yt-dlp would
+     * go on with a plain file's partial from another stream of the same name, and spoil it.
+     */
+    fun staging(pieces: Boolean): String = if (pieces) "$incomplete/pieces" else incomplete
     /** Where ffmpeg writes how far an audio conversion has got. */
     val convertProgress: String get() = "$jobDir/convert.progress"
     /** The videos a Download again saved so far, so a pause or retry doesn't fetch them again. */
@@ -110,7 +125,7 @@ fun printArg(stage: String, template: String): List<String> {
 /**
  * The options every yt-dlp run starts with. The desktop names Deno; the phone names the QuickJS that
  * youtubedl-android ships, after --no-js-runtimes clears any other. Plugins load only from the app's
- * own folder, which holds its V8 challenge solver.
+ * own folder, which holds its V8 challenge solver and the step that picks YouTube's video server.
  */
 fun baseArgs(tools: ToolSet, cacheDir: String): List<String> = listOf(
     "--ignore-config",
@@ -160,14 +175,15 @@ fun urlArgs(urls: List<String>, jobDir: String): Pair<List<String>, String> =
 /**
  * The -f selector: the best format whose shorter side fits the limit. Portrait formats are capped by
  * width and landscape ones by height; the last group accepts formats a site reports without a height.
+ * Each group ranks combined and video-only streams together before adding audio.
  */
 fun formatSelector(options: DownloadOptions): String {
     if (options.kind == "audio") return AUDIO_SELECTORS.getValue(options.audioFormat)
     val height = options.maxHeight
     if (height == 0) return withAudio("bv*", "b", options)
-    val portrait = withAudio("bv[width<=$height][aspect_ratio<1]", "b[width<=$height][aspect_ratio<1]", options)
-    val landscape = withAudio("bv[height<=$height]", "b[height<=$height]", options)
-    val unknown = withAudio("bv[height<=?$height]", "b[height<=?$height]", options)
+    val portrait = withAudio("bv*[width<=$height][aspect_ratio<1]", "b[width<=$height][aspect_ratio<1]", options)
+    val landscape = withAudio("bv*[height<=$height]", "b[height<=$height]", options)
+    val unknown = withAudio("bv*[height<=?$height]", "b[height<=?$height]", options)
     return "$portrait/$landscape/$unknown"
 }
 
@@ -179,13 +195,14 @@ private fun withAudio(video: String, combined: String, options: DownloadOptions)
 }
 
 /**
- * The -S order that breaks ties between formats the selector allows. [plainFiles] puts a video's plain
- * files ahead of its streams in pieces, which the balanced order prefers otherwise.
+ * The -S order that breaks ties between formats the selector allows. [pieces] puts streams that come in
+ * pieces ahead of plain files in the balanced order (for a try after those failed).
  */
-fun formatSort(options: DownloadOptions, plainFiles: Boolean = false): String = when {
+fun formatSort(options: DownloadOptions, pieces: Boolean = false): String = when {
     options.kind == "audio" -> AUDIO_SORT
-    options.container == "webm" -> "lang,res,vcodec:vp9,acodec:opus"
-    else -> SORT_PROFILES.getValue(options.codecProfile).let { if (plainFiles) it.replace("proto:m3u8", "proto:https") else it }
+    options.container == "webm" -> "res,+hasaud,lang,vcodec:vp9,acodec:opus"
+    pieces && options.codecProfile == "balanced" -> PIECES_SORT
+    else -> SORT_PROFILES.getValue(options.codecProfile)
 }
 
 /** The folder under the download root: the root itself for one video, a folder of its own for several. */
@@ -217,8 +234,8 @@ private fun outputFolder(source: Source, folder: String): String =
     if (folder.isNotEmpty()) folder.split("/").joinToString("/") { escapeTemplate(folderName(it)) } else folderTemplate(source)
 
 /** Format, container, subtitle, lyrics, and embedding options. */
-fun mediaArgs(source: Source, options: DownloadOptions, plainFiles: Boolean = false): List<String> = buildList {
-    addAll(listOf("--format", formatSelector(options), "--format-sort", formatSort(options, plainFiles)))
+fun mediaArgs(source: Source, options: DownloadOptions, pieces: Boolean = false): List<String> = buildList {
+    addAll(listOf("--format", formatSelector(options), "--format-sort", formatSort(options, pieces)))
     if (options.kind == "audio") {
         addAll(audioArgs(source, options))
     } else {
@@ -306,7 +323,7 @@ fun structuredOutputArgs(journal: String, marker: String = MARKER): List<String>
         "--progress-template", "download:$marker$DOWNLOAD_PROGRESS",
         "--progress-template", "postprocess:$marker$POSTPROCESS_PROGRESS",
     ) + printArg("video", "${marker}item %(.{$ITEM_FIELDS})j") +
-        printArg("video", "${marker}parts %(requested_formats.:.{format_id,vcodec,acodec,filesize,filesize_approx})j") +
+        printArg("video", "${marker}parts %(requested_formats.:.{format_id,vcodec,acodec,filesize,filesize_approx,tbr})j") +
         printArg("after_move", "${marker}file $fileLine") +
         listOf("--print-to-file", "after_move:$fileLine", escapeTemplate(journal))
 }
@@ -323,15 +340,15 @@ fun skipFilter(skipIds: List<String>): List<String> {
  * are downloaded in place of [url]; [folder] names the folder outright (see [outputTemplate]).
  * [quick] reads YouTube only as the client that needs no JavaScript challenge, so the download starts
  * sooner (the phone's own; the runner falls back to yt-dlp's usual clients when that fails).
- * [details] names a file with the link's details as already read, which yt-dlp downloads from without
- * reading the link again. Both prefer plain files to streams that come in pieces: they start at once, and
- * their size is known.
+ * With [details], yt-dlp downloads from the link's details as already read, which it gets through its input:
+ * they can hold a sign-in's cookies, and no file or command line may. [pieces] prefers streams that come in pieces (see [formatSort]).
  * The desktop's graphics-card encoder for an Exact cut has no counterpart here: a cut encodes on the CPU.
  */
 fun downloadCommand(
     url: String, source: Source, options: DownloadOptions, tools: ToolSet, paths: RunPaths,
     auth: Auth? = null, skipIds: List<String> = emptyList(), urls: List<String> = emptyList(),
-    folder: String = "", marker: String = MARKER, quick: Boolean = false, details: String = "",
+    folder: String = "", marker: String = MARKER, quick: Boolean = false, details: Boolean = false,
+    pieces: Boolean = false,
 ): List<String> = buildList {
     addAll(baseArgs(tools, paths.cacheDir))
     addAll(retryArgs())
@@ -347,13 +364,14 @@ fun downloadCommand(
     addAll(archiveArgs(options, paths))
     addAll(listOf(
         "--paths", paths.root,
-        "--paths", "temp:${paths.incomplete}",
+        "--paths", "temp:${paths.staging(pieces)}",
         "--output", outputTemplate(source, options, folder),
         "--http-chunk-size", "8M",
         "--concurrent-fragments", options.fragments.toString(),
     ))
+    if (tools.pluginDir.isNotEmpty()) addAll(listOf("--use-postprocessor", STREAMS_STEP))
     if (options.splitChapters) addAll(listOf("--split-chapters", "--output", "chapter:${chapterTemplate(source, options, folder)}"))
-    addAll(mediaArgs(source, options, plainFiles = quick || details.isNotEmpty()))
+    addAll(mediaArgs(source, options, pieces))
     if (options.kind == "audio") {
         // ffmpeg's own progress, written as it converts; quoted, since yt-dlp splits these arguments like a shell.
         addAll(listOf("--postprocessor-args", "ExtractAudio+ffmpeg_o:-progress \"${paths.convertProgress}\""))
@@ -372,7 +390,7 @@ fun downloadCommand(
     addAll(structuredOutputArgs(paths.journal, marker))
     addAll(playlistListArgs(paths.lists))
     addAll(when {
-        details.isNotEmpty() -> listOf("--load-info-json", details)
+        details -> listOf("--load-info-json", "-")
         urls.isNotEmpty() -> urlArgs(urls, paths.jobDir).first
         else -> listOf("--", url)
     })

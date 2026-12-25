@@ -86,6 +86,9 @@ private fun listPage(items: List<JsonElement>): ListPage? {
     return ListPage(entries, next)
 }
 
+/** A YouTube video's cover, small enough for a row of a list. */
+internal fun youTubeCover(id: String) = "https://i.ytimg.com/vi/$id/mqdefault.jpg"
+
 /** One listed video as yt-dlp's entry; null when it isn't a video. */
 private fun listEntry(lockup: JsonObject): JsonObject? {
     val id = lockup["contentId"].text()
@@ -96,6 +99,7 @@ private fun listEntry(lockup: JsonObject): JsonObject? {
         put("id", id)
         put("title", lockup.at("metadata", "lockupMetadataViewModel", "title", "content").text())
         put("url", "https://www.youtube.com/watch?v=$id")
+        put("thumbnail", youTubeCover(id))
         badges.firstNotNullOfOrNull { clockSeconds(it.at("thumbnailBadgeViewModel", "text").text()) }?.let { put("duration", it) }
     }
 }

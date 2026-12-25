@@ -6,9 +6,10 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass, field
-from typing import Literal
-from urllib.parse import parse_qsl, parse_qs, urlencode, urlparse, urlunparse
+from typing import Any, Literal
+from urllib.parse import parse_qsl, parse_qs, quote_plus, urlencode, urlparse, urlsplit, urlunparse
 
+from gfgmd.config.defaults import BrowserDefaults
 from gfgmd.core.sites import Site, resolve_site, site_by_key
 
 # "post" is one post that may hold several videos (an X post, an Instagram carousel); "profile" is a
@@ -77,6 +78,66 @@ def as_link(text: str) -> str:
     """The text with "https://" in front when it is a site's address and path typed without it."""
     text = text.strip()
     return f"https://{text}" if _BARE_LINK.match(text) else text
+
+
+# Typed without "https://": a server's name ("site.com", "site.com/video"), and a PC's own or one on the
+# local network, which rarely has a certificate ("localhost:8000", "192.168.1.5/film").
+_SERVER = re.compile(r"^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*\.?(?::\d+)?(?:[/?#]\S*)?$", re.IGNORECASE)
+_LOCAL_SERVER = re.compile(r"^(?:localhost|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:[/?#]\S*)?$", re.IGNORECASE)
+_SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
+SEARCH_PAGE = BrowserDefaults.SEARCH_PAGES[BrowserDefaults.DEFAULT_SEARCH]
+
+
+def check_search(address: str) -> str:
+    """Return a custom search engine's address, or raise ValueError when it can't be one."""
+    address = address.strip()
+    if "%s" not in address or web_address(address) != address or "%s" in urlsplit(address).netloc:
+        raise ValueError("Type the search page's address with %s for the words, such as https://site.example/?q=%s.")
+    return address
+
+
+def search_page(browser: dict[str, Any]) -> str:
+    """The search engine the browser settings name, as an address with %s for the words."""
+    code = browser.get("search", BrowserDefaults.DEFAULT_SEARCH)
+    if code == BrowserDefaults.CUSTOM:
+        try:
+            return check_search(str(browser.get("search_custom", "")))
+        except ValueError:
+            return SEARCH_PAGE
+    return BrowserDefaults.SEARCH_PAGES.get(code, SEARCH_PAGE)
+
+
+def web_address(text: str) -> str:
+    """The web page's address that was typed, made whole; "" when it is none."""
+    text = text.strip()
+    if _LOCAL_SERVER.match(text):
+        return f"http://{text}"
+    if _SERVER.match(text):
+        return f"https://{text}"
+    if text.lower().startswith(("https://", "http://")):
+        try:
+            return check_url(text)
+        except ValueError:
+            return ""
+    return ""
+
+
+def shown_address(address: str) -> str:
+    """An address as the bar shows it while nobody types: "m.site.test" for "https://m.site.test/". One that
+    isn't encrypted keeps its "http://"."""
+    rest = address.removeprefix("https://")
+    if rest == address:
+        return address
+    rest = rest.removeprefix("www.")
+    host, _, path = rest.partition("/")
+    return rest if path else host
+
+
+def browse_address(text: str, search: str = SEARCH_PAGE) -> str:
+    """The page an address bar opens for what was typed: the address, or a web search for words. "" for
+    nothing, and for addresses that aren't web pages ("file:", "javascript:")."""
+    text = text.strip()
+    return web_address(text) or (search.replace("%s", quote_plus(text)) if text and not _SCHEME.match(text) else "")
 
 
 def check_url(url: str) -> str:

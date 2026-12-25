@@ -72,10 +72,10 @@ def test_subtitles_and_lyrics_follow_their_file_but_partial_files_dont(tmp_path)
     assert [p.name for p in with_sidecars(tmp_path / "Song [x].mp3")] == ["Song [x].mp3"]
 
 
-def _sealed(monkeypatch, lock: GfgLock | None, batch: SealBatch) -> str:
+def _sealed(monkeypatch, lock: GfgLock | None, batch: SealBatch) -> tuple[str, bool]:
     monkeypatch.setattr(vault_sealer.gfglock, "find", lambda: lock)
-    messages: list[str] = []
-    sealer = VaultSealer(messages.append)
+    messages: list[tuple[str, bool]] = []
+    sealer = VaultSealer(lambda message, _job_id, sealed: messages.append((message, sealed)))
     sealer.seal(batch)
     sealer.wait()
     return messages[0]
@@ -85,13 +85,13 @@ def test_a_sealed_download_reports_what_went_into_the_vault(monkeypatch, fake_cl
     clip = tmp_path / "Clip.mp4"
     clip.write_text("x")
     batch = SealBatch("a1", "pin-ok", "Personal", "Videos", [clip])
-    assert _sealed(monkeypatch, GfgLock(fake_cli, "3.2.2", ""), batch) == "Saved 1 file into the vault Personal."
+    assert _sealed(monkeypatch, GfgLock(fake_cli, "3.2.2", ""), batch) == ("Saved 1 file into the vault Personal.", True)
 
 
 def test_a_changed_vault_key_or_a_missing_gfglock_keeps_the_files(monkeypatch, fake_cli, tmp_path) -> None:
     clip = tmp_path / "Clip.mp4"
     clip.write_text("x")
-    message = _sealed(monkeypatch, GfgLock(fake_cli, "3.2.2", ""), SealBatch("a1", "wrong", "Personal", "Videos", [clip]))
-    assert "key changed" in message and clip.exists()
-    message = _sealed(monkeypatch, None, SealBatch("a1", "pin-ok", "Personal", "Videos", [clip]))
-    assert "needs gfgLock" in message and clip.exists()
+    message, sealed = _sealed(monkeypatch, GfgLock(fake_cli, "3.2.2", ""), SealBatch("a1", "wrong", "Personal", "Videos", [clip]))
+    assert "key changed" in message and not sealed and clip.exists()
+    message, sealed = _sealed(monkeypatch, None, SealBatch("a1", "pin-ok", "Personal", "Videos", [clip]))
+    assert "needs gfgLock" in message and not sealed and clip.exists()

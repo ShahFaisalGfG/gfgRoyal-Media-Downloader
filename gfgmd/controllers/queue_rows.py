@@ -12,7 +12,9 @@ from typing import Any
 
 from gfgmd.core.naming import format_label
 from gfgmd.core.progress import PHASE_DOWNLOAD, PHASE_POST, PHASE_WAIT, Snapshot
-from gfgmd.utils.format import about_time, file_facts, format_bytes, format_duration, format_time_left, media_noun
+from gfgmd.core.store import PRIVATE_ORIGIN
+from gfgmd.utils.format import (about_time, file_facts, format_bytes, format_duration, format_received, format_time_left,
+                                media_noun)
 from gfgmd.utils.paths import file_url
 
 ROLES = ("rowKey", "rowType", "jobId", "itemId", "number", "title", "url", "site", "kind", "thumbnail", "jobState",
@@ -116,17 +118,14 @@ def running_values(snap: Snapshot) -> dict[str, Any]:
         if snap.convert_fraction >= 0:
             parts.append(f"{int(snap.convert_fraction * 100)}%")
         if snap.downloaded:
-            parts.append(f"{format_bytes(snap.downloaded)} downloaded")
+            parts.append(format_received(snap.downloaded, 0))
     else:
         moving = snap.downloaded > 0 or snap.total > 0 or snap.item_fraction > 0
         progress = snap.item_fraction if moving and stage != "Connection trouble, trying again" else -1.0
         if snap.size_guessed:
             pass
-        elif snap.total:
-            # "~" while the total is an estimate (the site gave no exact size), as the Android card shows it.
-            parts.append(f"{format_bytes(snap.downloaded)} of {'~' if snap.size_approx else ''}{format_bytes(snap.total)}")
-        elif snap.downloaded:
-            parts.append(format_bytes(snap.downloaded))
+        elif snap.total or snap.downloaded:
+            parts.append(format_received(snap.downloaded, snap.total, snap.size_approx))
         if snap.speed:
             parts.append(f"{format_bytes(int(snap.speed))}/s")
     if snap.eta >= 0 and not snap.is_live and snap.phase in (PHASE_DOWNLOAD, PHASE_POST):
@@ -198,6 +197,8 @@ def job_row(job: dict[str, Any], site_label: str, last_file: str, counts: dict[s
     total = int(job["items_total"] or 0)
     total = total if total > 1 else 0  # a list of one is that one video
     finished = sum(counts.get(name, 0) for name in FINISHED_ITEMS)
+    # A private download keeps nothing to start again from once it has ended.
+    private = job["origin"] == PRIVATE_ORIGIN
     if state == "done":
         progress = 1.0
     else:
@@ -211,11 +212,11 @@ def job_row(job: dict[str, Any], site_label: str, last_file: str, counts: dict[s
         "jobState": state, "statusText": STATE_TEXT.get(state, ""), "progress": progress, "detail": detail,
         "message": job["message"], "action": job["action"], "folder": job["output_root"], "lastFile": last_file,
         "canPause": state in ("queued", "scheduled", "waiting_live", "running", "retry_wait"),
-        "canResume": state in ("paused", "cancelled"),
+        "canResume": state == "paused" or state == "cancelled" and not private,
         # A finished download can only gain from Try again when something in it was skipped.
-        "canRetry": state in ("failed", "needs_auth")
+        "canRetry": not private and state in ("failed", "needs_auth")
         or (state == "done" and (counts.get("skipped", 0) > 0 or job["skip_ids_json"] not in ("", "[]"))),
-        "canRedownload": state == "done" and not job["input_path"],
+        "canRedownload": state == "done" and not job["input_path"] and not private,
         "entryCount": total, "savedCount": counts.get("done", 0), "expanded": expanded and total > 0,
         "format": format_label(last_file, options),
         "itemText": "" if not total or state == "done" else f"{finished} of {total} {media_noun(noun_kind, total)}",
@@ -223,6 +224,20 @@ def job_row(job: dict[str, Any], site_label: str, last_file: str, counts: dict[s
         "duration": format_duration(float(record.get("duration") or 0))
         if record and not total and record.get("duration") else "",
     }
+
+
+def unnamed_rows(rows: list[dict[str, Any]], title: str) -> list[dict[str, Any]]:
+    """A download's rows without what it is: `title` for its name, and a number for each of its videos.
+    Its link stays only where Open in Browser needs it."""
+    kept = {"thumbnail": "", "lastFile": "", "site": "", "duration": "", "facts": []}
+    for row in rows:
+        entry = row["rowType"] == "entry"
+        noun = media_noun("audio" if row["kind"] == "audio" else "video", 1).capitalize()
+        if not entry and not row["message"] and row["detail"] == row["site"]:
+            row["detail"] = ""
+        row.update(kept, title=f"{noun} {row['number']}" if entry else title,
+                   url=row["url"] if row["action"] == "open_browser" else "")
+    return rows
 
 
 def entry_row(job: dict[str, Any], item: dict[str, Any], number: int, kind: str, record: dict[str, Any] | None,

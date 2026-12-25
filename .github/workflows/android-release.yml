@@ -50,7 +50,11 @@ jobs:
       - name: Install the Android platform
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" "ndk;27.1.12297006" > /dev/null
+
+      # The Browser's ad blocker (android/blocker) is Rust; the runner has rustup.
+      - name: Install the Rust targets
+        run: rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
 
       # The phone's engine is a port of gfgmd/core and is tested against vectors the desktop engine
       # writes; a release stops when gfgmd/core changed and the port wasn't brought along.

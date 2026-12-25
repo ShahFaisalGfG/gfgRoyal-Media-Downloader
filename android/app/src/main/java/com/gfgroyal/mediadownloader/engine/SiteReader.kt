@@ -10,8 +10,11 @@ import com.gfgroyal.mediadownloader.core.RedditPost
 import com.gfgroyal.mediadownloader.core.STRICT_JSON
 import com.gfgroyal.mediadownloader.core.Source
 import com.gfgroyal.mediadownloader.core.hlsFormats
+import com.gfgroyal.mediadownloader.core.infoFromMirror
 import com.gfgroyal.mediadownloader.core.infoFromReddit
 import com.gfgroyal.mediadownloader.core.infoFromVimeo
+import com.gfgroyal.mediadownloader.core.mirrorPage
+import com.gfgroyal.mediadownloader.core.mirrorVideo
 import com.gfgroyal.mediadownloader.core.mpdFormats
 import com.gfgroyal.mediadownloader.core.mpdSeconds
 import com.gfgroyal.mediadownloader.core.quickInfoFrom
@@ -41,17 +44,21 @@ import java.io.IOException
 class SiteRead(val info: JsonObject? = null, val elsewhere: String = "")
 
 /**
- * Reads posts of the sites yt-dlp can't read without an account, from the pages those sites serve to
- * everyone (core/Reddit.kt, core/Vimeo.kt). It sends no cookies, and leaves a post its site shows only to
- * some people to a sign-in.
+ * Reads video metadata and stream lists from public pages. It sends no cookies and leaves a post
+ * its site shows only to some people to a sign-in.
  */
 class SiteReader {
     /** True when this reads [source]'s site. */
-    fun covers(source: Source): Boolean = source.site == "reddit" || source.site == "vimeo"
+    fun covers(source: Source): Boolean =
+        source.site == "reddit" || source.site == "vimeo" || mirrorVideo(source.sourceId).isNotEmpty()
 
     /** Read [url]; null when it isn't one post. Throws AnalyzeError when the site says no, IOException when it can't be reached. */
     suspend fun read(source: Source, url: String): SiteRead? = withContext(Dispatchers.IO) {
-        if (source.site == "reddit") reddit(url) else vimeo(url)
+        when (source.site) {
+            "reddit" -> reddit(url)
+            "vimeo" -> vimeo(url)
+            else -> mirror(url)
+        }
     }
 
     private suspend fun reddit(url: String): SiteRead? = coroutineScope {
@@ -97,6 +104,16 @@ class SiteReader {
         val seconds = (config["video"] as? JsonObject)?.get("duration").text().toDoubleOrNull() ?: 0.0
         val pieces = if (streams.isEmpty()) emptyList() else page(streams)?.let { hlsFormats(it, streams, seconds) }.orEmpty()
         infoFromVimeo(config, vimeoFormats(files.awaitAll(), pieces))?.let { SiteRead(it) }
+    }
+
+    private fun mirror(url: String): SiteRead? {
+        val about = page(url)?.let { mirrorPage(url, it) } ?: return null
+        val master = try {
+            page(about.playlist)
+        } catch (error: IOException) {
+            null // yt-dlp can still read the page's fallback file
+        }
+        return master?.let { infoFromMirror(url, about, it) }?.let { SiteRead(it) }
     }
 
     /** [format] with its file's exact size, which the server knows. */

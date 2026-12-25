@@ -382,8 +382,7 @@ def install(package: Package, tools_root: Path, progress: Progress | None = None
     archive = download(resolved.download_url, downloads / resolved.asset, resolved.sha256, progress,
                        cancel, opener)
     progress("Unpacking", 0, 0)
-    version = resolved.tag or resolved.sha256[:12]
-    folder_name = f"{_slug(version)}-{resolved.sha256[:8]}"
+    folder_name = version_folder(resolved)
     staging = tools_root / ".staging" / f"{package.tool}-{folder_name}"
     shutil.rmtree(staging, ignore_errors=True)
     if package.bare_exe:
@@ -440,8 +439,10 @@ def first_start(name: str, path: str, cancel: threading.Event | None = None) -> 
     return "", why
 
 
-def _slug(text: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]", "_", text)[:40] or "release"
+def version_folder(resolved: Resolved) -> str:
+    """The folder one version of a package is kept in."""
+    version = re.sub(r"[^A-Za-z0-9._-]", "_", resolved.tag or resolved.sha256[:12])[:40]
+    return f"{version}-{resolved.sha256[:8]}"
 
 
 def update_manifest(tools_root: Path, entries: dict[str, Any]) -> None:

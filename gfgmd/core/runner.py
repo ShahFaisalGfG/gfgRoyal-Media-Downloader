@@ -41,15 +41,17 @@ def child_environment(extra: Mapping[str, str] | None = None) -> dict[str, str]:
 
 
 class ProcessRunner:
-    """Start argv once; `on_line` receives every stdout and stderr line, from reader threads."""
+    """Start argv once; `on_line` receives every stdout and stderr line, from reader threads. `feed` is
+    what the program reads from its input (nothing without it)."""
 
     def __init__(self, argv: Sequence[str], on_line: LineHandler, env: Mapping[str, str] | None = None,
-                 cwd: str | None = None, max_line_bytes: int = MAX_LINE_BYTES) -> None:
+                 cwd: str | None = None, max_line_bytes: int = MAX_LINE_BYTES, feed: bytes = b"") -> None:
         self._argv = list(argv)
         self._on_line = on_line
         self._max_line = max_line_bytes
         self._env = child_environment(env)
         self._cwd = cwd
+        self._input = feed
         self._group: ProcessGroup | None = None
         self._readers: list[threading.Thread] = []
         self._lock = threading.Lock()
@@ -64,7 +66,7 @@ class ProcessRunner:
         """Launch the program; raises OSError when it can't be started."""
         group = ProcessGroup(responsive=responsive(), on_wait=self._turn)
         try:
-            process = group.launch(self._argv, self._env, self._cwd)
+            process = group.launch(self._argv, self._env, self._cwd, feed=bool(self._input))
         except OSError:
             group.close()
             raise
@@ -77,6 +79,10 @@ class ProcessRunner:
             threading.Thread(target=self._read, args=(process.stdout, "out"), daemon=True, name="gfgmd-out"),
             threading.Thread(target=self._read, args=(process.stderr, "err"), daemon=True, name="gfgmd-err"),
         ]
+        if process.stdin is not None:
+            # More than a pipe holds waits for the program to read it, so not on this thread.
+            self._readers.append(threading.Thread(target=self._write, args=(process.stdin,), daemon=True,
+                                                  name="gfgmd-in"))
         for reader in self._readers:
             reader.start()
 
@@ -108,6 +114,14 @@ class ProcessRunner:
     def _turn(self, waiting: bool) -> None:
         """Pass on that the program's finishing step waits its turn, or goes on."""
         self._on_line(TURN_STREAM, TURN_WAIT if waiting else TURN_GO)
+
+    def _write(self, stream: IO[bytes]) -> None:
+        """Hand the program its input, then end it."""
+        try:
+            with stream:
+                stream.write(self._input)
+        except (OSError, ValueError):
+            pass  # the program ended without reading it all
 
     def _read(self, stream: IO[bytes], name: str) -> None:
         """Split a pipe into lines on "\\n" and "\\r" (ffmpeg redraws progress with "\\r").
@@ -152,9 +166,9 @@ class ProcessRunner:
 
 def run_to_completion(argv: Sequence[str], on_line: LineHandler, stop_event: threading.Event | None = None,
                       env: Mapping[str, str] | None = None, cwd: str | None = None,
-                      max_line_bytes: int = MAX_LINE_BYTES) -> tuple[int, bool]:
+                      max_line_bytes: int = MAX_LINE_BYTES, feed: bytes = b"") -> tuple[int, bool]:
     """Run argv until it exits or `stop_event` is set; returns (exit code, stopped)."""
-    runner = ProcessRunner(argv, on_line, env, cwd, max_line_bytes)
+    runner = ProcessRunner(argv, on_line, env, cwd, max_line_bytes, feed)
     runner.start()
     watcher: threading.Thread | None = None
     done = threading.Event()

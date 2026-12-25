@@ -31,6 +31,7 @@ It grew out of YouTube Video Downloader, an earlier command-line script. Version
 - [Download & Install](#download--install)
 - [Quick Start](#quick-start)
 - [Search](#search)
+- [Browser](#browser)
 - [Video and Audio Formats](#video-and-audio-formats)
 - [Lyrics](#lyrics)
 - [Extract Audio](#extract-audio)
@@ -76,6 +77,7 @@ It grew out of YouTube Video Downloader, an earlier command-line script. Version
 - 🎵 **Music your way**: MP3 at 320 kbps by default, or 64 to 256 kbps, M4A, Opus, OGG, lossless FLAC or WAV, or the site's own stream; the thumbnail becomes a square album cover, and artist and title go in the tags
 - 🎤 **Synced lyrics**: songs get a timed `.lrc` file from the site's captions, or from LRCLIB when the length matches, and plain lyrics in the file's tags
 - 🔎 **Search**: type words in the search box to search YouTube, or YouTube Music's songs with Audio chosen, and download one result or several
+- 🌐 **Browser**: open a page, watch its video, and choose **Download** without leaving the app, up to the quality the page's own player uses, with tabs, a speed dial, and ads and trackers blocked; **Incognito** leaves no history, cookies, or sign-ins behind
 - ✂️ **Parts and chapters**: download only part of a video by its times or one of its chapters, or save one file per chapter (an album video becomes one song each, numbered and tagged)
 - 🖼️ **Pictures**: a post's pictures saved with its videos (Instagram, X, Reddit, Pinterest, TikTok, Facebook, Tumblr, Bluesky), a post with pictures only, picture sites (pixiv, DeviantArt, Imgur, ArtStation, Flickr), and direct links to pictures
 - 🟢 **Spotify**: playlists, albums, and songs, each song found on YouTube and saved as "Artist - Title" with Spotify's title, artists, album, track number, and cover
@@ -166,6 +168,24 @@ Drag links from the browser onto the window to queue them, or drop a `.txt` file
 Type words in the round search box (**Ctrl+K**) and press **Search** inside it: the results show where Download options open, each with its thumbnail, title, channel, length, and views. With **Audio** chosen under **Save as** it searches YouTube Music's songs; otherwise, YouTube. **Download** on a result follows Smart Mode (at once, or Download options first); tick several and **Download selected** takes them all. **More results** shows up to 50, Esc closes the results, and a search made in the last ten minutes comes back at once. Words pasted into the box search too.
 
 From the command line, `gfgmd search WORDS` lists the results with their links (`--music` for songs, `--limit N` for how many).
+
+---
+
+## Browser
+
+The **Browser** page (**Ctrl+2**) opens web pages inside the app, for watching a video first, or when a link offers less than its page does:
+
+1. Type an address, or words to search the web, and play the video.
+2. Click **Download**. One video opens Download options with its qualities; several show a list to pick from.
+3. It downloads in **Downloads** like any other video.
+
+- **Tabs** work as in any browser and come back after a restart. A new tab shows your **speed dial**; the pin beside the address adds the open page to it.
+- **Ads and trackers are blocked** by uBlock Origin Lite and Ghostery, which keep themselves up to date. The shield beside the address allows a site's ads.
+- Preferences > Network has the **search engine** and the **DNS** server, which downloads use too.
+
+**Open in Browser** appears when a link holds no video the app can use, or only a low quality. **Incognito** keeps a separate session that is deleted when you leave it; a download started there goes on, and only the saved file stays. Preferences > Network > **Browsing data** clears Normal's history, sign-ins, and site data.
+
+Copy-protected videos can't be downloaded, and Google doesn't allow signing in from a browser inside an app, so sign in to YouTube on the Sign-ins page. More in the [user guide](docs/user-guide.md#browser).
 
 ---
 
@@ -264,11 +284,11 @@ Checks run while the app is open or in the tray; turn on **Start with Windows** 
 
 ## Vault
 
-A vault is a virtual encrypted partition made by [gfgLock](https://github.com/ShahFaisalGfG/gfgLock), a free encryption app by the same developer: it keeps files encrypted with its own password, and unlocked in gfgLock it opens as a drive in File Explorer. The **Vault** tab (**Ctrl+5**) saves your downloads into one.
+A vault is a virtual encrypted partition made by [gfgLock](https://github.com/ShahFaisalGfG/gfgLock), a free encryption app by the same developer: it keeps files encrypted with its own password, and unlocked in gfgLock it opens as a drive in File Explorer. The **Vault** tab (**Ctrl+6**) saves your downloads into one.
 
 1. Without gfgLock, the tab offers **Download**: it gets the gfgLock that matches this copy of the app (the installer for your account, the one for every account, or the portable exe kept with this app's data), checks its publisher signature and SHA-256 checksum, and installs it with no further questions. Installing for every account shows Windows' administrator prompt once. A gfgLock you already have, of any kind, is found and used instead.
 2. Click **Create vault**: gfgLock opens to make a vault that takes your downloads while it is locked, and to save its recovery key. Then click **Use for downloads** on its card in the Vault tab and type the vault's password. The password is checked by gfgLock and not kept; it makes sure downloads only go into a vault you can open, and the key it opens is the one pinned.
-3. From then on, each finished download, with its subtitles and lyrics, is sealed into the vault's Videos, Music, or Pictures folder, even while the vault is locked (it joins at the next unlock). The vault's card says **New downloads are saved here**, and the Library keeps no title, path, or thumbnail of these downloads. **Stop using for downloads** on that card saves downloads in your folders again, with no password.
+3. From then on, each finished download, with its subtitles and lyrics, is sealed into the vault's Videos, Music, or Pictures folder, even while the vault is locked (it joins at the next unlock). The vault's card says **New downloads are saved here**. In Downloads and in notifications these are named **Vault download**, with no title, link, or thumbnail; once the files are in the vault, the download leaves the list, and the Library keeps nothing of it. **Stop using for downloads** on that card saves downloads in your folders again, with no password.
 
 While a vault download runs, its files are kept in a private folder inside this app's data folder, left out of Windows Search, and never in your Videos or Music folders; once sealed, they are deleted from it. They are on the disk unencrypted only for that time, as any download is until it finishes.
 
@@ -334,7 +354,7 @@ A video downloaded before isn't downloaded twice: its entry reads **Already down
 | Ctrl+Shift+O | Open Download options for the link |
 | Space | Pause or resume the selected download |
 | Ctrl+Shift+P | Pause or resume every download |
-| Ctrl+1 to Ctrl+5 | Downloads, Library, Subscriptions, Sign-ins, Vault |
+| Ctrl+1 to Ctrl+6 | Downloads, Browser, Library, Subscriptions, Sign-ins, Vault |
 | Ctrl+, | Preferences |
 | Ctrl+Q | Quit (closing the window keeps the app in the tray; asks first while downloading) |
 
@@ -350,7 +370,7 @@ In the players, Space or K plays or pauses, J and L go back or ahead 10 seconds,
 
 ## Privacy and Security
 
-- **No accounts, no telemetry, no ads.** The app contacts the sites you download from, GitHub and Codeberg (for its own updates and the tools), LRCLIB for lyrics, YouTube's search when you search, Spotify's public pages for Spotify links, and nothing else. The [privacy policy](PRIVACY.md) lists each connection; the installers let you turn off the ones the app makes on its own, and Preferences turns them off at any time.
+- **No accounts, no telemetry, no ads.** The app contacts the sites you download from, GitHub and Codeberg (for its own updates and the tools), LRCLIB for lyrics, YouTube's search when you search, Spotify's public pages for Spotify links, the pages you open in Browser (and the search engine you chose there), the DNS server you choose, if any, and nothing else. The [privacy policy](PRIVACY.md) lists each connection; the installers let you turn off the ones the app makes on its own, and Preferences turns them off at any time.
 - **Sign-ins stay on your PC**, encrypted for your Windows account, and are never written to logs.
 - **Verified downloads.** The download tools must match their published checksums, and app updates must carry the release signature.
 - **No administrator rights** are needed to run the app or to install it for your account.
@@ -368,7 +388,7 @@ Releases are built from this repository by GitHub Actions and signed through Sig
 - Committers and reviewers: [Shah Faisal](https://github.com/ShahFaisalGfG)
 - Approvers: [Shah Faisal](https://github.com/ShahFaisalGfG)
 
-Privacy policy: see [PRIVACY.md](PRIVACY.md). This program connects only to the sites you use, GitHub, Codeberg, and LRCLIB, as that page describes.
+Privacy policy: see [PRIVACY.md](PRIVACY.md). This program connects only to the sites and searches you use, GitHub, Codeberg, and LRCLIB, as that page describes.
 
 ---
 
@@ -378,6 +398,7 @@ Privacy policy: see [PRIVACY.md](PRIVACY.md). This program connects only to the 
 |---|---|
 | **Sign-in needed** / **This is private. Sign in with an account that can see it** | Sign in to the site on the Sign-ins page; waiting downloads and the link you opened continue on their own |
 | **This is private** / **removed** / **isn't available in your country** | The video is skipped; the rest of the playlist continues |
+| **The video's link has expired** | Click **Open in Browser**, play the video, and click **Download**: the same download goes on |
 | **The drive is full** | Downloads pause; free some space or choose another folder, then **Resume all** |
 | **The site wants to check that you aren't a bot** | The app updates its download tools and tries again; signing in to the site usually ends these checks |
 | **The download tools are missing or damaged** | Click **Update tools** on the download (it installs them all again), or **Download tools** in Preferences > Tools when they're missing; **Previous version** after a bad update |

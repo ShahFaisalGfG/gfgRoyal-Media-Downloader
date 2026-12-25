@@ -15,6 +15,19 @@ yt-dlp supports, straight into your phone's Download folder.
   Bandcamp) as audio and everything else as video.
 - **Search.** Type in the search box to find videos on YouTube, or with Save as Audio, songs on
   YouTube Music. Tap a result's download button.
+- **Browser.** Open a page inside the app, watch its video, and tap **Download** to pick from the
+  qualities the page's own player uses; several videos on a page show a list. **Open in Browser** appears
+  when a link holds no video the app can use, or only a low quality. **Incognito**, in the tabs view, keeps a separate
+  session: closing it clears its history, cookies, and sign-ins, its downloads finish, and only the saved
+  files stay. It needs a current Android System WebView.
+- **Tabs and speed dial.** Tabs come back after a restart. In the tabs view, slide a tab away to close it,
+  hold it and drag it onto another to make a group, or hold it and let go to select several. A closed
+  group stays in the groups view until you delete it. A new tab shows your favorite sites as tiles.
+- **Ads and trackers blocked**, with uBlock Origin's and Ghostery's lists. The shield beside the address
+  allows a site's ads; **Settings > Browser** turns blocking off and removes the lists.
+- **Your search engine, DNS, and lock.** **Settings > Browser** picks the search engine and an encrypted DNS
+  server, which downloads use too. **Lock Incognito** asks for your fingerprint, face, or screen lock when you
+  come back to open Incognito tabs. The same place clears Normal's data.
 - **Where files go.** Into `Download/gfgRoyal`: songs in `Audio`, videos in `Video`, pictures in
   `Image`, and a playlist in a folder named after it, where your gallery, music player, and Files app
   find them. **Settings > Downloads > Save to** picks another folder. Files saved before stay where
@@ -25,10 +38,12 @@ yt-dlp supports, straight into your phone's Download folder.
   music, or pictures, sort, and search.
 - **Built-in players.** Songs play in the app and on in the background, with the media notification,
   lock-screen and Bluetooth controls, a queue, shuffle, repeat, speed, and synced lyrics (also full
-  screen). Videos play full screen in landscape with picture-in-picture, gestures (double-tap to skip
-  10 seconds, swipe for brightness and volume, pinch to fill), subtitles and audio and video track
-  choices, and resume where you left off. **Settings > Video player** sets whether subtitles show and
-  which subtitle and audio language to prefer when a video has more than one. Pictures open in a
+  screen). Videos play at the top of the screen with the Library's other videos listed under them, and the
+  next one starts when one ends. The full-screen button, or turning the phone, fills the screen, where
+  swipes set brightness and volume and a pinch fills it. Double-tap skips 10 seconds, and there are
+  picture-in-picture, speed, and subtitle, audio, and video track choices; each video resumes where you
+  left off. **Settings > Video player** sets whether subtitles show, which subtitle and audio language to
+  prefer, and whether the next video plays. Pictures open in a
   viewer with zoom and swipe. **Open with** sends a file to another app, and gfgLock's file browser
   opens its pictures, videos, and songs here.
 - **Music with lyrics.** Songs get their cover, artist, title, and timed lyrics, from the video's
@@ -39,8 +54,11 @@ yt-dlp supports, straight into your phone's Download folder.
   can't read the link, and reads it again once you have. You can also sign in to the site in Settings.
   Sign-ins are encrypted with a key Android keeps for this app.
 - **gfgLock vaults.** With [gfgLock](https://github.com/ShahFaisalGfG/gfgLock) installed, pair a vault
-  in Settings and turn on **Save to gfgLock** for a download: the file goes into the encrypted vault and
-  never into the phone's folders.
+  in Settings and tap the lock on a download's sheet: the file goes into the encrypted vault and
+  never into the phone's folders. Downloads and notifications call it **Vault download**, with no title or
+  picture, and once it is in the vault it leaves Downloads and never shows in the Library. If gfgLock
+  can't take a file, the finished download waits in the app's private folder, and **Try again** hands it
+  over without downloading it again.
 - **Downloads resume.** A paused download, or one cut off by a restart, carries on where it stopped.
   **Settings > Downloads > Background downloads** keeps Android's battery saving from stopping them.
 - **Light and dark.** The app follows your phone's light or dark mode, or keeps the one you pick in
@@ -50,10 +68,10 @@ yt-dlp supports, straight into your phone's Download folder.
 
 ## Screenshots
 
-| | Downloads | A link | Library | Settings |
-|---|---|---|---|---|
-| Light | <img src="screenshots/downloads.webp" width="180" alt="Downloads"> | <img src="screenshots/sheet.webp" width="180" alt="A link's qualities"> | <img src="screenshots/library.webp" width="180" alt="Library"> | <img src="screenshots/settings.webp" width="180" alt="Settings"> |
-| Dark | <img src="screenshots/downloads_dark.webp" width="180" alt="Downloads in the dark theme"> | <img src="screenshots/sheet_dark.webp" width="180" alt="A link's qualities in the dark theme"> | <img src="screenshots/library_dark.webp" width="180" alt="Library in the dark theme"> | <img src="screenshots/settings_dark.webp" width="180" alt="Settings in the dark theme"> |
+| | Downloads | A link | Browser | Library | Video player | Settings |
+|---|---|---|---|---|---|---|
+| Light | <img src="screenshots/downloads.webp" width="140" alt="Downloads"> | <img src="screenshots/sheet.webp" width="140" alt="A link's qualities"> | <img src="screenshots/browser.webp" width="140" alt="Browser"> | <img src="screenshots/library.webp" width="140" alt="Library"> | <img src="screenshots/player.webp" width="140" alt="A video over its queue"> | <img src="screenshots/settings.webp" width="140" alt="Settings"> |
+| Dark | <img src="screenshots/downloads_dark.webp" width="140" alt="Downloads in the dark theme"> | <img src="screenshots/sheet_dark.webp" width="140" alt="A link's qualities in the dark theme"> | <img src="screenshots/browser_dark.webp" width="140" alt="Browser in the dark theme"> | <img src="screenshots/library_dark.webp" width="140" alt="Library in the dark theme"> | <img src="screenshots/player_dark.webp" width="140" alt="A video over its queue in the dark theme"> | <img src="screenshots/settings_dark.webp" width="140" alt="Settings in the dark theme"> |
 
 *Big Buck Bunny* is by the Blender Foundation (CC BY 3.0).
 
@@ -91,8 +109,39 @@ see those fallbacks on any phone.
 captions and lyrics, audio extraction, and the signed update feed). It has no Android code, so its tests
 run on the PC, and they replay vectors the desktop engine writes, so the two stay in step. The readers
 beside it are the phone's own: YouTube's videos, playlists, and mixes come straight from its services, and
-Reddit and Vimeo posts from the pages those sites show everyone (`engine/SiteReader.kt` fetches them). A
+Reddit, Vimeo, and mirror posts from the pages those sites show everyone (`engine/SiteReader.kt` fetches them). A
 download starts from the details the link sheet read (`--load-info-json`), so the link isn't read twice.
+
+YouTube's plain files go through a second yt-dlp plugin, `assets/ytdlp-plugin/gfgmd_streams.py`. A file's
+address names two servers, and the first is often a cache at the internet provider that can be down or
+overloaded. The plugin asks the first for a small sample, asks the second as well when the sample takes
+longer than 0.8 seconds, downloads from whichever delivers first, and fetches the file in 4 MB pieces,
+eight at once. It says which server answered and how large each file it splits is, on yt-dlp's output: the
+progress takes the size from there, and `adb logcat -s JobRunner` shows both. Its tests are in
+`tests/test_android_streams.py` and run with the desktop's.
+
+On every site a video's plain files come before its streams in pieces: they start sooner, and their size is
+known. When a try's server refuses or sends nothing at all, the next one takes the other kind.
+
+The Browser tab is Android System WebView (`browser/WebPage.kt`), which introduces itself as Chrome on the
+phone. It notes the stream lists and files a page asks for and asks the page's players what they play;
+`core/PageMedia.kt`, the port of `gfgmd/core/page_media.py`, picks the videos out of that, and yt-dlp
+downloads the chosen one with the page's address and cookies, which reach it through its input, never a
+file. Normal and Incognito are separate WebView profiles (`browser/BrowserProfiles.kt`), apart from the
+one the sign-in window uses. Closing Incognito clears its profile at once; Android removes the emptied
+folder when the app next starts, since a profile can't be deleted while the app that used it runs. An
+older WebView (110, for one) has no profiles: Incognito is off, and Normal shares the sign-in window's.
+Ads and trackers are blocked by Brave's adblock-rust, in `blocker/` with the few functions the app calls
+(`src/lib.rs`, `src/jni.c`, `engine/BlockEngine.kt`). WebView can't run extensions, so `engine/BlockerFiles.kt`
+fetches uBlock Origin's lists and page scripts and the advertising and analytics rules of Ghostery's
+tracker list, checks each against GitHub's checksum, and keeps the previous set in case the new one doesn't
+open. `browser/PageBlocker.kt` answers a page's requests, puts in the scripts for its site before its own run,
+and hides what is left of the ads (`assets/block.js`). uBlock Origin's scripts are modules, which a hidden
+WebView without a network turns into what the engine reads (`assets/scripts.html`).
+
+Only `https` pages open; debug builds also open `http` on the phone itself, for `tests/e2e/site.py`
+(`adb reverse tcp:8931 tcp:8931` and `tcp:8932`, then open `localhost:8931`).
+
 To write the vectors again:
 
 ```powershell
@@ -125,7 +174,14 @@ To take the screenshots above again, with one emulator running (from the reposit
 .venv\Scripts\python.exe android\scripts\make_screenshots.py
 ```
 
-Builds need JDK 21 and the Android SDK (platform 36). Release builds are signed when
+Builds need JDK 21, the Android SDK (platform 36, and its NDK 27.1.12297006), and
+[Rust](https://rustup.rs) with the four Android targets, for the ad blocker:
+
+```powershell
+rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+```
+
+The first build compiles it for each processor type, which takes several minutes; the next ones reuse it. Release builds are signed when
 `GFGMD_ANDROID_KEYSTORE`, `GFGMD_ANDROID_KEYSTORE_PASSWORD`, `GFGMD_ANDROID_KEY_ALIAS`, and
 `GFGMD_ANDROID_KEY_PASSWORD` are set.
 

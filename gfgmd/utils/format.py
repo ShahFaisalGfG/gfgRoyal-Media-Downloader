@@ -17,6 +17,17 @@ def format_bytes(size: float) -> str:
     return f"{value:.1f} TB"
 
 
+def format_received(done: float, total: float, approx: bool = False) -> str:
+    """How much of a download is in: "130.0 of 180.0 MB" when both share a unit, else "820.0 KB of 1.2 GB";
+    "~" before a total that is an estimate, and "130.0 MB downloaded" when there is none (0)."""
+    received = format_bytes(done)
+    if not total:
+        return f"{received} downloaded"
+    whole = format_bytes(total)
+    number, _, unit = received.rpartition(" ")
+    return f"{number if whole.endswith(f' {unit}') else received} of {'~' if approx else ''}{whole}"
+
+
 def format_size(size: float) -> str:
     """A saved file's size as a list shows it: one decimal under 10 of a unit, none above, so sizes
     line up at a glance ("8.4 MB", "312 MB", "1.4 GB")."""

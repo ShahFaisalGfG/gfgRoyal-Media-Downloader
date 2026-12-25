@@ -33,6 +33,8 @@ import kotlinx.coroutines.launch
 class DownloadService : LifecycleService() {
     private var loop: CoroutineJob? = null
     private var title = ""
+    /** A private download isn't named here: phones can keep a list of past notifications. */
+    private var nameless = false
     private var finished = 0
     private var lastSaved = ""
 
@@ -65,12 +67,17 @@ class DownloadService : LifecycleService() {
                 val control = RunControl(job.id)
                 graph.queue.current = control
                 title = job.title.ifEmpty { job.url }
+                nameless = job.isPrivate
                 graph.runner.run(job, control)
                 graph.queue.current = null
                 val after = graph.db.jobs().get(job.id)
                 if (after?.state == JobState.DONE && after.saved > 0) {
                     finished += after.saved
-                    lastSaved = after.title
+                    lastSaved = if (after.intoVault) SAVED_TO_VAULT else after.title
+                }
+                if (after?.sealed == true) {
+                    graph.queue.remove(after.id)
+                    graph.say(SAVED_TO_VAULT)
                 }
                 if (after?.state == JobState.PAUSED && after.message.isNotEmpty()) {
                     graph.queue.pauseAll() // the storage is full: nothing else can be saved either
@@ -95,7 +102,7 @@ class DownloadService : LifecycleService() {
             val control = queue.current
             val snapshot = control?.let { queue.live.value[it.jobId] }
             if (control != null) {
-                val name = snapshot?.title?.ifEmpty { null } ?: title
+                val name = snapshot?.title?.takeIf { it.isNotEmpty() && !nameless } ?: title
                 Notifications.manager(this).notify(Notifications.PROGRESS_ID, Notifications.progress(this, name, snapshot.describe(), snapshot))
             }
             delay(1000)
@@ -119,6 +126,7 @@ class DownloadService : LifecycleService() {
         const val ACTION_PAUSE = "com.gfgroyal.mediadownloader.PAUSE"
         const val ACTION_CANCEL = "com.gfgroyal.mediadownloader.CANCEL"
         private const val MAX_AWAKE_MILLIS = 6L * 60 * 60 * 1000
+        private const val SAVED_TO_VAULT = "Saved to gfgLock"
     }
 }
 

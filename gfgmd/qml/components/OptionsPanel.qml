@@ -27,6 +27,8 @@ Rectangle {
     property bool _subtitlesEdited: false
     // The highest quality asked for: a video offered only lower shows as Best, and keeps the limit.
     property int heightLimit: 0
+    // Open in Browser, when the page may hold a better video than the link gave.
+    property bool offerBrowser: true
     // Advanced stays open or closed for the session.
     property bool advancedOpen: false
 
@@ -55,6 +57,7 @@ Rectangle {
     signal closed()
     // The link was added to the queue with these choices.
     signal queued()
+    signal browserRequested(string url)
 
     function _pref(key) { return prefsController.value(key) }
 
@@ -818,6 +821,7 @@ Rectangle {
                 Layout.fillWidth: true
                 visible: analyzeController.isPlaylist && analyzeController.selectable
                 model: analyzeController.entries
+                kind: analyzeController.songsOnly ? "audio" : "video"
             }
 
             Text {
@@ -854,6 +858,13 @@ Rectangle {
             elide: Text.ElideRight
         }
         Item { Layout.fillWidth: true; visible: analyzeController.ready }
+        AppButton {
+            visible: panel.offerBrowser && analyzeController.suggestsBrowser
+            text: "Open in Browser"
+            iconName: "globe"
+            toolTipText: "The page may have a higher quality"
+            onClicked: panel.browserRequested(analyzeController.link)
+        }
         AppButton {
             id: downloadButton
             kind: "primary"

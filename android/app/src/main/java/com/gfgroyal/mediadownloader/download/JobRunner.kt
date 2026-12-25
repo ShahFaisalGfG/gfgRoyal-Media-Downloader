@@ -19,7 +19,7 @@ import com.gfgroyal.mediadownloader.core.Snapshot
 import com.gfgroyal.mediadownloader.core.Source
 import com.gfgroyal.mediadownloader.core.canonicalUrl
 import com.gfgroyal.mediadownloader.core.array
-import com.gfgroyal.mediadownloader.core.explain
+import com.gfgroyal.mediadownloader.core.classify
 import com.gfgroyal.mediadownloader.core.folderName
 import com.gfgroyal.mediadownloader.core.PICTURES
 import com.gfgroyal.mediadownloader.core.PLAYER_AGENT
@@ -30,12 +30,14 @@ import com.gfgroyal.mediadownloader.engine.Analyzer
 import com.gfgroyal.mediadownloader.engine.Http
 import com.gfgroyal.mediadownloader.core.downloadCommand
 import com.gfgroyal.mediadownloader.core.finalName
+import com.gfgroyal.mediadownloader.core.forPageVideo
 import com.gfgroyal.mediadownloader.core.formatLabel
 import com.gfgroyal.mediadownloader.core.harmlessError
 import com.gfgroyal.mediadownloader.core.insideRoot
 import com.gfgroyal.mediadownloader.core.integer
 import com.gfgroyal.mediadownloader.core.judge
 import com.gfgroyal.mediadownloader.core.number
+import com.gfgroyal.mediadownloader.core.pageSource
 import com.gfgroyal.mediadownloader.core.readConvertProgress
 import com.gfgroyal.mediadownloader.core.removePartials
 import com.gfgroyal.mediadownloader.core.retryDelay
@@ -102,37 +104,66 @@ class JobRunner(
     private val lyrics: LyricsStep,
     private val extractor: AudioExtractor,
     private val inbox: GfgLockInbox,
-    private val publish: (Long, Snapshot?) -> Unit,
+    private val queue: DownloadQueue,
 ) {
     private val jobs = db.jobs()
 
     /** The job as it stands, and the files saved so far, so a retry doesn't save one twice. */
     private class Progress(var job: Job) {
         val savedPaths = mutableSetOf<String>()
+        val intoVault = job.intoVault
+
+        /** A private download, or one for a gfgLock vault: its row, the notification, and the log leave out what it is. */
+        val unnamed = job.isPrivate || intoVault
+
+        /** The download's own name, "" when its row has none. */
+        val title: String get() = if (unnamed) "" else job.title
+
+        /** [job] with the name and picture the site gave it, unless it is [unnamed]. */
+        fun named(title: String, thumbnail: String): Job =
+            if (unnamed) job else job.copy(title = title.ifEmpty { job.title }, thumbnail = thumbnail.ifEmpty { job.thumbnail })
     }
+
+    private fun publish(id: Long, snapshot: Snapshot?) = queue.publish(id, snapshot)
+
+    /** Show how far [run] is; one for a vault says nothing of what it is. */
+    private fun publish(run: Progress, snapshot: Snapshot) =
+        publish(run.job.id, if (run.intoVault) snapshot.copy(title = "", playlistTitle = "", thumbnail = "") else snapshot)
+
+    /** What the log says of yt-dlp's [text]: an unnamed download's leaves out its addresses and names. */
+    private fun logged(run: Progress, text: String): String = if (run.unnamed) classify(text).category.key else text
 
     suspend fun run(start: Job, control: RunControl) {
         if (start.sourceKind == EXTRACT) return extract(start, control)
-        val source = try {
+        val source = if (start.fromPage) pageSource(start.sourceId, start.url, start.isPrivate) else try {
             sourceFromUrl(start.url)
         } catch (error: IllegalArgumentException) {
             return finish(start, JobState.FAILED, error.message.orEmpty())
         }
         val options = DownloadOptions.fromJson(start.optionsJson)
         val dirs = JobDirs(context, start.id)
-        // A download into a gfgLock vault keeps its archive in its own folder (gone with the job), as on the
-        // desktop: the shared archive would otherwise skip it next time, though it was never saved publicly.
-        val archive = if (options.vault.isNotEmpty()) File(dirs.work, VAULT_ARCHIVE) else archiveFor(source, options)
+        val waiting = VaultWaiting(dirs.work)
+        // A private download, or one into a gfgLock vault, keeps its archive in its own folder (gone with the
+        // job), as on the desktop: no lasting list of such downloads is kept, and none is skipped next time.
+        val archive = if (options.vault.isNotEmpty() || start.isPrivate) File(dirs.work, VAULT_ARCHIVE) else archiveFor(source, options)
         val paths = RunPaths(dirs.root.path, archive.path, dirs.work.path, ytdlp.cacheDir.path)
         val run = Progress(start.copy(state = JobState.RUNNING, stage = "Starting", message = "", action = ""))
         jobs.update(run.job)
         var updated = false
         var attempt = run.job.attempts
         // The first try skips YouTube's JavaScript challenge, which takes seconds; if it fails, the usual way follows at once.
-        var quick = source.site == "youtube"
+        var quick = source.site == "youtube" && !start.fromPage
         // Before that: what the link sheet already read, or what only the app itself can read.
         var fromDetails = options.items.isEmpty() && options.listUrls.isEmpty()
+        // Whether the next try prefers streams in pieces to plain files: it changes when a try's server sent nothing at all.
+        var pieces = false
         try {
+            if (!waiting.isEmpty) {
+                // Downloaded by an earlier try, which gfgLock refused.
+                publish(run, Snapshot(stage = "Saving", overall = 1.0))
+                withContext(Dispatchers.IO) { handOver(waiting, run, options) }
+                if (!waiting.more) return succeed(run, dirs)
+            }
             ytdlp.prepare()
             while (true) {
                 attempt++
@@ -141,9 +172,14 @@ class JobRunner(
                 val tracker = ProgressTracker(expected = options.listUrls.size, convertLabel = if (options.kind == "audio") formatLabel("", options) else "", marker = marker)
                 val skipIds = run.job.skipIds.split(',').filter { it.isNotEmpty() }
                 dirs.prepare()
-                publish(start.id, tracker.snapshot().copy(title = run.job.title, thumbnail = run.job.thumbnail))
+                publish(run, tracker.snapshot().copy(title = run.job.title, thumbnail = run.job.thumbnail))
                 var refused: Failure? = null
-                val details = if (fromDetails) {
+                val details = if (start.fromPage) {
+                    queue.pageVideo(start.id).also {
+                        // The app was restarted since: only the page can say where the video is now.
+                        if (it == null) refused = Failure(CATEGORIES.getValue("page_expired"), "no details of the page's video are left")
+                    }
+                } else if (fromDetails) {
                     try {
                         analyzer.detailsFor(start.url)
                     } catch (error: AnalyzeError) {
@@ -153,15 +189,16 @@ class JobRunner(
                 } else null
                 val pictures = details?.get(PICTURES).array.orEmpty().map { it.text() }
                 if (pictures.isNotEmpty()) return savePictures(pictures, details!!, run, options, dirs, control)
-                // The site's sign-in, when there is one: cookies yt-dlp rotates during the run are kept.
-                val checkout = if (details == null) signIns.checkout(start.url, dirs.work) else null
+                // The site's sign-in, when there is one: cookies yt-dlp rotates during the run are kept. A page's
+                // video goes with the page's own session instead.
+                val checkout = if (details == null && !start.fromPage) signIns.checkout(start.url, dirs.work) else null
                 if (options.listUrls.isNotEmpty()) File(dirs.work, "urls.txt").writeText(urlArgs(options.listUrls, dirs.work.path).second)
                 val command = downloadCommand(canonicalUrl(source, start.url), source, options, ytdlp.tools, paths,
                     auth = checkout?.auth, skipIds = skipIds, marker = marker, quick = quick && checkout == null,
-                    urls = options.listUrls, folder = if (options.listUrls.isEmpty()) "" else folderName(run.job.title.ifEmpty { "Mix" }),
-                    details = details?.let { File(dirs.work, DETAILS).apply { writeText(it.toString()) }.path }.orEmpty())
+                    urls = options.listUrls, folder = if (options.listUrls.isEmpty()) "" else folderName(run.title.ifEmpty { "Mix" }),
+                    details = details != null, pieces = pieces)
                 val (code, stalled) = try {
-                    if (refused != null) 0 to "" else runAttempt(command, tracker, control, run, options, dirs)
+                    if (refused != null) 0 to "" else runAttempt(command, details?.toString().orEmpty(), tracker, control, run, options, dirs)
                 } finally {
                     checkout?.let(signIns::checkin)
                 }
@@ -181,16 +218,18 @@ class JobRunner(
                 val snap = tracker.snapshot()
                 run.job = run.job.copy(archived = run.job.archived + snap.archived, itemCount = maxOf(run.job.itemCount, snap.itemCount))
                 val failures = tracker.errors.filterNot { harmlessError(it.text) }
-                    .map { explain(it.text, it.itemId, signedIn = checkout != null, single = !source.isCollection) }
+                    .map { classify(it.text, it.itemId, signedIn = checkout != null, single = !source.isCollection) }
                     .toMutableList()
                 if (stalled.isNotEmpty()) failures += Failure(CATEGORIES.getValue("stalled"), "No progress for ${STALL_MILLIS / 1000} s", stalled)
-                if (failures.isEmpty() && code != 0) failures += explain("yt-dlp exited with status $code")
+                if (failures.isEmpty() && code != 0) failures += classify("yt-dlp exited with status $code")
                 refused?.let { failures += it }
+                if (start.fromPage) failures.replaceAll(::forPageVideo)
                 // yt-dlp's own words, for "adb logcat" when a download fails in a way the app can't explain.
-                tracker.errors.forEach { Log.w(TAG, "download ${start.id} attempt $attempt: ${it.text}") }
+                tracker.errors.forEach { Log.w(TAG, "download ${start.id} attempt $attempt: ${logged(run, it.text)}") }
                 if (code != 0) Log.w(TAG, "download ${start.id} attempt $attempt: yt-dlp exited with status $code")
                 if (failures.isEmpty()) return succeed(run, dirs)
-                if (details != null) {
+                if (stalled.isNotEmpty() && !tracker.received) pieces = !pieces
+                if (details != null && !start.fromPage) {
                     // Their addresses may have run out: read the link again, the usual way where there is one.
                     analyzer.forget(start.url)
                     if (!analyzer.readsItself(source)) {
@@ -207,6 +246,7 @@ class JobRunner(
 
                 val verdict = judge(failures)
                 val headline = verdict.headline ?: failures.first()
+                if (stalled.isEmpty() && headline.otherStreamsMayWork && !tracker.received) pieces = !pieces
                 val skips = (skipIds + verdict.skippedIds).distinct()
                 run.job = run.job.copy(skipIds = skips.joinToString(","), skipped = skips.size)
                 when (verdict.policy) {
@@ -236,33 +276,34 @@ class JobRunner(
         } catch (error: ToolsMissing) {
             finish(run.job, JobState.FAILED, CATEGORIES.getValue("tools").final, "repair_tools")
         } catch (error: VaultRefused) {
-            dirs.delete()
-            finish(run.job, JobState.FAILED, error.message.orEmpty(), "vault")
+            finish(run.job, JobState.FAILED, error.message.orEmpty(), "vault") // its files wait for the next try
         } catch (error: CancellationException) {
             control.process?.stop()
             withContext(kotlinx.coroutines.NonCancellable) { finish(run.job, JobState.QUEUED, "", stage = "Waiting") }
             throw error
         } catch (error: Exception) {
-            Log.e(TAG, "download ${start.id} failed", error)
+            if (run.unnamed) Log.e(TAG, "download ${start.id} failed: ${error.javaClass.name}")
+            else Log.e(TAG, "download ${start.id} failed", error)
             val failure = if (error is java.io.IOException && "ENOSPC" in error.message.orEmpty()) CATEGORIES.getValue("disk_full")
             else CATEGORIES.getValue("unknown")
             finish(run.job, JobState.FAILED, failure.final, failure.action)
         } finally {
-            File(dirs.work, DETAILS).delete() // it may carry a sign-in's cookies
             publish(start.id, null)
         }
     }
 
     /** Save a post's [pictures] themselves (yt-dlp takes only video and sound), several in a folder named after the post. */
     private suspend fun savePictures(pictures: List<String>, details: JsonObject, run: Progress, options: DownloadOptions, dirs: JobDirs, control: RunControl) {
-        val title = run.job.title.ifEmpty { details["title"].text() }
+        val title = run.title.ifEmpty { details["title"].text() }
         val name = folderName(title).ifEmpty { "Picture" }
         val folder = if (pictures.size > 1) File(dirs.root, name) else dirs.root
         for ((index, address) in pictures.withIndex()) {
             if (control.reason != StopReason.NONE) break
-            publish(run.job.id, Snapshot(stage = "Downloading", title = title, thumbnail = run.job.thumbnail, itemIndex = index + 1,
+            publish(run, Snapshot(stage = "Downloading", title = title, thumbnail = run.job.thumbnail, itemIndex = index + 1,
                 itemCount = pictures.size, itemsDone = index, overall = index.toDouble() / pictures.size))
+            val more = index < pictures.lastIndex
             val file = File(folder, (if (pictures.size > 1) "${(index + 1).toString().padStart(2, '0')} - " else "") + "$name.${urlSplit(address).path.substringAfterLast('.', "jpg")}")
+            if (VaultWaiting(dirs.work).handed(file.path)) continue
             withContext(Dispatchers.IO) {
                 folder.mkdirs()
                 Http.get(address, PLAYER_AGENT, { urlSplit(it).scheme == "https" }).use { response ->
@@ -270,7 +311,7 @@ class JobRunner(
                     file.outputStream().use { response.body.copyTo(it) }
                 }
             }
-            saveOne(file, JsonObject(details - PICTURES - "thumbnail" + ("thumbnail" to JsonPrimitive(address))), run, options, dirs)
+            saveOne(file, JsonObject(details - PICTURES - "thumbnail" + ("thumbnail" to JsonPrimitive(address))), run, options, dirs, more)
         }
         when (control.reason) {
             StopReason.NONE -> succeed(run, dirs)
@@ -283,15 +324,16 @@ class JobRunner(
         }
     }
 
-    /** One yt-dlp run; returns its exit status and the ID of a video that stalled ("" when none did). */
-    private suspend fun runAttempt(command: List<String>, tracker: ProgressTracker, control: RunControl, run: Progress,
+    /** One yt-dlp run, given [input]; returns its exit status and the ID of a video that stalled ("" when none did). */
+    private suspend fun runAttempt(command: List<String>, input: String, tracker: ProgressTracker, control: RunControl, run: Progress,
                                    options: DownloadOptions, dirs: JobDirs): Pair<Int, String> = withContext(Dispatchers.IO) {
         // The last plain lines yt-dlp wrote: an option it refuses ("yt-dlp: error: ...") doesn't start with "ERROR:".
         val tail = ArrayDeque<String>()
         val begun = System.currentTimeMillis()
         var arrived = false
-        val process = ytdlp.start(command) { stream, line ->
+        val process = ytdlp.start(command, input) { stream, line ->
             val kind = tracker.feed(stream, line).kind
+            if (line.startsWith(STREAMS_LOG) && !run.unnamed) Log.i(TAG, "download ${run.job.id}: $line")
             if (kind == "log") {
                 tail.addLast(line)
                 if (tail.size > LOG_TAIL) tail.removeFirst()
@@ -308,7 +350,7 @@ class JobRunner(
         while (process.alive) {
             delay(WATCH_MILLIS)
             val snap = tracker.snapshot().withConversion(tracker, dirs)
-            publish(run.job.id, snap)
+            publish(run, snap)
             try {
                 saveFiles(tracker, run, options, dirs)
             } catch (error: VaultRefused) {
@@ -322,13 +364,13 @@ class JobRunner(
             val now = System.currentTimeMillis()
             if (now - lastWrite > PERSIST_MILLIS) {
                 lastWrite = now
-                run.job = run.job.copy(title = snap.title.ifEmpty { run.job.title }, thumbnail = snap.thumbnail.ifEmpty { run.job.thumbnail },
-                    stage = snap.stage, progress = snap.overall, itemIndex = snap.itemIndex, itemCount = snap.itemCount)
+                run.job = run.named(snap.title, snap.thumbnail).copy(stage = snap.stage, progress = snap.overall,
+                    itemIndex = snap.itemIndex, itemCount = snap.itemCount)
                 jobs.update(run.job)
             }
         }
         val code = process.waitFor()
-        if (code != 0) tail.forEach { Log.i(TAG, "download ${run.job.id} yt-dlp: $it") }
+        if (code != 0 && !run.unnamed) tail.forEach { Log.i(TAG, "download ${run.job.id} yt-dlp: $it") }
         code to stalled
     }
 
@@ -344,7 +386,7 @@ class JobRunner(
         while (left > 0) {
             if (control.reason != StopReason.NONE) return true
             tracker.markStage("Trying again in $left seconds", PHASE_WAIT, failure.category.cause)
-            publish(run.job.id, tracker.snapshot())
+            publish(run, tracker.snapshot())
             delay(1000)
             left--
         }
@@ -370,6 +412,7 @@ class JobRunner(
      * or Music, its subtitles or cover beside it, and a row in the library.
      */
     private suspend fun saveFiles(tracker: ProgressTracker, run: Progress, options: DownloadOptions, dirs: JobDirs) {
+        val more = tracker.snapshot().itemCount > 1
         for (data in tracker.savedFiles()) {
             val path = data["filepath"].text()
             if (path.isEmpty() || path in run.savedPaths) continue
@@ -377,29 +420,35 @@ class JobRunner(
             val staged = File(path)
             if (!staged.isFile || !insideRoot(staged, dirs.root)) continue
             try {
-                saveOne(staged, data, run, options, dirs)
+                saveOne(staged, data, run, options, dirs, more)
             } catch (error: VaultRefused) {
                 throw error // the download stops: nothing may be saved anywhere else
             } catch (error: Exception) {
-                Log.e(TAG, "couldn't save ${staged.name}", error)
-                run.job = run.job.copy(message = "A file couldn't be saved: ${error.message}")
+                if (run.unnamed) Log.e(TAG, "couldn't save a file of download ${run.job.id}: ${error.javaClass.name}")
+                else Log.e(TAG, "couldn't save ${staged.name}", error)
+                run.job = run.job.copy(message = if (run.unnamed) "A file couldn't be saved" else "A file couldn't be saved: ${error.message}")
             }
         }
     }
 
-    private suspend fun saveOne(staged: File, data: JsonObject, run: Progress, options: DownloadOptions, dirs: JobDirs) = withContext(Dispatchers.IO) {
+    /** Save one finished file; [more] when the download has others to fetch. */
+    private suspend fun saveOne(staged: File, reported: JsonObject, run: Progress, options: DownloadOptions, dirs: JobDirs, more: Boolean) = withContext(Dispatchers.IO) {
+        // The Library shows a private download's file by its name, with nothing of where it came from.
+        val data = if (run.job.isPrivate) JsonObject(reported.filterKeys { it in FILE_FACTS }) else reported
         val subfolder = staged.parentFile!!.relativeTo(dirs.root).path.replace(File.separatorChar, '/')
         val place = saver.placeFor(staged.extension, subfolder)
         val shorter = shorterSide(staged, data)
         val labelQuality = options.filenameStyle == "title-quality" && options.kind == "video"
-        if (options.kind == "audio" && options.lyrics && staged.extension.lowercase() in AUDIO_EXTENSIONS) {
+        if (options.kind == "audio" && options.lyrics && !run.job.isPrivate && staged.extension.lowercase() in AUDIO_EXTENSIONS) {
             // "<song>.lrc" from the site's captions or LRCLIB, beside the song and in its tags.
             lyrics.run(staged, data, options.subtitleLangs, options.lyricsOnline)
         }
         if (options.vault.isNotEmpty()) {
             // gfgLock names a file that is already there; the vault's folders can't be read from here.
-            saveToVault(staged, data, run, options, place, finalName(staged.name, shorter, labelQuality, emptySet()))
-            jobs.update(run.job)
+            val waiting = VaultWaiting(dirs.work)
+            waiting.add(vaultFiles(staged, place, finalName(staged.name, shorter, labelQuality, emptySet())), more)
+            recordForVault(data, File(dirs.work, VAULT_ARCHIVE))
+            handOver(waiting, run, options)
             return@withContext
         }
         val name = finalName(staged.name, shorter, labelQuality, saver.occupiedNames(place))
@@ -422,28 +471,38 @@ class JobRunner(
         jobs.update(run.job)
     }
 
-    /**
-     * Hand a finished file and its subtitles or lyrics to the gfgLock vault the download chose. Nothing goes
-     * to the phone's public folders; a refusal stops the download with gfgLock's reason ([VaultRefused]).
-     */
-    private suspend fun saveToVault(staged: File, data: JsonObject, run: Progress, options: DownloadOptions, place: SavePlace, name: String) {
-        val vault = PairedVault(options.vault, settings.current.vaultName, options.vaultPin)
+    /** A finished file and its subtitles or lyrics, as a gfgLock vault takes them. */
+    private fun vaultFiles(staged: File, place: SavePlace, name: String): List<VaultFile> {
         // The same folders as on the phone: "gfgRoyal/Video/Road Trip" becomes "Video/Road Trip".
         val into = place.segments.joinToString("/")
-        val path = inbox.add(vault, staged, name, into)
         val stem = staged.name.substringBeforeLast('.')
-        for (sidecar in sidecarsOf(staged)) inbox.add(vault, sidecar, name.substringBeforeLast('.') + sidecar.name.removePrefix(stem), into)
-        val size = staged.length()
-        staged.delete()
-        db.library().insert(LibraryItem(
-            jobId = run.job.id, title = data["title"].text().ifEmpty { name.substringBeforeLast('.') }, uri = "",
-            displayName = name, folder = "gfgLock: ${vault.name.ifEmpty { "vault" }}/$path", mime = MediaSaver.mimeOf(name), size = size,
-            durationMs = ((data["duration"].number() ?: 0.0) * 1000).toLong(),
-            kind = place.kind.name.lowercase(),
-            sourceUrl = data["webpage_url"].text(), mediaId = data["id"].text(), extractor = data["extractor_key"].text(),
-            thumbnail = data["thumbnail"].text(),
-        ))
-        run.job = run.job.copy(saved = run.job.saved + 1, title = run.job.title.ifEmpty { data["title"].text() })
+        return listOf(VaultFile(staged.path, name, into)) + sidecarsOf(staged).map { sidecar ->
+            VaultFile(sidecar.path, name.substringBeforeLast('.') + sidecar.name.removePrefix(stem), into, counts = false)
+        }
+    }
+
+    /**
+     * Hand the [waiting] files to the gfgLock vault the download chose. Nothing goes to the phone's public
+     * folders or the Library, which would show what the vault hides; a refusal stops the download with
+     * gfgLock's reason ([VaultRefused]), and trying again goes on from here.
+     */
+    private suspend fun handOver(waiting: VaultWaiting, run: Progress, options: DownloadOptions) {
+        val vault = PairedVault(options.vault, settings.current.vaultName, options.vaultPin)
+        waiting.handOver { file ->
+            inbox.add(vault, File(file.path), file.name, file.into)
+            if (file.counts) {
+                run.job = run.job.copy(saved = run.job.saved + 1)
+                jobs.update(run.job)
+            }
+        }
+    }
+
+    /** Note a finished video in the download's archive: a refusal stops yt-dlp before it always has, and the next try would fetch it again. */
+    private fun recordForVault(data: JsonObject, archive: File) {
+        val (site, id) = data["extractor_key"].text().lowercase() to data["id"].text()
+        if (site.isEmpty() || id.isEmpty()) return
+        val line = "$site $id"
+        if (!archive.isFile || line !in archive.readLines()) archive.appendText(line + "\n")
     }
 
     /** The saved video's shorter side, from yt-dlp's file line or the file itself (0 for audio or unknown). */
@@ -480,10 +539,14 @@ class JobRunner(
 
     private suspend fun finish(job: Job, state: String, message: String, action: String = "", stage: String = "") {
         val done = state in setOf(JobState.DONE, JobState.FAILED, JobState.CANCELLED)
+        if (state == JobState.CANCELLED || (job.isPrivate && done)) JobDirs(context, job.id).delete()
+        // Try again goes on from a page video's details; a private one's end with it, however it ended.
+        if (job.fromPage && done && (state != JobState.FAILED || job.isPrivate)) queue.forgetPageVideo(job.id)
         jobs.update(job.copy(
             state = state,
             stage = stage.ifEmpty { if (state == JobState.FAILED) "Failed" else job.stage },
-            message = message, action = action,
+            // A private download has no page to open again.
+            message = message, action = if (job.isPrivate) "" else action,
             finishedAt = if (done) System.currentTimeMillis() else 0,
         ))
     }
@@ -537,8 +600,8 @@ class JobRunner(
         const val MAX_ATTEMPTS = 5
         /** A job's source kind when it saves the audio of a video in the Library (its url is the video's). */
         const val EXTRACT = "extract"
-        /** The link's details as read, for yt-dlp to download from, in the job's scratch folder. */
-        private const val DETAILS = "details.json"
+        /** What the Library is told of a private download's file. */
+        private val FILE_FACTS = setOf("height", "width", "duration")
         /** The archive of a download saved into a gfgLock vault, in its job's folder (the desktop's VAULT_ARCHIVE). */
         const val VAULT_ARCHIVE = "vault-archive.txt"
         /** A video downloading without a new byte for this long has stalled (the desktop's STALL_SECONDS). */
@@ -546,6 +609,8 @@ class JobRunner(
         private const val WATCH_MILLIS = 500L
         private const val PERSIST_MILLIS = 3_000L
         private const val LOG_TAIL = 15
+        /** How the step that picks YouTube's video server starts its lines, for "adb logcat". */
+        private const val STREAMS_LOG = "[GfgmdStreams]"
     }
 }
 

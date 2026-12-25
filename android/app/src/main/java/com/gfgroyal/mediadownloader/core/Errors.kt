@@ -20,7 +20,7 @@ enum class Policy {
 /**
  * One kind of failure and what the app does about it. [message] is what the user reads while the app
  * handles it; [finalMessage], when given, replaces it once the app has given up. [action] is the button
- * offered: signin, update_tools, choose_folder, or repair_tools.
+ * offered: signin, update_tools, choose_folder, repair_tools, or open_browser.
  */
 data class Category(val key: String, val policy: Policy, val message: String, val action: String = "", val finalMessage: String = "") {
     /** What the user reads once nothing more will be tried. */
@@ -38,6 +38,9 @@ data class Failure(val category: Category, val text: String, val itemId: String 
     /** True for an answer that is often gone a moment later, so a read is worth one more try by itself. */
     val passes: Boolean get() = category.key in setOf("unknown", "reload", "refused")
 
+    /** True for a stream's server that failed: other streams of the same video, from other servers, can get past it. */
+    val otherStreamsMayWork: Boolean get() = category.key in setOf("refused", "stalled", "network")
+
     /** What the user reads when a link can't be read: nothing has been downloaded yet, so nothing about a download. */
     val whileReading: String get() = when (category.key) {
         "unknown" -> "The site gave an answer the app couldn't use. Try again in a moment."
@@ -50,14 +53,13 @@ data class Failure(val category: Category, val text: String, val itemId: String 
 /*
  * The desktop's categories, with the words for a phone: "storage" for the drive, the folder actions
  * kept for when a download folder can be chosen. gallery-dl and spotDL categories are left out: the
- * phone app ships neither.
+ * phone app ships neither. "text_only" is the phone's own, for a post it read itself.
  */
 val CATEGORIES: Map<String, Category> = listOf(
     Category("auth_required", Policy.STOP, "Sign in to this site to download this.", "signin"),
     Category("cookies_stale", Policy.STOP, "Your sign-in to this site has expired. Sign in again.", "signin"),
     Category("bot_check", Policy.UPDATE, "The site wants to check that you aren't a bot. Signing in to the site " +
         "usually fixes this.", "signin"),
-    // Not in the desktop's list yet: what the phone app tells apart so it asks for a sign-in only when one helps.
     Category("refused", Policy.UPDATE, "The site refused this request. Try again later."),
     Category("limited_or_private", Policy.STOP, "The site won't show this without an account right now. Try again " +
         "later, or sign in.", "signin"),
@@ -74,10 +76,10 @@ val CATEGORIES: Map<String, Category> = listOf(
     Category("drm", Policy.SKIP, "The site copy-protects this, so it can't be downloaded."),
     Category("format", Policy.SKIP, "This isn't offered in the quality or type you chose. Pick another and try again."),
     Category("no_formats", Policy.SKIP, "The site offered nothing to download here. It may be protected or blocked " +
-        "in your country."),
+        "in your country.", "open_browser"),
     Category("empty_tab", Policy.SKIP, "This channel has nothing in that tab."),
     Category("unsupported", Policy.STOP, "The app can't download from this link. Check that it opens a video, song, " +
-        "or playlist."),
+        "or playlist.", "open_browser"),
     Category("extractor_broken", Policy.UPDATE, "The site changed and the app couldn't read it. Update the download " +
         "tools, then try again.", "update_tools"),
     Category("disk_full", Policy.PAUSE_QUEUE, "The phone's storage is full. Free up some space, then resume.", "choose_folder"),
@@ -97,8 +99,12 @@ val CATEGORIES: Map<String, Category> = listOf(
     Category("bad_video", Policy.STOP, "The video file couldn't be read. It may be damaged or open in another app."),
     Category("extract_failed", Policy.STOP, "The audio couldn't be extracted. Try again; if it fails again, the video " +
         "file may be damaged."),
+    // A video found in the Browser: its addresses work for a while, and only for that visit.
+    Category("page_expired", Policy.STOP, "The video's link has expired. Open its page again to continue.", "open_browser"),
     Category("stalled", Policy.RETRY, "The download server didn't answer; trying again soon.",
         finalMessage = "The download server didn't answer. Try again later."),
+    Category("dns", Policy.RETRY, "The DNS server didn't answer; trying again.",
+        finalMessage = "The DNS server chosen in Settings > Browser didn't answer. Test it, or choose another."),
     Category("network", Policy.RETRY, "The connection dropped; trying again.",
         finalMessage = "The connection kept dropping. Check your internet connection and try again."),
     Category("unknown", Policy.RETRY, "Something went wrong; trying again.", "update_tools",
@@ -106,14 +112,22 @@ val CATEGORIES: Map<String, Category> = listOf(
             "download tools."),
 ).associateBy { it.key }
 
+/** What a server says to addresses from the Browser once they have run out. */
+private val PAGE_EXPIRED = setOf("refused", "removed", "auth_required", "cookies_stale", "bot_check", "limited_or_private",
+    "private", "private_signin")
+
+/** The same failure for a video found in the Browser: a refusal means that its addresses have run out. */
+fun forPageVideo(failure: Failure): Failure =
+    if (failure.category.key in PAGE_EXPIRED) failure.copy(category = CATEGORIES.getValue("page_expired")) else failure
+
 // Ordered: the first matching rule wins, so specific messages come before general ones.
 private val RULES: List<Pair<String, Regex>> = listOf(
-    // The phone's own rules come first; each is a message the desktop's would take for something else.
+    "dns" to "tunnel connection failed: 597|connect tunnel failed, response 597|code for connect: 597|HTTP Error 597|DNS server failed",
     "rate_limited" to "session has been rate-limited|content isn.?t available, try again later",
     "limited_or_private" to "rate-limit reached or login required",
     "reload" to "page needs to be reloaded|failed to extract any player response|attempting impersonation",
     "cookies_stale" to "cookies are no longer valid|cookies? (?:have|has) (?:been )?rotated",
-    "bot_check" to "not a bot|confirm you.?re not a bot",
+    "bot_check" to "not a bot|captcha",
     "auth_required" to "sign in to confirm your age|age.restricted|members.only|join this channel|" +
         "available to this channel.s members|" +
         "login required|log in to|requires? (?:a )?(?:login|authentication|subscription)|" +
@@ -142,7 +156,8 @@ private val RULES: List<Pair<String, Regex>> = listOf(
     "tools" to "ffmpeg (?:is )?not (?:found|installed)|ffprobe (?:is )?not found|" +
         "no supported javascript runtime|js runtime|challenge solver|n challenge solving failed",
     "network" to "curl: \\(\\d+\\)|ssl_connect|connection closed abruptly|read timed out",
-    "bot_check" to "HTTP Error 403",
+    // Without the site's own words for a bot check, a refusal is only that: no sign-in is known to fix it.
+    "refused" to "HTTP Error 403",
     "extractor_broken" to "unable to extract|please report this issue|unable to download (?:api )?json|" +
         "failed to parse json|signature extraction failed|nsig extraction failed",
     "postprocess" to "conversion failed|postprocessing:|error merging|ffmpeg exited with code",
@@ -170,19 +185,6 @@ fun classify(text: String, itemId: String = "", signedIn: Boolean = true, single
     }
     return Failure(CATEGORIES.getValue("unknown"), text, itemId)
 }
-
-/**
- * [classify] for what the phone shows. The desktop's rules take every "HTTP Error 403" for a check that
- * you aren't a bot; without the site's own words for that, it is only a refusal, which no sign-in is
- * known to fix.
- */
-fun explain(text: String, itemId: String = "", signedIn: Boolean = true, single: Boolean = false): Failure {
-    val failure = classify(text, itemId, signedIn, single)
-    if (failure.category.key != "bot_check" || BOT_WORDS.containsMatchIn(text)) return failure
-    return failure.copy(category = CATEGORIES.getValue("refused"))
-}
-
-private val BOT_WORDS = Regex("not a bot|captcha", RegexOption.IGNORE_CASE)
 
 /** What one attempt's failures mean for the job as a whole. */
 data class Verdict(val policy: Policy, val failures: List<Failure>, val skippedIds: List<String>) {
