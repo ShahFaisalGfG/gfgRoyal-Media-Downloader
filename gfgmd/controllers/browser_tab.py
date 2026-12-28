@@ -21,8 +21,9 @@ from gfgmd.core.page_media import (Cookie, Fetcher, Page, PageMedia, PageRequest
                                    media_kind, read_page, read_players, read_press)
 from gfgmd.core.sites import Site, resolve_site, site_by_key
 from gfgmd.core.sources import source_from_url
+from gfgmd.services.browser_engine import WebView
 from gfgmd.services.tasks import TaskRunner, unnamed_errors
-from gfgmd.services.webview2 import WebView, WebViewError, WebViewEvents, page_script
+from gfgmd.services.web_page import WebViewError, WebViewEvents, page_script
 
 # A page that doesn't answer for its players is read without them.
 _ANSWER_MS = 4000
@@ -68,7 +69,7 @@ class TabHost(Protocol):
 
     def tab_fullscreen(self, tab: BrowserTab, full: bool) -> None: ...
 
-    def window_asked(self, tab: BrowserTab, address: str, clicked: bool) -> None: ...
+    def window_asked(self, tab: BrowserTab, address: str, clicked: bool, behind: bool) -> None: ...
 
     def open_beside(self, tab: BrowserTab, address: str) -> None: ...
 
@@ -78,7 +79,7 @@ class TabHost(Protocol):
     def browser_stopped(self, tab: BrowserTab) -> None:
         """The whole browser ended, with every page of the tab's mode."""
 
-    def key_pressed(self, key: int) -> bool: ...
+    def key_pressed(self, key: int, control: bool, shift: bool, alt: bool) -> bool: ...
 
     def settled(self, tab: BrowserTab) -> None:
         """A page of Normal's has settled: its site may have been signed in to."""
@@ -187,9 +188,9 @@ class BrowserTab(QObject):
             finished=mine(lambda _ok: self._loading_changed(False)),
             unresolved=mine(lambda: self._host.name_unknown(self)),
             response=mine(self._answered), fullscreen=mine(lambda full: self._host.tab_fullscreen(self, full)),
-            new_window=mine(lambda address, clicked: self._host.window_asked(self, address, clicked)),
+            new_window=mine(lambda address, clicked, behind: self._host.window_asked(self, address, clicked, behind)),
             file_offered=mine(self._file_offered), sounded=mine(self._sounded), said=mine(self._said),
-            key=lambda key: page is self._page and self._host.key_pressed(key),
+            key=lambda *pressed: page is self._page and self._host.key_pressed(*pressed),
             left=mine(lambda _onward: self._host.left_page()))
         try:
             view = self._host.make_view(self, events)

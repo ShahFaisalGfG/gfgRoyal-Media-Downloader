@@ -24,6 +24,7 @@ from gfgmd.core.tool_install import (
     packages,
     remove_unused,
     rollback,
+    runs_here,
     update_available,
 )
 from gfgmd.core.tools import (EXTRA_TOOLS, TOOL_NAMES, ToolsMissing, managed_tools, path_tools, read_manifest,
@@ -74,9 +75,9 @@ class ToolManager:
             return error.missing
 
     def missing_extras(self) -> list[str]:
-        """Extra programs (gallery-dl, spotDL) that can't be found with the current settings."""
+        """Extra programs (gallery-dl, spotDL) that can't be found with the current settings, of those this PC can run."""
         found = self._context.tool_paths()
-        return [name for name in EXTRA_TOOLS if name not in found]
+        return [name for name in EXTRA_TOOLS if name not in found and runs_here(name)]
 
     def status(self) -> list[dict[str, Any]]:
         """Each program's location, where it comes from, and its version.

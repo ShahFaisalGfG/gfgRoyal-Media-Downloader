@@ -1,6 +1,6 @@
 # gfgRoyal Media Downloader v1.0.1 - Release Notes
 
-**Released:** December 2026 · **Status:** Stable · **Platform:** Windows 10 version 1809 or later (64-bit); the `gfgmd` command line also runs on Linux
+**Released:** December 2026 · **Status:** Stable · **Platform:** Windows 10 (1809 or later) / 11, and Linux with glibc 2.35 or later (64-bit)
 
 ---
 
@@ -37,6 +37,13 @@ v1.0.1 adds a Windows 11 look, a built-in browser, search, parts of videos and o
 - **Two more download tools.** gallery-dl (from Codeberg) saves pictures, and spotDL reads Spotify playlists past the 100 songs Spotify's page lists. Both install with the other tools and are checked against their published checksums. The app works without them. When either is missing (after updating from v1.0.0, for example), Downloads offers it with **Download tools**, the same card and button the first start uses, and Preferences > Tools says what each is for.
 - **Keep the PC responsive** (Preferences > Downloads, on by default). The download tools leave one processor thread free for Windows. Joining video and audio, converting, and writing details into a file copy the whole file at the drive's full speed, and a few at once could leave the PC waiting on the drive; now one download at a time does them while the others keep downloading, showing **Waiting for another download to finish**. `gfgmd` does the same unless given `--full-speed`.
 
+## New: gfgRoyal Media Downloader for Linux
+
+- **Two packages:** an AppImage that runs on distributions from 2022 or later and updates itself, and a `.deb` for Ubuntu, Debian, and Linux Mint, with a menu entry and the `gfgmd` command.
+- **The whole app:** the Browser with ads and trackers blocked and Incognito, the download tools fetched by themselves, the players, the Library, subscriptions, gfgLock vaults, and the companion extension.
+- **In the Browser there, H.264, HEVC, and AAC don't play inside pages**, as its engine comes without them. VP9, AV1, and Opus do, and a video that doesn't play in a page can still be downloaded. On Ubuntu 23.10 and later the Browser needs the `.deb`.
+- [gfgRoyal Media Downloader on Linux](https://github.com/ShahFaisalGfG/gfgRoyal-Media-Downloader/blob/main/docs/linux.md) covers installing, updating, and where things are.
+
 ## A polished look
 
 - **Motion.** Buttons and their icons answer the pointer: a download arrow dips, a refresh icon turns, a chevron slides, and a press sinks the button in. The page tabs' and Video | Audio's highlight slides to the new choice, menus and dialogs fade in, rows fade their hover, and Advanced folds open and shut smoothly. Everything stays still while Windows' Animation effects is off.
@@ -61,6 +68,8 @@ v1.0.1 adds a Windows 11 look, a built-in browser, search, parts of videos and o
 
 - A full drive or a damaged library kept the app from starting, or lost a finished download's entry. The library is now repaired as the app starts, keeping every entry that can be read, and a download that ends on a full drive reaches the Library once there is room. Your files are never touched.
 - A download the site always answered with the same error tried forever. It now ends after ten in a row; a lost connection still keeps trying.
+- A video of a kind MP4 can't hold (VP8, on some older sites) failed at the end. It is now saved as MKV after two tries.
+- Songs of a Spotify list were skipped as having no match when the search for them broke off. The search is now tried once more.
 - An unexpected error while gfgLock was downloading or working on a vault left it busy until the app closed.
 - A vault recovery key stayed on the clipboard. It now stays out of the clipboard history and leaves the clipboard after 2 minutes.
 - The only video of an ordinary web page was saved with "(1)" after its name.
@@ -80,6 +89,8 @@ v1.0.1 adds a Windows 11 look, a built-in browser, search, parts of videos and o
 - `gfgRoyal-Media-Downloader_1.0.1_system_installer.exe`: for every account on the PC
 - `gfgRoyal-Media-Downloader_1.0.1_portable.exe`: one file, keeps its data beside itself
 - `gfgRoyal-Media-Downloader_1.0.1_portable.7z`: the same, unpacked, with `gfgmd.exe`
+- `gfgmd_1.0.1_amd64.deb`: Ubuntu, Debian, and Linux Mint
+- `gfgRoyal-Media-Downloader_1.0.1_x86_64.AppImage`: other Linux distributions
 - `gfgRoyal-Media-Downloader-Companion_1.0.1_chrome.zip`: the companion extension as a zip; the app carries the same one
 
 ## Known limitations

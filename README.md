@@ -8,7 +8,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D4.svg)](#download--install)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20%7C%20Linux-0078D4.svg)](#download--install)
 [![Tests](https://github.com/ShahFaisalGfG/gfgRoyal-Media-Downloader/actions/workflows/tests.yml/badge.svg)](.github/workflows/tests.yml)
 
 </div>
@@ -143,6 +143,10 @@ The Windows files are signed as the [Code signing policy](#code-signing-policy) 
 
 Windows 10 version 1809 or later, 64-bit. On first start the app downloads its tools by itself from their official releases: yt-dlp, FFmpeg, and Deno, which every download needs, and gallery-dl and spotDL, for pictures and long Spotify playlists (about 350 MB in all, on mobile data too). Downloads shows how far they are. Without an internet connection it shows **Download tools** instead, and starts as soon as the PC is online; **Use the installed tools** takes the ones you installed yourself with winget.
 
+### Linux
+
+A `.deb` for Ubuntu, Debian, and Linux Mint and an AppImage for other distributions are on the same page. [gfgRoyal Media Downloader on Linux](docs/linux.md) covers installing them, what the Browser plays there, and where the files are.
+
 ### Updating
 
 The app checks GitHub once a day and installs updates when you quit, after checking the release's signature and checksums. Preferences > Updates and logs turns either step off. Your downloads, library, sign-ins, and settings stay.
@@ -180,7 +184,7 @@ The **Browser** page (**Ctrl+2**) opens web pages inside the app, for watching a
 3. It downloads in **Downloads** like any other video.
 
 - **Tabs** work as in any browser, in groups too, and come back after a restart. **Ctrl+H** opens the history. A new tab shows your **speed dial**; the heart in the address bar adds the open page to it.
-- **Ads and trackers are blocked** by uBlock Origin Lite and Ghostery, which keep themselves up to date. The shield beside the address allows a site's ads.
+- **Ads and trackers are blocked** by uBlock Origin Lite and Ghostery (on Linux, by their lists), which keep themselves up to date. The shield beside the address allows a site's ads.
 - Preferences > Network has the **search engine** and the **DNS** server, which downloads use too.
 
 **Open in Browser** appears when a link holds no video the app can use, or only a low quality. **Incognito** keeps a separate session that is deleted when you leave it; a download started there goes on, and only the saved file stays. Preferences > Network > **Browsing data** clears Normal's history, sign-ins, and site data.
@@ -381,7 +385,7 @@ In the players, Space or K plays or pauses, J and L go back or ahead 10 seconds,
 ## Privacy and Security
 
 - **No accounts, no telemetry, no ads.** The app contacts the sites you download from, GitHub and Codeberg (for its own updates and the tools), LRCLIB for lyrics, YouTube's search when you search, Spotify's public pages for Spotify links, the pages you open in Browser (and the search engine you chose there), the DNS server you choose, if any, and nothing else. The [privacy policy](PRIVACY.md) lists each connection; the installers let you turn off the ones the app makes on its own, and Preferences turns them off at any time.
-- **Sign-ins stay on your PC**, encrypted for your Windows account, and are never written to logs.
+- **Sign-ins stay on your PC**, encrypted for your Windows account (on Linux, with your desktop's keyring), and are never written to logs.
 - **Verified downloads.** The download tools must match their published checksums, and app updates must carry the release signature.
 - **No administrator rights** are needed to run the app or to install it for your account.
 
@@ -443,6 +447,7 @@ The app is Python 3.12 and PySide6, with an engine that drives yt-dlp, FFmpeg, D
 
 - [Development](docs/development.md): running from source, tests, builds, and signing releases
 - [How it works](docs/how-it-works.md): the download tools, links, quality and speed, where files go, and privacy and security
+- [Linux](docs/linux.md): what is different there
 - [Settings](docs/settings.md): every setting, its key in `settings.json`, and its default
 - [Command line](docs/command-line.md), with the [command reference](skills/gfgmd/references/commands.md) and the [JSON events](skills/gfgmd/references/json-events.md)
 - [Changelog](docs/changelog.md)

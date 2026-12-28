@@ -37,8 +37,9 @@ from PySide6.QtQuick import QQuickWindow  # noqa: E402
 from PySide6.QtQuickControls2 import QQuickStyle  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from gfgmd.core.blockers import Update  # noqa: E402
+from gfgmd.core.blockers import BlockerSource, Update  # noqa: E402
 from gfgmd.services.gfglock import Overview  # noqa: E402
+from gfgmd.services.web_page import WebViewError  # noqa: E402
 from gfgmd.utils import paths  # noqa: E402
 from gfgmd.utils.paths import file_url  # noqa: E402
 
@@ -100,6 +101,11 @@ def _no_blockers(_root: Path, _cancel: Any = None) -> Update:
     return Update()
 
 
+def _no_browser(*_args: Any, **_options: Any) -> Any:
+    """In place of the Browser's engine: no drawn window opens a page."""
+    raise WebViewError("no browser in a drawn window")
+
+
 class Renderer:
     """Builds the app's controllers and window the way app.py does, on temporary folders."""
 
@@ -152,8 +158,8 @@ class Renderer:
         self.library = LibraryController(self.context)
         self.subscriptions = SubscriptionsController(self.context, self.queue, Notifier(lambda: None, lambda _path: None))
         self.sign_ins = SignInsController(self.context)
-        self.blockers = BlockersController(self.context, lambda: True, updater=_no_blockers)
-        self.browser = BrowserController(self.context, self.analyze, self.sign_ins, self.blockers)
+        self.blockers = BlockersController(self.context, lambda: True, source=BlockerSource(2, lambda _root: [], _no_blockers))
+        self.browser = BrowserController(self.context, self.analyze, self.sign_ins, self.blockers, make_browser=_no_browser)
         self.tools = ToolsController(manager)
         self.extension = ExtensionController()
         self.vault = VaultController()

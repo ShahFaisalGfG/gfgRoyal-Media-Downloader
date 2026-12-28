@@ -7,14 +7,14 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Generator
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QObject, QTimer
 
 from gfgmd.core.blockers import Blocker
-from gfgmd.services.webview2 import Browser, WebView, WebViewError, WebViewEvents
+from gfgmd.services.web_page import Outcome, Wanted, WebViewError, WebViewEvents
+from gfgmd.services.webview2 import Browser, WebView
 from gfgmd.utils.logging import write_log
 
 RECORD = "blockers.json"
@@ -67,23 +67,6 @@ _SET_GHOSTERY = """(async () => {
 })()"""
 # Each blocker's own page, and the script that gives it the allowed sites.
 _SETTINGS = {"ublock": ("dashboard.html", _SET_UBLOCK), "ghostery": ("pages/settings/index.html", _SET_GHOSTERY)}
-
-
-@dataclass(frozen=True)
-class Wanted:
-    """How a browser is to block: with which blockers, whether at all, and where not."""
-
-    blockers: tuple[Blocker, ...]
-    on: bool
-    allowed: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class Outcome:
-    """What came of it: whether both blockers work, and those the browser refused to load."""
-
-    working: bool
-    refused: tuple[str, ...] = ()
 
 
 # A step waits for the answer of what it starts: it yields a function that is given the callback.

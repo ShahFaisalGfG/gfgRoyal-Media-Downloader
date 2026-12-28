@@ -71,7 +71,6 @@ Rectangle {
             visible: !toolsController.busy
             spacing: Theme.spaceSm
             AppButton {
-                visible: toolsController.canInstall
                 kind: "primary"
                 text: "Download tools"
                 iconName: "download"

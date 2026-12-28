@@ -6,6 +6,7 @@ This page lists the changes in each version of gfgRoyal Media Downloader, newest
 
 ## v1.0.1 - December 2026
 
+- 🐧 **Linux**: a `.deb` for Ubuntu, Debian, and Linux Mint and an AppImage for other distributions, with the whole app: the Browser with ads and trackers blocked, the download tools, the players, vaults, the companion extension, and `gfgmd`; [Linux](linux.md) says what differs
 - 🪟 **A Windows 11 look**: a navigation pane, Mica behind the window, Windows' own shadow, rounded corners, and Snap Layouts, and **Paste link** beside a round search box
 - 🧩 **Install** in Preferences > Network sets up the companion extension: the app carries it, connects your browser, and shows the three steps left, in the portable versions too
 - 🏷️ The app's version is shown in **About** only, no longer in the window's title or the tray
@@ -56,6 +57,9 @@ This page lists the changes in each version of gfgRoyal Media Downloader, newest
 - 🔓 Vimeo videos their owner lets other sites show, and `v.redd.it` videos, download without a sign-in
 - 💬 A site that refuses a request now says so, instead of asking for a sign-in that wouldn't help
 - 🐞 Fixed: videos picked from a YouTube mix could download as others, as YouTube makes the mix up anew each time
+- 🐞 Fixed: a video of a kind MP4 can't hold (VP8, on some older sites) failed at the end; it is now saved as MKV
+- 🐞 Fixed: songs of a Spotify list were skipped as having no match when the search for them broke off; it is tried once more
+- 🐞 Fixed: a sign-in could fail to load at the moment it was being renewed
 - 🐞 Fixed: yt-dlp refused some browsers' exported cookies files
 - 🐞 Fixed: a video with one-channel (mono) sound couldn't be saved as Opus or OGG Vorbis at the highest bitrates
 - 🐞 Fixed: videos from some sites (PeerTube's among them) showed a standard list of qualities instead of their own, with no sizes; one whose quality isn't known now offers only the best

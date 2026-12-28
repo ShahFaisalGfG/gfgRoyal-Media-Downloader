@@ -31,6 +31,7 @@ from gfgmd.core.youtube import fetch as youtube_fetch
 from gfgmd.services import autostart
 from gfgmd.services.companion import cookies_from_extension
 from gfgmd.system import ON_WINDOWS, hold_app_marks, release_app_marks
+from gfgmd.system.desktop import prepare_app
 from gfgmd.ui.boot_thread import BootThread
 from gfgmd.ui.splash_screen import SplashScreen
 from gfgmd.ui.window_chrome import WindowChrome, mica_available
@@ -177,6 +178,7 @@ class _Startup:
             queue_ctrl.quitRequested.connect(self._quit_now)
             tools_ctrl.toolsReady.connect(queue_ctrl.refresh_settings)
             tools_ctrl.toolsReady.connect(queue_ctrl.retry_after_tools)
+            tools_ctrl.toolsReady.connect(blockers_ctrl.toolsReady)
             app_ctrl.closedToTray.connect(notifier.tell_once_in_tray)
             prefs_ctrl.settingsChanged.connect(vault_files_ctrl.viewChanged)
             vault_ctrl.choiceChanged.connect(prefs_ctrl.reload)  # the chosen vault is a Preferences > Downloads value
@@ -515,11 +517,13 @@ def main() -> None:
     if ON_WINDOWS:
         os.environ.setdefault("QT_QPA_PLATFORM", "windows")
     os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
+    prepare_app()
 
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setApplicationName(AppInfo.APP_NAME)
     app.setApplicationVersion(AppInfo.APP_VERSION)
+    app.setDesktopFileName(AppInfo.CLI_NAME)  # the menu entry the window belongs to on Linux
 
     links = _links_in(sys.argv[1:])
     background = autostart.BACKGROUND_FLAG in sys.argv

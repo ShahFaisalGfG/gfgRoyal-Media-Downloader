@@ -1,5 +1,6 @@
 """Sign-in jars: Netscape round trip, domain filtering, merging, encryption, and wiping."""
 
+import os
 import sys
 import time
 from pathlib import Path
@@ -60,6 +61,21 @@ def test_merge_keeps_both_sides_changes() -> None:
     ours = [*base, Cookie(".youtube.com", "/", "MEANWHILE", "m")]
     merged = {cookie.name: cookie.value for cookie in merge(base, theirs, ours)}
     assert merged == {"SAPISID": "rotated", "PREF": "f6=1", "NEW": "n", "MEANWHILE": "m"}
+
+
+def test_a_file_in_use_for_a_moment_is_tried_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows doesn't replace a file while something reads it."""
+    path, busy, replace = tmp_path / "jar.bin", [1, 1], os.replace
+
+    def held(source: Path, target: Path) -> None:
+        if busy:
+            busy.pop()
+            raise PermissionError(13, "in use")
+        replace(source, target)
+
+    monkeypatch.setattr(secret_store.os, "replace", held)
+    write_secret(path, b"secret cookies", b"one")
+    assert read_secret(path, b"one") == b"secret cookies" and not busy
 
 
 def test_secret_round_trip(tmp_path: Path) -> None:

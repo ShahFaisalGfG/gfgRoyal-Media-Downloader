@@ -16,6 +16,24 @@ stay in the "gfgRoyal Media Downloader data" folder next to gfgRoyal-Media-Downl
 Delete this file to keep them in %APPDATA% and %LOCALAPPDATA% instead.
 "@
 
+# Linux's side of the modules that have one per system. PyInstaller follows an import whichever
+# system it is under, and these would bring Qt WebEngine and Qt's Linux parts along
+# (tests/test_build_lists.py keeps the list complete).
+$OtherSystem = @(
+    "gfgmd.core.block_engine", "gfgmd.core.filter_lists", "gfgmd.core.keyring_linux",
+    "gfgmd.services.autostart_linux", "gfgmd.services.browsers_linux", "gfgmd.services.gfglock_linux",
+    "gfgmd.services.page_blocker", "gfgmd.services.page_place_linux", "gfgmd.services.update_linux",
+    "gfgmd.services.webengine", "gfgmd.system.channel_linux", "gfgmd.system.desktop_linux", "gfgmd.system.linux"
+)
+
+function Get-OtherSystemArgs {
+    <#
+    .SYNOPSIS
+        Returns the PyInstaller arguments that leave the Linux modules out.
+    #>
+    return $OtherSystem | ForEach-Object { "--exclude-module", $_ }
+}
+
 function New-Extension {
     <#
     .SYNOPSIS
@@ -91,6 +109,7 @@ function Get-PyInstallerArgs {
         "--noconfirm",
         "--clean"
     )
+    $pyArgs += Get-OtherSystemArgs
     if ($HostExe) { $pyArgs += "--add-binary", "$((Resolve-Path $HostExe).Path);." }
     if ($Mode -eq "onefile") {
         # A one-file exe carries the licence texts inside; the installers and the portable .7z
@@ -231,6 +250,7 @@ function New-ConsoleExe {
         "--specpath",  "$root\build\pyinstaller",
         "--noconfirm", "--clean"
     )
+    $pyArgs += Get-OtherSystemArgs
     if ($Skill) {
         $skillDir = "$root\skills\$Name"
         if (-not (Test-Path "$skillDir\SKILL.md")) { Fail "The $Name skill is missing: $skillDir\SKILL.md" }

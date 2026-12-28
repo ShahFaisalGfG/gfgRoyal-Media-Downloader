@@ -9,18 +9,19 @@ from __future__ import annotations
 import shutil
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QObject
 
-from gfgmd.services.blocker_setup import BlockerSetup, Outcome, Wanted, blocks_as, holds
+from gfgmd.services.blocker_setup import blocks_as, holds
+from gfgmd.services.browser_engine import BlockerSetup, Browser
 from gfgmd.services.browser_profiles import BrowserProfiles, drop
 from gfgmd.services.tasks import TaskRunner
-from gfgmd.services.webview2 import Browser, WebViewError
-from gfgmd.system import wait_for_exit
+from gfgmd.services.web_page import Outcome, Wanted, WebViewError
 from gfgmd.utils.logging import write_log
 
 MakeBrowser = Callable[[Path, bool, Callable[[], None], str, str], Browser]
-MakeSetup = Callable[[Browser, int, Path, Callable[[Outcome], None], QObject], BlockerSetup]
+MakeSetup = Callable[[Browser, Any, Path, Callable[[Outcome], None], QObject], BlockerSetup]
 
 # What a browser makes again by itself, and what it only writes for its maker.
 _LEFT_OUT = shutil.ignore_patterns("*ShaderCache", "GraphiteDawnCache", "GPUCache", "Crashpad", "BrowserMetrics*", "*.pma")
@@ -41,7 +42,7 @@ class SpareProfile(QObject):
         self._copying = False
         self._worked = False
 
-    def keep(self, wanted: Wanted, window: int, proxy: str, dns: str) -> None:
+    def keep(self, wanted: Wanted, window: Any, proxy: str, dns: str) -> None:
         """Prepare a profile that blocks as wanted, unless one is there; for a moment with little else to do."""
         if self._browser is not None or self._copying or not wanted.on:
             return
@@ -71,7 +72,7 @@ class SpareProfile(QObject):
         browser = self._browser
         self._close()
         if browser is not None:
-            wait_for_exit(browser.process, seconds)
+            browser.wait_closed(seconds)
 
     def _prepared(self, outcome: Outcome) -> None:
         self._worked = outcome.working

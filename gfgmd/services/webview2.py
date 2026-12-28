@@ -18,18 +18,19 @@ import traceback
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from ctypes import wintypes
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import Any, Optional
 from uuid import UUID
 
 from gfgmd.core.page_media import Cookie
+from gfgmd.services.web_page import WebViewError, WebViewEvents, page_script
+from gfgmd.system import wait_for_exit
 from gfgmd.utils.helpers import resource_path
 from gfgmd.utils.logging import write_log
 
 LOADER = "gfgmd/assets/webview2/WebView2Loader.dll"
-PAGE_SCRIPT = "gfgmd/assets/page.js"
 
 _S_OK = 0
 _E_NOINTERFACE = -2147467262
@@ -64,6 +65,7 @@ _FOCUS_PROGRAMMATIC, _FOCUS_NEXT, _FOCUS_PREVIOUS = 0, 1, 2
 _LIGHT, _DARK = 1, 2
 _NAME_NOT_RESOLVED = 13
 _MENU_LINE = 3
+_VK_SHIFT, _VK_CONTROL, _VK_ALT, _VK_MIDDLE = 0x10, 0x11, 0x12, 0x04
 # What the runtime calls every entry an extension added to a page's menu, whatever its label is.
 _EXTENSION_ITEM = "extension"
 # What the runtime takes command-line switches from while it starts.
@@ -76,39 +78,6 @@ _UNREACHABLE = '--host-resolver-rules="MAP d.ghostery.com ~NOTFOUND"'
 
 _NO_START = "The browser couldn't start."
 _TOO_OLD = "Update Microsoft Edge WebView2 to use the browser."
-
-
-class WebViewError(RuntimeError):
-    """The browser couldn't be started; the message is plain enough to show."""
-
-
-def _ignore(*_args: Any) -> None:
-    return None
-
-
-@dataclass
-class WebViewEvents:
-    """What a page tells the app; each is called on the GUI thread."""
-
-    ready: Callable[[], None] = _ignore
-    failed: Callable[[str], None] = _ignore
-    crashed: Callable[[bool], None] = _ignore  # the whole browser ended (True), or only the page
-    address: Callable[[str, bool], None] = _ignore  # and whether it is a new page, not a place in the same one
-    title: Callable[[str], None] = _ignore
-    history: Callable[[bool, bool], None] = _ignore  # whether the page can go back, and forward
-    started: Callable[[str], None] = _ignore
-    finished: Callable[[bool], None] = _ignore
-    unresolved: Callable[[], None] = _ignore  # the page didn't open: the DNS gave no address for its site
-    # Address, HTTP status, content type, and the request's own Referer and Origin.
-    response: Callable[[str, int, str, str, str], None] = _ignore
-    fullscreen: Callable[[bool], None] = _ignore
-    new_window: Callable[[str, bool], None] = _ignore  # address, and whether a click asked for it
-    file_offered: Callable[[str, str], None] = _ignore  # address and content type of a file the page would save
-    key: Callable[[int], bool] = field(default=lambda _key: False)  # True when the app takes the key
-    focused: Callable[[], None] = _ignore  # the page has the keyboard
-    left: Callable[[bool], None] = _ignore  # Tab went past the page's last control (True), or before its first
-    sounded: Callable[[bool], None] = _ignore  # the page began to make sound, or stopped
-    said: Callable[[str], None] = _ignore  # what page.js tells by itself, from the page or one of its frames
 
 
 # ── COM through ctypes ───────────────────────────────────────────────────────
@@ -355,12 +324,6 @@ def load_loader() -> ctypes.WinDLL:
         raise WebViewError("The browser's files are missing. Install the newest version of the app.") from error
 
 
-@cache
-def page_script() -> str:
-    """page.js, a function that both asks a page for its players and puts Download on its videos."""
-    return Path(resource_path(PAGE_SCRIPT)).read_text(encoding="utf-8")
-
-
 def _speaking_script(word: str) -> str:
     """page.js as every page and frame starts with it. What it says begins with `word`, which the page never sees."""
     return (f"(() => {{ const port = window.chrome && chrome.webview; if (!port) return;"
@@ -421,7 +384,7 @@ class Browser:
     when the browser's process has let go of the profile's files: after close(), or once its last page closed.
     """
 
-    def __init__(self, profile: Path, private: bool, exited: Callable[[], None] = _ignore, proxy: str = "",
+    def __init__(self, profile: Path, private: bool, exited: Callable[[], None] = lambda: None, proxy: str = "",
                  dns: str = "") -> None:
         self._private = private
         self._exited = exited
@@ -527,6 +490,10 @@ class Browser:
         if environment is not None:
             environment.release()
         self._exited()  # it never started, so no process will tell
+
+    def wait_closed(self, seconds: float) -> None:
+        """At quit, wait for its process, which holds the profile's files."""
+        wait_for_exit(self._process, seconds)
 
 
 class WebView:
@@ -679,7 +646,8 @@ class WebView:
     def _on_new_window(self, _view: int, args: int) -> None:
         event = _Com(args)
         event.call(6, (_BOOL,), True)  # no window of its own; the app decides what happens with the address
-        self._events.new_window(event.text(3), bool(event.number(8)))
+        clicked = bool(event.number(8))
+        self._events.new_window(event.text(3), clicked, clicked and _new_tab_click())
 
     def _on_permission(self, _view: int, args: int) -> None:
         """Pages get no camera, microphone, location, or notifications; playing by itself stays allowed."""
@@ -705,7 +673,11 @@ class WebView:
 
     def _on_key(self, _controller: int, args: int) -> None:
         event = _Com(args)
-        if event.number(3, ctypes.c_int) in (_KEY_DOWN, _SYSTEM_KEY_DOWN) and self._events.key(event.number(4, ctypes.c_uint)):
+        if event.number(3, ctypes.c_int) not in (_KEY_DOWN, _SYSTEM_KEY_DOWN):
+            return
+        control, shift, alt = (ctypes.windll.user32.GetKeyState(held) & 0x8000 != 0
+                               for held in (_VK_CONTROL, _VK_SHIFT, _VK_ALT))
+        if self._events.key(event.number(4, ctypes.c_uint), control, shift, alt):
             event.call(8, (_BOOL,), True)
 
     def _on_leaving(self, _controller: int, args: int) -> None:
@@ -819,19 +791,21 @@ class WebView:
         with self._view.get(66) as manager, _Callback("5a4f5069-5c15-47c3-8646-f4de1c116670", listed) as handler:
             manager.call(5, (_STR, _PTR), "", handler)
 
-    def clear_data(self, done: Callable[[bool], None]) -> None:
-        """Forget everything the profile holds: sign-ins, site data, the cache, and history; done(whether it did)."""
+    def clear_data(self, done: Callable[[bool], None]) -> bool:
+        """Forget everything the profile holds: sign-ins, site data, the cache, and history; done(whether it did).
+        True, because the browser can do that while it runs."""
         if self._view is None:
             done(False)
-            return
+            return True
         with self._view.get(105) as profile:
             newer = profile.query(_PROFILE2)
         if newer is None:
             done(False)
-            return
+            return True
         with newer, _Callback("e9710a06-1d1d-49b2-8234-226f35846ae5",
                               lambda code, _none: done(not _failure(code))) as handler:
             newer.call(12, (_PTR,), handler)
+        return True
 
     # ── The profile's extensions ─────────────────────────────────────────────
 
@@ -1009,6 +983,13 @@ def _listen(target: _Com, slot: int, iid: str, run: Callable[[int, int], None]) 
     token = ctypes.c_int64()
     with _Callback(iid, run) as handler:
         target.call(slot, (_PTR, ctypes.POINTER(ctypes.c_int64)), handler, ctypes.byref(token))
+
+
+def _new_tab_click() -> bool:
+    """Whether a link was clicked with Ctrl held or with the middle button, which ask for a new tab."""
+    state = ctypes.windll.user32.GetAsyncKeyState
+    # The low bit says the button was pressed since the last look: by now it can be up again.
+    return bool(state(_VK_CONTROL) & 0x8000) or bool(state(_VK_MIDDLE) & 0x8001)
 
 
 def _drop_extension_items(items: _Com) -> None:

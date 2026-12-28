@@ -14,8 +14,9 @@ from PySide6.QtCore import QObject, QTimer
 
 from gfgmd.core.page_media import FILE, Cookie, Page, PageMedia, PageRequests, PageVideo, linked_video, read_named, \
     read_page, read_players
+from gfgmd.services.browser_engine import WebView
 from gfgmd.services.tasks import unnamed_errors
-from gfgmd.services.webview2 import WebView, WebViewError, WebViewEvents, page_script
+from gfgmd.services.web_page import WebViewError, WebViewEvents, page_script
 
 if TYPE_CHECKING:
     from gfgmd.controllers.browser_tab import BrowserTab, TabHost

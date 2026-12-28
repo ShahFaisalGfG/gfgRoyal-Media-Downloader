@@ -6,9 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from gfgmd.controllers import blockers_ctrl
 from gfgmd.controllers.blockers_ctrl import CHECK_MS, RETRY_MS, BlockersController
-from gfgmd.core.blockers import Blocker, Update
+from gfgmd.core.blockers import Blocker, BlockerSource, Update
 from gfgmd.services.context import AppContext
 from gfgmd.utils.settings import get_default_settings, load_settings, save_settings
 
@@ -41,10 +40,8 @@ def updates() -> Updates:
 
 
 @pytest.fixture
-def installed(monkeypatch, tmp_path) -> list[Blocker]:
-    there: list[Blocker] = []
-    monkeypatch.setattr(blockers_ctrl.blockers, "installed", lambda _root: list(there))
-    return there
+def installed() -> list[Blocker]:
+    return []
 
 
 def fill(installed: list[Blocker], tmp_path: Path) -> None:
@@ -54,7 +51,7 @@ def fill(installed: list[Blocker], tmp_path: Path) -> None:
 @pytest.fixture
 def blockers(qapp, context, updates, installed):
     metered = []
-    controller = BlockersController(context, lambda: bool(metered), updater=updates)
+    controller = BlockersController(context, lambda: bool(metered), source=BlockerSource(2, lambda _root: list(installed), updates))
     controller.metered = metered  # type: ignore[attr-defined]
     yield controller
     controller.shutdown()
@@ -132,3 +129,20 @@ def test_blocking_a_part_of_an_allowed_site_blocks_the_site(blockers):
     blockers.allow("site.test", True, private=False)
     blockers.allow("m.site.test", False, private=False)
     assert not blockers.allows("m.site.test", False) and blockers.allowedSites == []
+
+
+def test_a_first_download_that_waited_for_the_apps_tools_goes_on_with_them(qapp, blockers, updates, installed, tmp_path):
+    updates.result = Update(failures=("Deno isn't installed yet",), waits=True)
+    blockers.toolsReady()
+    assert updates.checks == 0  # the Browser wasn't used yet
+    blockers.needed()
+    settle(qapp, blockers)
+    assert blockers.coming and not blockers.busy
+    fill(installed, tmp_path)
+    updates.result = Update(("lists",))
+    blockers._installed = []
+    blockers.toolsReady()
+    settle(qapp, blockers)
+    assert updates.checks == 2 and blockers.ready and not blockers.coming
+    blockers.toolsReady()
+    assert updates.checks == 2

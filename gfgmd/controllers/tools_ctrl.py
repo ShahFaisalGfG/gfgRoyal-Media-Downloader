@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import sys
 import threading
 from dataclasses import dataclass, field
 from typing import Any
@@ -33,7 +32,7 @@ FIRST_CHECK_MS = 90_000
 DAILY_MS = 24 * 3600 * 1000
 METERED_RETRY_MS = 30 * 60 * 1000
 # Missing tools are tried again after this long, then after twice as long each time up to the longest wait
-# (a day for one that arrived but wouldn't install), and as soon as Windows reports a connection.
+# (a day for one that arrived but wouldn't install), and as soon as the system reports a connection.
 RETRY_MS = 60_000
 LONGEST_RETRY_MS = 30 * 60 * 1000
 # ffprobe comes with FFmpeg, so the window names it FFmpeg too.
@@ -128,11 +127,6 @@ class ToolsController(QObject):
         return self.busy and not self._missing and bool(self._missing_extras)
 
     @Property(bool, notify=changed)
-    def canInstall(self) -> bool:
-        """True where the app can download its own copies (Windows)."""
-        return sys.platform == "win32"
-
-    @Property(bool, notify=changed)
     def foundOnPath(self) -> bool:
         """True when every required program is already on PATH (installed with winget, for example)."""
         return len(path_tools(REQUIRED_TOOLS)) == len(REQUIRED_TOOLS)
@@ -182,7 +176,7 @@ class ToolsController(QObject):
 
     @Property(bool, notify=changed)
     def actionEnabled(self) -> bool:
-        return not self.busy and not self._checking and sys.platform == "win32"
+        return not self.busy and not self._checking
 
     @Slot()
     def act(self) -> None:
@@ -223,7 +217,7 @@ class ToolsController(QObject):
 
     def _get_missing(self, quiet: bool = False) -> None:
         """Download what is missing, unless the user keeps the programs somewhere else."""
-        if not self._automatic or self._busy or sys.platform != "win32":
+        if not self._automatic or self._busy:
             return
         self._read_state()
         if self._managed and (self._missing or self._missing_extras):

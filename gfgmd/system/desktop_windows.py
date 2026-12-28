@@ -34,6 +34,10 @@ _SHOpenFolderAndSelectItems = api(_shell32, "SHOpenFolderAndSelectItems", ctypes
                                   ctypes.c_void_p, wintypes.DWORD)
 
 
+def prepare_app() -> None:
+    """Nothing: Windows' windows are ready as they are."""
+
+
 def open_path(path: str) -> None:
     """Open a file, a folder, or a web address with its usual program."""
     os.startfile(path)

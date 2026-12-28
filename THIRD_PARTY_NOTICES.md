@@ -19,6 +19,14 @@ and is not open source; its licence allows shipping it with an app.
 | [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) loader (`WebView2Loader.dll`, from the `Microsoft.Web.WebView2` 1.0.4443.33 package) | BSD-style, in `gfgmd/assets/webview2/LICENSE.txt` | Starting the WebView2 Runtime, which draws the Browser page. The runtime is part of Windows 11 and is not bundled |
 | [Fluent System Icons](https://github.com/microsoft/fluentui-system-icons), cut down to the icons the app draws | MIT, in `gfgmd/assets/fonts/LICENSE-FluentSystemIcons.txt` | The outlined and filled icons of page tabs, Preferences sections, chosen options, and toggles |
 
+The Linux packages also bundle these, and leave out the Microsoft components:
+
+| Component | Licence | Used for |
+|---|---|---|
+| [Qt WebEngine](https://doc.qt.io/qt-6/qtwebengine-index.html), with [Chromium](https://www.chromium.org/) | LGPL-3.0-only; Chromium's parts are under BSD, LGPL-2.1, and other licences, listed at <https://doc.qt.io/qt-6/qtwebengine-licensing.html> | The Browser page |
+| [adblock-rust](https://github.com/brave/adblock-rust) 0.14.0, built into `libblocker.so` with the Rust libraries it uses | MPL-2.0; its libraries are under MIT, Apache-2.0, BSD, MPL-2.0, and Unicode-3.0 licences, and `android/blocker/Cargo.lock` lists each one | Blocking ads and trackers in the Browser |
+| Libraries of Ubuntu 22.04 | Their own licences, in the `licenses/Linux` folder of the app | Running the programs above |
+
 ## Programs downloaded separately, not bundled
 
 The app downloads these programs from their official releases (GitHub, and Codeberg for gallery-dl)
@@ -32,6 +40,8 @@ them and never includes or modifies them.
 | [Deno](https://deno.com/) | MIT | <https://github.com/denoland/deno/releases> |
 | [gallery-dl](https://github.com/mikf/gallery-dl) | GPL-2.0-only | <https://codeberg.org/mikf/gallery-dl/releases> |
 | [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home) | GPL-3.0-only | <https://github.com/uBlockOrigin/uBOL-home/releases> |
+| [uBlock Origin](https://github.com/gorhill/uBlock)'s lists and scripts, on Linux | GPL-3.0-only | <https://github.com/gorhill/uBlock/releases>, <https://github.com/uBlockOrigin/uAssetsCDN> |
+| [Ghostery's tracker database](https://github.com/ghostery/trackerdb), on Linux | CC-BY-NC-SA-4.0 | <https://github.com/ghostery/trackerdb/releases> |
 | [Ghostery](https://github.com/ghostery/ghostery-extension) | GPL-3.0-only | <https://github.com/ghostery/ghostery-extension/releases> |
 | [spotDL](https://github.com/spotDL/spotify-downloader) | MIT | <https://github.com/spotDL/spotify-downloader/releases> |
 

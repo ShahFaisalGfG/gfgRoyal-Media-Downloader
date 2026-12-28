@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import os
+import tarfile
 import threading
 import urllib.error
 import zipfile
@@ -179,6 +180,71 @@ def test_unsafe_zip_paths_are_refused(name: str, tmp_path: Path) -> None:
     assert not (tmp_path / "evil.exe").exists()
 
 
+def make_tar(files: dict[str, bytes]) -> bytes:
+    """A .tar.xz of these files, with a folder and a link beside them."""
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode="w:xz") as bundle:
+        for name, kind in (("build", tarfile.DIRTYPE), ("build/link", tarfile.SYMTYPE)):
+            info = tarfile.TarInfo(name)
+            info.type, info.linkname = kind, "/etc/passwd" if kind == tarfile.SYMTYPE else ""
+            bundle.addfile(info)
+        for name, content in files.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            bundle.addfile(info, io.BytesIO(content))
+    return data.getvalue()
+
+
+def test_a_tar_gives_the_wanted_files_alone(tmp_path: Path) -> None:
+    archive = tmp_path / "ffmpeg.tar.xz"
+    archive.write_bytes(make_tar({"build/bin/ffmpeg": b"program", "build/bin/ffplay": b"another", "build/LICENSE": b"text"}))
+    assert [path.name for path in safe_extract(archive, tmp_path / "one", {"ffmpeg"})] == ["ffmpeg"]
+    assert (tmp_path / "one" / "ffmpeg").read_bytes() == b"program"
+    safe_extract(archive, tmp_path / "all")
+    assert not (tmp_path / "all" / "build" / "link").exists() and (tmp_path / "all" / "build" / "LICENSE").is_file()
+    archive.write_bytes(make_tar({"../evil": b"evil"}))
+    with pytest.raises(ToolVerifyError, match="unsafe"):
+        safe_extract(archive, tmp_path / "out")
+    for damaged in (b"not a tar", make_tar({"a": os.urandom(5000)})[:3000]):
+        archive.write_bytes(damaged)
+        with pytest.raises(ToolVerifyError, match="damaged"):
+            safe_extract(archive, tmp_path / "out")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such permission")
+def test_programs_can_run_whatever_the_package_says(tmp_path: Path) -> None:
+    bundle = make_zip({"deno.exe": b"one"})
+    install(package(), tmp_path, opener=Server({"SUMS": f"{sha(bundle)}  deno-win.zip\n".encode(), "deno-win.zip": bundle}))
+    assert os.access(managed_tools(tmp_path)["deno"], os.X_OK)
+
+
+@pytest.mark.parametrize("system, machine, names", [
+    ("nt", "AMD64", ["yt-dlp_win.zip", "ffmpeg-master-latest-win64-gpl.zip", "deno-x86_64-pc-windows-msvc.zip",
+                     "gallery-dl.exe", "spotdl-4.6.0-win32.exe"]),
+    ("posix", "x86_64", ["yt-dlp_linux.zip", "ffmpeg-master-latest-linux64-gpl.tar.xz", "deno-x86_64-unknown-linux-gnu.zip",
+                         "gallery-dl.bin", "spotdl-4.6.0-linux"])])
+def test_each_system_gets_its_own_builds(system: str, machine: str, names: list[str], monkeypatch) -> None:
+    published = ["yt-dlp", "yt-dlp_win.zip", "yt-dlp_win_arm64.zip", "yt-dlp_linux.zip", "yt-dlp_linux_aarch64.zip",
+                 "yt-dlp_musllinux.zip", "ffmpeg-master-latest-win64-gpl.zip", "ffmpeg-master-latest-win64-gpl-shared.zip",
+                 "ffmpeg-master-latest-linux64-gpl.tar.xz", "ffmpeg-master-latest-linux64-gpl-shared.tar.xz", "gallery-dl.exe",
+                 "gallery-dl.bin", "gallery-dl.bin.sig", "spotDL", "spotdl-4.6.0-darwin", "spotdl-4.6.0-linux", "spotdl-4.6.0-win32.exe"]
+    monkeypatch.setattr(tool_install, "os", type("System", (), {"name": system}))
+    monkeypatch.setattr(tool_install.platform, "machine", lambda: machine)
+    monkeypatch.setattr(tool_install.platform, "libc_ver", lambda: ("glibc", "2.39"))
+    picked = [one.asset_name or tool_install._pick(one, dict.fromkeys(published)) for one in tool_install.packages()]
+    assert picked == names
+    assert all(name.endswith(".exe") == (system == "nt") for one in tool_install.packages() for name in one.programs.values())
+
+
+@pytest.mark.parametrize("system, libc, runs", [
+    ("nt", ("", ""), True), ("posix", ("glibc", "2.38"), True), ("posix", ("glibc", "2.35"), False), ("posix", ("", ""), True)])
+def test_spotdl_is_left_out_where_its_build_cant_run(system: str, libc: tuple[str, str], runs: bool, monkeypatch) -> None:
+    monkeypatch.setattr(tool_install, "os", type("System", (), {"name": system}))
+    monkeypatch.setattr(tool_install.platform, "libc_ver", lambda: libc)
+    assert tool_install.runs_here("spotdl") is runs and tool_install.runs_here("gallery-dl")
+    assert ("spotdl" in [one.tool for one in tool_install.packages()]) is runs
+
+
 def test_install_switch_rollback_and_cleanup(tmp_path: Path) -> None:
     root = tmp_path / "tools"
     first = make_zip({"deno.exe": b"one"})
@@ -298,7 +364,7 @@ def test_install_refuses_a_package_without_the_program(tmp_path: Path) -> None:
 
 def test_missing_asset_is_reported(tmp_path: Path) -> None:
     server = Server({"SUMS": f"{'a' * 64}  something-else.zip\n".encode()})
-    with pytest.raises(ToolInstallError, match="no Windows build"):
+    with pytest.raises(ToolInstallError, match="no build for this PC"):
         install(package(), tmp_path / "tools", opener=server)
 
 

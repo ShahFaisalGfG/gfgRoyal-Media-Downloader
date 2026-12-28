@@ -10,6 +10,7 @@ import pytest
 
 from gfgmd.controllers import tools_ctrl
 from gfgmd.controllers.tools_ctrl import ToolsController
+from gfgmd.core import tool_install
 from gfgmd.core.tool_install import ToolDownloadError, ToolInstallCancelled, ToolStartError, ToolVerifyError, packages
 from gfgmd.core.tools import ToolsMissing
 from gfgmd.services import tool_manager
@@ -184,7 +185,6 @@ def test_a_missing_extra_alone_is_installed_on_its_own(qapp, make):
 @pytest.fixture
 def automatic(make, monkeypatch):
     """A controller that downloads what is missing on its own, as in the running app."""
-    monkeypatch.setattr(tools_ctrl.sys, "platform", "win32")
     monkeypatch.setattr(tools_ctrl.QNetworkInformation, "loadDefaultBackend", lambda: False)
 
     def build(manager: FakeManager) -> tuple[ToolsController, list[str]]:
@@ -222,7 +222,6 @@ def test_offline_the_tools_are_offered_and_download_once_the_pc_is_back_online(q
 
 
 def test_a_quiet_try_leaves_the_offer_and_its_button_as_they_are(qapp, make, monkeypatch):
-    monkeypatch.setattr(tools_ctrl.sys, "platform", "win32")
     controller, _ = make(FakeManager(missing=("deno",)))
     held = threading.Event()
     monkeypatch.setattr(controller._manager, "install", lambda names, progress, cancel: held.wait(10) and names)
@@ -306,6 +305,7 @@ def test_a_failed_extra_doesnt_stop_the_required_tools(tmp_path, monkeypatch):
 
     monkeypatch.setattr(tool_manager, "install", fake_install)
     monkeypatch.setattr(tool_manager, "remove_unused", lambda root: None)
+    monkeypatch.setattr(tool_install, "runs_here", lambda _tool: True)
     manager = ToolManager(SimpleNamespace(settings=lambda: {}, tools_root=tmp_path))  # type: ignore[arg-type]
     failing = {"gallery-dl"}
     assert manager.install(["yt-dlp", "gallery-dl", "spotdl"], lambda *args: None, threading.Event()) == ["yt-dlp", "spotdl"]

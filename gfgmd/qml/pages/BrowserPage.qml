@@ -9,9 +9,9 @@ import "../components"
 // Browser: open a video's page, watch it, and download what it plays. Normal keeps its sign-ins and
 // history; Incognito keeps nothing. The page's videos carry their own Download button, the one playing under it;
 // a page with several, such as a playlist, has one in the address bar.
-// The page is a window of its own, drawn over everything here, so the options have their part cut out of it: they
-// lie over the page, which keeps its size (a narrow window shows them in its place). `covered` hides it while a
-// dialog is open.
+// On Windows the page is a window of its own, drawn over everything here, so the options have their part cut out of
+// it: they lie over the page, which keeps its size (a narrow window shows them in its place). `covered` hides it
+// while a dialog is open. On Linux it is an item in the WindowContainer, which has no window then.
 Item {
     id: page
 
@@ -263,7 +263,9 @@ Item {
                 visible: page._over || !page._panelShown
 
                 WindowContainer {
+                    id: pages
                     anchors.fill: parent
+                    Component.onCompleted: browserController.useArea(pages)
                     visible: page.webShown
                     window: browserController.pageWindow
                 }

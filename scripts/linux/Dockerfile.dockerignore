@@ -1,0 +1,8 @@
+*
+!requirements.txt
+!android/blocker
+android/blocker/target
+!companion
+companion/node_modules
+companion/.output
+companion/.wxt

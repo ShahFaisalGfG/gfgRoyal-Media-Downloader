@@ -6,6 +6,9 @@ venv/
 build/
 dist/
 *.spec
+!scripts/linux/*.spec
+# The Linux Browser's ad blocker, built in the container (docs/linux.md)
+gfgmd/assets/blocker/
 
 # ── Python cache ──────────────────────────────────────────────────────────────
 __pycache__/

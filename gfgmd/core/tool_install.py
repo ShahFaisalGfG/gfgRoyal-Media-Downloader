@@ -11,23 +11,27 @@ for one rollback.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import http.client
 import json
+import lzma
 import os
 import platform
 import re
 import shutil
+import stat
+import tarfile
 import threading
 import time
 import urllib.error
 import urllib.request
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import IO, Any
 from urllib.parse import urlsplit
 
 from gfgmd.core import web
@@ -51,6 +55,8 @@ FIRST_START_PAUSE_S = 5
 # A file or folder being moved into place can be held for a moment too, by the antivirus or a program reading it.
 MOVE_TRIES = 20
 MOVE_PAUSE_S = 0.5
+# The C library spotDL's Linux build asks for: Ubuntu 24.04, Debian 13, and Fedora 39 have it.
+SPOTDL_GLIBC = (2, 38)
 _CHUNK = 256 * 1024
 _KEEP_DOWNLOADS_S = 7 * 24 * 3600  # an unfinished download can go on for this long
 _HEX64 = re.compile(r"\b([0-9a-fA-F]{64})\b")
@@ -67,6 +73,10 @@ class ToolInstallError(Exception):
 
 class ToolDownloadError(ToolInstallError):
     """A package or its checksums couldn't be downloaded: no connection, or a server error."""
+
+
+class ToolMissingError(ToolInstallError):
+    """One of the app's tools that is needed for this isn't installed yet."""
 
 
 class ToolVerifyError(ToolInstallError):
@@ -103,7 +113,7 @@ class Package:
     # The forge's "latest release" API (GitHub's or Codeberg's), which lists the release's files with
     # their download links (and, on GitHub, their SHA-256), for projects without a latest-download link.
     release_api: str = ""
-    # The asset is the program itself (one .exe), copied in place of unpacking a zip.
+    # The asset is the program itself (one file), copied in place of unpacking an archive.
     bare_exe: bool = False
 
 
@@ -111,62 +121,83 @@ def _arch() -> str:
     return "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
 
 
+def runs_here(tool: str) -> bool:
+    """False for a program whose builds can't run on this PC: spotDL's needs a newer Linux than some still have."""
+    if tool != "spotdl" or os.name == "nt":
+        return True
+    library, version = platform.libc_ver()
+    numbers = tuple(int(part) for part in version.split(".") if part.isdigit())
+    return library != "glibc" or numbers >= SPOTDL_GLIBC
+
+
 def packages(channel: str = "stable") -> list[Package]:
     """The packages for this PC: yt-dlp (stable or nightly), FFmpeg, and Deno, which every download
     needs, then gallery-dl and spotDL, which some links use."""
-    arm = _arch() == "arm64"
+    windows, arm = os.name == "nt", _arch() == "arm64"
+    ending = ".exe" if windows else ""
+    if windows:
+        ytdlp = r"yt-dlp_win_arm64\.zip" if arm else r"yt-dlp_win\.zip"
+        ytdlp_program = "yt-dlp.exe"
+        ffmpeg = r"ffmpeg-master-latest-winarm64-gpl\.zip" if arm else r"ffmpeg-master-latest-win64-gpl\.zip"
+        deno = "deno-aarch64-pc-windows-msvc.zip" if arm else "deno-x86_64-pc-windows-msvc.zip"
+        gallery_dl, spotdl = r"gallery-dl\.exe", r"spotdl-[0-9.]+-win32\.exe"
+    else:
+        ytdlp = r"yt-dlp_linux_aarch64\.zip" if arm else r"yt-dlp_linux\.zip"
+        ytdlp_program = "yt-dlp_linux_aarch64" if arm else "yt-dlp_linux"
+        ffmpeg = r"ffmpeg-master-latest-linuxarm64-gpl\.tar\.xz" if arm else r"ffmpeg-master-latest-linux64-gpl\.tar\.xz"
+        deno = "deno-aarch64-unknown-linux-gnu.zip" if arm else "deno-x86_64-unknown-linux-gnu.zip"
+        gallery_dl, spotdl = r"gallery-dl\.bin", r"spotdl-[0-9.]+-linux"
     ytdlp_repo = "yt-dlp/yt-dlp-nightly-builds" if channel == "nightly" else "yt-dlp/yt-dlp"
-    return [
+    every = [
         Package("yt-dlp", "yt-dlp", f"https://github.com/{ytdlp_repo}/releases/latest/download/", "SHA2-256SUMS",
-                (r"yt-dlp_win_arm64\.zip",) if arm else (r"yt-dlp_win\.zip",),
-                {"yt-dlp": "yt-dlp.exe"}, 35),
+                (ytdlp,), {"yt-dlp": ytdlp_program}, 35),
         # yt-dlp's patched static builds (yt-dlp recommends them); the "-shared" variants need DLLs.
         Package("ffmpeg", "FFmpeg", "https://github.com/yt-dlp/FFmpeg-Builds/releases/latest/download/",
-                "checksums.sha256",
-                (r"ffmpeg-master-latest-winarm64-gpl\.zip",) if arm else (r"ffmpeg-master-latest-win64-gpl\.zip",),
-                {"ffmpeg": "ffmpeg.exe", "ffprobe": "ffprobe.exe"}, 200),
+                "checksums.sha256", (ffmpeg,), {"ffmpeg": f"ffmpeg{ending}", "ffprobe": f"ffprobe{ending}"},
+                200 if windows else 130),
         Package("deno", "Deno", "https://github.com/denoland/deno/releases/latest/download/", "", (),
-                {"deno": "deno.exe"}, 45,
-                asset_name="deno-aarch64-pc-windows-msvc.zip" if arm else "deno-x86_64-pc-windows-msvc.zip"),
-        # gallery-dl publishes its Windows builds and their checksums on Codeberg (its GitHub releases
+                {"deno": f"deno{ending}"}, 45, asset_name=deno),
+        # gallery-dl publishes its builds and their checksums on Codeberg (its GitHub releases
         # carry no files). The x64 build runs on ARM64 Windows through emulation.
-        Package("gallery-dl", "gallery-dl", "", "SHA256SUMS", (r"gallery-dl\.exe",),
-                {"gallery-dl": "gallery-dl.exe"}, 22,
+        Package("gallery-dl", "gallery-dl", "", "SHA256SUMS", (gallery_dl,),
+                {"gallery-dl": f"gallery-dl{ending}"}, 22 if windows else 29,
                 release_api="https://codeberg.org/api/v1/repos/mikf/gallery-dl/releases/latest", bare_exe=True),
         # spotDL's release lists no checksum file; GitHub records each file's SHA-256 instead.
-        Package("spotdl", "spotDL", "", "", (r"spotdl-[0-9.]+-win32\.exe",), {"spotdl": "spotdl.exe"}, 47,
+        Package("spotdl", "spotDL", "", "", (spotdl,), {"spotdl": f"spotdl{ending}"}, 47 if windows else 77,
                 release_api="https://api.github.com/repos/spotDL/spotify-downloader/releases/latest",
                 bare_exe=True),
     ]
+    return [package for package in every if runs_here(package.tool)]
 
 
 class _AllowedHostsOnly(urllib.request.HTTPRedirectHandler):
     """Follows redirects only to the release hosts, remembering each one (the release tag is in the first)."""
 
-    def __init__(self) -> None:
+    def __init__(self, hosts: tuple[str, ...]) -> None:
         super().__init__()
+        self.hosts = hosts
         self.chain: list[str] = []
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102 - urllib's hook
-        check_url(newurl)
+        check_url(newurl, self.hosts)
         self.chain.append(newurl)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def check_url(url: str) -> None:
+def check_url(url: str, hosts: tuple[str, ...] = ALLOWED_HOSTS) -> None:
     """Allow only HTTPS URLs on the release hosts (GitHub's, and Codeberg for gallery-dl)."""
     parts = urlsplit(url)
     host = (parts.hostname or "").lower()
-    if parts.scheme != "https" or host not in ALLOWED_HOSTS:
+    if parts.scheme != "https" or host not in hosts:
         raise ToolVerifyError(f"Refused to download from {host or url}: only GitHub and Codeberg over HTTPS "
                               "are allowed")
 
 
-def open_url(url: str, headers: dict[str, str] | None = None) -> Any:
+def open_url(url: str, headers: dict[str, str] | None = None, hosts: tuple[str, ...] = ALLOWED_HOSTS) -> Any:
     """Open a release URL, following redirects only to the release hosts."""
-    check_url(url)
+    check_url(url, hosts)
     request = urllib.request.Request(url, headers={"User-Agent": web.USER_AGENT, **(headers or {})})
-    redirects = _AllowedHostsOnly()
+    redirects = _AllowedHostsOnly(hosts)
     response = web.open_url(request, TIMEOUT_S, redirects=redirects)  # through the app's proxy
     response.redirect_chain = redirects.chain
     return response
@@ -280,7 +311,7 @@ def _pick(package: Package, files: dict[str, Any]) -> str:
         for name in sorted(files):
             if regex.fullmatch(name):
                 return name
-    raise ToolVerifyError(f"{package.label}'s release has no Windows build this app recognizes")
+    raise ToolVerifyError(f"{package.label}'s release has no build for this PC that the app recognizes")
 
 
 def _move(source: Path, target: Path) -> None:
@@ -355,26 +386,23 @@ def download(url: str, target: Path, sha256: str, progress: Progress | None = No
 
 
 def safe_extract(archive: Path, folder: Path, wanted: set[str] | None = None) -> list[Path]:
-    """Unpack a zip into folder, refusing paths that would escape it; returns the files written.
+    """Unpack a zip or tar.xz into folder, refusing paths that would escape it; returns the files written.
 
-    With `wanted`, only members whose file names are in it are written (FFmpeg's zip carries more).
+    With `wanted`, only members whose file names are in it are written (FFmpeg's package carries more).
     """
     folder.mkdir(parents=True, exist_ok=True)
     root = folder.resolve()
     written: list[Path] = []
     total = 0
     try:
-        with zipfile.ZipFile(archive) as bundle:
-            for member in bundle.infolist():
-                name = member.filename.replace("\\", "/")
+        with contextlib.closing(_members(archive)) as members:
+            for name, size, open_member in members:
                 pure = PurePosixPath(name)
-                if member.is_dir():
-                    continue
                 if pure.is_absolute() or ".." in pure.parts or ":" in name or not pure.parts:
                     raise ToolVerifyError(f"The package contains an unsafe path: {name}")
                 if wanted is not None and pure.name not in wanted:
                     continue
-                total += member.file_size
+                total += size
                 if total > MAX_UNPACKED_BYTES:
                     raise ToolVerifyError("The package unpacks to more than expected")
                 relative = Path(pure.name) if wanted is not None else Path(*pure.parts)
@@ -382,12 +410,26 @@ def safe_extract(archive: Path, folder: Path, wanted: set[str] | None = None) ->
                 if not str(destination).startswith(str(root) + os.sep):
                     raise ToolVerifyError(f"The package contains an unsafe path: {name}")
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                with bundle.open(member) as source, destination.open("wb") as sink:
+                with open_member() as source, destination.open("wb") as sink:
                     shutil.copyfileobj(source, sink, _CHUNK)
                 written.append(destination)
-    except zipfile.BadZipFile as error:
+    except (zipfile.BadZipFile, tarfile.TarError, lzma.LZMAError, EOFError) as error:
         raise ToolVerifyError("The package is damaged") from error
     return written
+
+
+def _members(archive: Path) -> Generator[tuple[str, int, Callable[[], IO[bytes]]]]:
+    """An archive's files, each as its name, its size, and what opens it. Links and folders are left out."""
+    if archive.name.endswith(".tar.xz"):
+        with tarfile.open(archive, "r:xz") as bundle:
+            for member in bundle:
+                if member.isreg():
+                    yield member.name, member.size, lambda member=member: bundle.extractfile(member)  # type: ignore[misc]
+        return
+    with zipfile.ZipFile(archive) as bundle:
+        for info in bundle.infolist():
+            if not info.is_dir() and not stat.S_ISLNK(info.external_attr >> 16):
+                yield info.filename.replace("\\", "/"), info.file_size, lambda info=info: bundle.open(info)
 
 
 def install(package: Package, tools_root: Path, progress: Progress | None = None,
@@ -421,6 +463,7 @@ def install(package: Package, tools_root: Path, progress: Progress | None = None
             shutil.rmtree(staging, ignore_errors=True)
             raise ToolVerifyError(f"{package.label}'s package has no {file_name}")
         programs[name] = found[0]
+        found[0].chmod(0o755)  # neither a download nor unpacking makes it a program on Linux
     progress("Checking that it works", 0, 0)
     # The version each program reports here goes into the manifest, so Preferences shows it without
     # starting the program again (gallery-dl and spotDL unpack themselves on every start).

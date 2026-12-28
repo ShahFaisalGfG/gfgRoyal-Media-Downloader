@@ -899,7 +899,7 @@ AppWindow {
                         }
                         SettingRow {
                             label: "Block ads and trackers"
-                            hint: "With uBlock Origin Lite and Ghostery."
+                            hint: appController.onWindows ? "With uBlock Origin Lite and Ghostery." : "With the lists of uBlock Origin and Ghostery."
                             AppSwitch { checked: prefsWin.v("browser.block_ads"); accessibleName: "Block ads and trackers"; onToggled: prefsWin.save("browser.block_ads", checked) }
                         }
                         SettingRow {
@@ -925,6 +925,11 @@ AppWindow {
                                     onClicked: blockersController.blockAgain(allowedSite.modelData)
                                 }
                             }
+                        }
+                        SettingRow {
+                            label: "Videos in pages"
+                            hint: "H.264, HEVC, and AAC don't play here. They still download."
+                            visible: !appController.onWindows
                         }
                         SettingRow {
                             label: "Browsing data"
@@ -1005,7 +1010,8 @@ AppWindow {
                                 StyledTextField {
                                     Layout.fillWidth: true
                                     text: prefsWin.v(customRow.modelData[1])
-                                    placeholderText: "C:\\Tools\\" + customRow.modelData[0].toLowerCase() + ".exe"
+                                    placeholderText: (appController.onWindows ? "C:\\Tools\\%1.exe" : "/usr/bin/%1")
+                                        .arg(customRow.modelData[0].toLowerCase())
                                     accessibleName: customRow.modelData[0] + " program file"
                                     onEditingFinished: prefsWin.save(customRow.modelData[1], text.trim())
                                 }

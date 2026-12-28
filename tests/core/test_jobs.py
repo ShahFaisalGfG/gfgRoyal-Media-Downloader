@@ -300,6 +300,18 @@ def test_network_failure_retries_with_backoff(fake_ytdlp: list[str], tmp_path: P
     assert waits == [1]
 
 
+@pytest.mark.parametrize("kind", ["video", "generic"])
+def test_a_video_mp4_cant_hold_is_saved_as_mkv_in_the_end(fake_ytdlp: list[str], tmp_path: Path, kind: str) -> None:
+    spec = make_spec(tmp_path, "not-for-mp4", auth=SIGNED_IN)
+    spec = replace(spec, source=replace(spec.source, kind=kind))
+    executor = JobExecutor(spec, lambda: TOOLS, runner=fake_runner(fake_ytdlp))
+    waits: list[float] = []
+    result = executor.run(sleep=lambda seconds: waits.append(seconds) or False)
+    assert result.state == "done" and result.attempts == 3
+    assert waits == [1]  # the MKV is made at once
+    assert [args[args.index("--remux-video") + 1] for args in runs_of(fake_ytdlp)] == ["mp4", "mp4", "mkv"]
+
+
 def runs_of(fake_ytdlp: list[str]) -> list[list[str]]:
     """The arguments of each yt-dlp run so far."""
     state = Path(fake_ytdlp[fake_ytdlp.index("--fake-state") + 1])

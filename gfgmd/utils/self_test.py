@@ -58,14 +58,17 @@ def _check_database() -> None:
 
 
 def _qml_files() -> list[str]:
-    """Every bundled .qml file."""
+    """Every bundled .qml file, the main window's first: it brings in the style as the app does, whose own file
+    can't be the first one Qt sees on Linux."""
     root = resource_path(_QML_DIR)
     files = [os.path.join(folder, name)
              for folder, _dirs, names in os.walk(root)
-             for name in names if name.endswith(".qml")]
+             for name in names if name.endswith(".qml")
+             # The Browser's engine on Linux, which comes with that build alone.
+             and (sys.platform != "win32" or os.path.basename(folder) != "engine")]
     if not files:
         raise RuntimeError(f"no QML files found in {root}")
-    return sorted(files)
+    return sorted(files, key=lambda path: (os.path.basename(path) != "main.qml", path))
 
 
 def _check_qml() -> None:
@@ -74,7 +77,11 @@ def _check_qml() -> None:
     from PySide6.QtQml import QQmlComponent, QQmlEngine
     from PySide6.QtWidgets import QApplication
 
+    from gfgmd.system.desktop import prepare_app
+
     global _qt_app
+    if QApplication.instance() is None:
+        prepare_app()
     _qt_app = QApplication.instance() or QApplication([sys.argv[0]])
     engine = QQmlEngine()
     engine.addImportPath(resource_path(_QML_DIR))
@@ -141,12 +148,20 @@ def _check_media() -> None:
 
 
 def _check_browser() -> None:
-    """The Browser page can start: Microsoft's WebView2 loader is bundled and loads. The runtime itself
-    belongs to Windows, and the page says so when a PC hasn't got it."""
-    from gfgmd.services.webview2 import load_loader, runtime_version
+    """The Browser page can start. On Windows Microsoft's WebView2 loader is bundled and loads; the runtime itself
+    belongs to Windows, and the page says so when a PC hasn't got it. On Linux Qt WebEngine and the ad blocker load."""
+    if sys.platform == "win32":
+        from gfgmd.services.webview2 import load_loader, runtime_version
 
-    load_loader()
-    runtime_version()
+        load_loader()
+        runtime_version()
+        return
+    import ctypes
+
+    import gfgmd.services.webengine  # noqa: F401 - loading it is the check
+    from gfgmd.services.page_blocker import library
+
+    ctypes.CDLL(str(library()))
 
 
 def _check_updates() -> None:

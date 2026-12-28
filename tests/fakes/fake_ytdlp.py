@@ -298,6 +298,13 @@ def main() -> int:
             return 1
         fake.video("aaaaaaaaaaa", "Clip")
         return 0
+    if scenario == "not-for-mp4":
+        # A video of a kind only MKV holds, which ffmpeg refuses to put into an MP4.
+        if "mkv" not in option(args, "--remux-video"):
+            print("ERROR: Postprocessing: Conversion failed!", file=sys.stderr, flush=True)
+            return 1
+        fake.video("aaaaaaaaaaa", "Clip")
+        return 0
     if scenario == "ok":
         fake.video("aaaaaaaaaaa", "Clip")
         return 0

@@ -79,7 +79,6 @@ def test_the_pane_stays_folded_or_open_on_every_page(renderer):
     renderer.resize(width, height)
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="the Browser runs on Windows only so far")
 def test_only_a_tooltip_that_says_more_than_the_control_shows(renderer):
     renderer.run_js("mainWin.page = mainWin.browserPage")
 
@@ -100,7 +99,7 @@ def test_only_a_tooltip_that_says_more_than_the_control_shows(renderer):
 
     assert not shows(item(renderer, "NavPaneItem", "Library"))
     assert not shows(button("History"))
-    assert shows(button("Blocking"))  # the shield's state, which its color alone doesn't say
+    assert shows(button("Ads and trackers are blocked"))  # the shield's state, which its color alone doesn't say
     QTest.mouseMove(renderer.window, QPoint(600, 500))
     renderer.run_js("mainWin.page = 0")
 

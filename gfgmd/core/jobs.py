@@ -45,8 +45,9 @@ from gfgmd.core.tags import retag
 from gfgmd.core.tools import ToolSet
 from gfgmd.utils.format import count_media, format_wait
 
-# Conversion and merge failures are retried this many times before the job gives up.
-POSTPROCESS_ATTEMPTS = 2
+# Conversion and merge failures are retried this many times before the job gives up. An MP4 can't hold every
+# video (VP8, say), so a single one's last try is an MKV, which can.
+POSTPROCESS_ATTEMPTS = 3
 # A playlist's video that fails for a temporary reason this many attempts running is skipped, so one
 # video can't keep the whole list trying again forever.
 ITEM_ATTEMPTS = 3
@@ -365,6 +366,7 @@ class JobExecutor:
         skip_ids = list(spec.skip_ids)
         updated = False
         category_counts: dict[str, int] = {}
+        as_mkv = False  # the next attempt saves an MKV in place of an MP4
         same_trouble, in_a_row = ("", 0), 0  # the last error and how much was saved by then
         # Videos whose download stalled, left out until the rest is done; those being tried again; and
         # how many times one was set aside in this run.
@@ -394,6 +396,8 @@ class JobExecutor:
             urls = first_links(spec.urls, controls.first_urls)
             options = spec.options if spec.urls else spec.options.with_changes(
                 items=items_first(spec.options.items, controls.first))
+            if as_mkv and options.kind == "video" and options.container == "mp4":
+                options = options.with_changes(container="mkv")
             self._begin_attempt(urls)
             try:
                 tools = self._tools()
@@ -563,10 +567,14 @@ class JobExecutor:
                 self._tracker.mark_stage("Updating the download tools", PHASE_WAIT)
                 if self._update_tools():
                     continue
-            one_video = spec.source.is_collection and headline is not None and bool(headline.item_id)
-            if key == "postprocess" and category_counts[key] >= POSTPROCESS_ATTEMPTS and not one_video:
-                result.state = "failed"
-                return result
+            # A link that could hold many videos (an unknown page, a file) often holds one.
+            many = spec.source.is_collection and self._tracker.snapshot().item_count > 1
+            one_of_many = many and headline is not None and bool(headline.item_id)
+            if key == "postprocess" and not one_of_many:
+                if category_counts[key] >= POSTPROCESS_ATTEMPTS:
+                    result.state = "failed"
+                    return result
+                as_mkv = category_counts[key] == POSTPROCESS_ATTEMPTS - 1 and not many
             # The connection comes back by itself; a site that refuses the same way every time doesn't change.
             saved = len(self._saved)
             in_a_row = in_a_row + 1 if (key, saved) == same_trouble else 1
@@ -574,7 +582,11 @@ class JobExecutor:
             if key in _MAY_NEVER_WORK and in_a_row >= SAME_TROUBLE_ATTEMPTS:
                 result.state = "failed"
                 return result
-            if self._out_of_retries(result) or self._wait_to_retry(wait, key, result):
+            if self._out_of_retries(result):
+                return result
+            if as_mkv and key == "postprocess":
+                continue  # at once: what is downloaded only goes into another kind of file
+            if self._wait_to_retry(wait, key, result):
                 return result
 
     def _shortcuts(self) -> list[str]:

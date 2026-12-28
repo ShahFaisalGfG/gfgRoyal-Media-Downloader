@@ -23,6 +23,7 @@ This page lists the messages the app shows when a download can't go on, and what
 | A page in Browser misses a part or doesn't work | Click the shield, then **Allow ads on** the site |
 | **This video can't be played here** | The file may be damaged, or the download tools are missing (**Preferences > Tools**). **Open in another player** tries the program Windows uses for it |
 | A page in Browser has no **Download** under its video | Play the video; the button comes with it |
+| **This system blocks the Browser's sandbox** (Linux) | Install the `.deb` package, which tells the system about the app; [Linux](linux.md#the-browser) says more |
 | **This PC needs Microsoft Edge WebView2** | Click **Get WebView2**, install it from Microsoft, then click **Try again**; Windows 11 includes it |
 | **The drive is full** | Downloads pause; free some space or choose another folder, then **Resume all** |
 | **The app isn't allowed to save in this folder** | Click **Choose folder** on the download, or allow the app in Windows Security > Ransomware protection |

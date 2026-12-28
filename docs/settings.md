@@ -6,7 +6,7 @@ This page lists every setting in Preferences, the key it is saved under in `sett
 
 ## Where Settings Are Kept
 
-The installed app keeps `settings.json` and its logs in `%APPDATA%\gfgRoyal Media Downloader`, and everything large or tied to this PC (the library, the download tools, caches, sign-ins, and updates) in `%LOCALAPPDATA%\gfgRoyal Media Downloader`. The portable app keeps both in a `gfgRoyal Media Downloader data` folder beside its exe, and uses the installed locations when that folder can't be written. Running from source keeps `settings.json` next to the code, in `gfgmd\utils`, and the library and tools in `build\local`, so it never touches an installed copy.
+The installed app keeps `settings.json` and its logs in `%APPDATA%\gfgRoyal Media Downloader`, and everything large or tied to this PC (the library, the download tools, caches, sign-ins, and updates) in `%LOCALAPPDATA%\gfgRoyal Media Downloader`. The portable app keeps both in a `gfgRoyal Media Downloader data` folder beside its exe, and uses the installed locations when that folder can't be written. Running from source keeps `settings.json` next to the code, in `gfgmd\utils`, and the library and tools in `build\local`, so it never touches an installed copy. On Linux the folders are `~/.config/gfgRoyal-Media-Downloader` and `~/.local/share/gfgRoyal-Media-Downloader`.
 
 A setting missing from `settings.json`, or one with a value the app doesn't accept, takes its default, and when the file can't be read at all, the app uses the defaults and says so. **Reset to defaults** at the bottom of Preferences puts folders, quality, speed limits, the proxy, and the start time back to their defaults; your downloads, library, subscriptions, and sign-ins stay.
 
@@ -98,7 +98,7 @@ These are the Smart Mode defaults for audio, and Download options start from the
 | DNS | `network.dns`, `network.dns_custom` | `auto` | Looks up site names for the Browser and downloads, encrypted: `cloudflare`, `google`, `quad9`, `adguard`, `mullvad`, or the `https://` address of a `custom` server; `auto` leaves it to Windows. With a proxy, the proxy does it |
 | Connect over IPv4 only | `network.force_ipv4` | Off | Try this if downloads are slow or fail to connect |
 | Search engine | `browser.search`, `browser.search_custom` | `duckduckgo` | For words typed in the Browser's address bar: `google`, `bing`, `duckduckgo`, `brave`, `startpage`, `ecosia`, or a `custom` address with `%s` for the words |
-| Block ads and trackers | `browser.block_ads` | On | With uBlock Origin Lite and Ghostery, on every page of the Browser |
+| Block ads and trackers | `browser.block_ads` | On | With uBlock Origin Lite and Ghostery (their lists on Linux), on every page of the Browser |
 | Allowed sites | `browser.allowed_sites` | None | Where ads are allowed; the shield in the Browser adds one |
 
 ## Subscriptions

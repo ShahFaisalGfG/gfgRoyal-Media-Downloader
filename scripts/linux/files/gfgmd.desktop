@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=gfgRoyal Media Downloader
+GenericName=Video and music downloader
+Comment=Download and play videos and music from YouTube and other sites
+Exec=gfgRoyal-Media-Downloader %U
+Icon=gfgmd
+Terminal=false
+Categories=AudioVideo;Audio;Video;
+Keywords=download;video;music;youtube;playlist;subtitles;
+StartupNotify=true
+StartupWMClass=gfgRoyal-Media-Downloader

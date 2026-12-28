@@ -12,11 +12,11 @@ from typing import Any
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 
-from gfgmd.core import blockers
-from gfgmd.core.blockers import BLOCKERS, Blocker, Update
-from gfgmd.services.blocker_setup import Wanted
+from gfgmd.core.blockers import Blocker, BlockerSource, Update, covers, refuse
+from gfgmd.services.browser_engine import blocker_source
 from gfgmd.services.context import AppContext
 from gfgmd.services.tasks import TaskRunner
+from gfgmd.services.web_page import Wanted
 from gfgmd.utils.logging import write_log
 from gfgmd.utils.settings import load_settings, save_settings
 
@@ -27,8 +27,6 @@ RETRY_MS = 10 * 60 * 1000
 
 _FAILED = "Couldn't check for blocker updates. Check your internet connection and try again."
 
-Updater = Callable[..., Update]
-
 
 class BlockersController(QObject):
     """Whether the Browser blocks ads and trackers, where, and with which versions."""
@@ -38,16 +36,16 @@ class BlockersController(QObject):
     notice = Signal(str)
 
     def __init__(self, context: AppContext, hold_updates: Callable[[], bool], parent: QObject | None = None,
-                 updater: Updater = blockers.update) -> None:
+                 source: BlockerSource | None = None) -> None:
         super().__init__(parent)
         self._root = context.blockers_root
         self._hold_updates = hold_updates
-        self._updater = updater  # tests pass a stand-in
+        self._source = source or blocker_source(context)  # tests pass a stand-in
         self._runner = TaskRunner(1, self)
         self._cancel = threading.Event()
-        self._installed = blockers.installed(self._root)
+        self._installed = self._source.installed(self._root)
         self._private_allowed: tuple[str, ...] | None = None  # Incognito's own list, once it differs
-        self._busy = self._asked = False
+        self._busy = self._asked = self._waits = False
         self._on, self._allowed = self._read()
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -69,12 +67,17 @@ class BlockersController(QObject):
 
     @property
     def ready(self) -> bool:
-        """True once both blockers are on this PC."""
-        return len(self._installed) == len(BLOCKERS)
+        """True once the blockers are on this PC."""
+        return len(self._installed) == self._source.count
 
     @property
     def busy(self) -> bool:
         return self._busy
+
+    @property
+    def coming(self) -> bool:
+        """True while the first download runs, or waits for one of the app's tools."""
+        return self._busy or self._waits
 
     def wanted(self, private: bool) -> Wanted:
         """How a mode's browser has to block."""
@@ -85,11 +88,11 @@ class BlockersController(QObject):
 
     def allows(self, site: str, private: bool) -> bool:
         """Whether ads are let through on a site."""
-        return any(_covers(allowed, site) for allowed in self._sites(private))
+        return any(covers(allowed, site) for allowed in self._sites(private))
 
     def allow(self, site: str, allowed: bool, private: bool) -> None:
         """Let a site's ads through, or block them again. What is chosen in Incognito is forgotten with it."""
-        sites = [other for other in self._sites(private) if not _covers(other, site)]
+        sites = [other for other in self._sites(private) if not covers(other, site)]
         if allowed:
             sites.append(site)
         if private:
@@ -108,13 +111,19 @@ class BlockersController(QObject):
         if self._on and not self.ready and not self._busy:
             self._update()
 
+    @Slot()
+    def toolsReady(self) -> None:
+        """The app's tools are here, one of which the blockers on Linux need: go on with a first download it stopped."""
+        if self._on and not self.ready and self._timer.isActive():
+            self._update()
+
     def refused(self, names: tuple[str, ...]) -> None:
         """The browser couldn't load these versions: go back to the ones before."""
-        went_back = [name for name in names if blockers.refuse(self._root, name)]
+        went_back = [name for name in names if refuse(self._root, name)]
         write_log(f"The browser refused the blockers {', '.join(names)}; back to the last version of {len(went_back)}",
                   "critical")
         if went_back:
-            self._installed = blockers.installed(self._root)
+            self._installed = self._source.installed(self._root)
             self.changed.emit()
             self.wantedChanged.emit()
 
@@ -178,13 +187,13 @@ class BlockersController(QObject):
     def _update(self) -> None:
         self._busy = True
         self._timer.stop()
-        self._runner.start(self._updater, self._root, self._cancel, on_done=self._updated,
+        self._runner.start(self._source.update, self._root, self._cancel, on_done=self._updated,
                            on_error=lambda message: self._updated(Update(failures=(message,))))
         self.changed.emit()
 
     def _updated(self, result: Update) -> None:
-        self._busy = False
-        self._installed = blockers.installed(self._root)
+        self._busy, self._waits = False, result.waits
+        self._installed = self._source.installed(self._root)
         for failure in result.failures:
             write_log(f"A blocker couldn't be updated: {failure}", "critical")
         self._timer.start(RETRY_MS if result.failures else CHECK_MS)
@@ -202,11 +211,6 @@ class BlockersController(QObject):
         self._timer.stop()
         self._cancel.set()
         self._runner.shutdown(3000)
-
-
-def _covers(allowed: str, site: str) -> bool:
-    """Whether a site is an allowed one, or a part of it."""
-    return site == allowed or site.endswith(f".{allowed}")
 
 
 def _when(blocker: Blocker) -> str:

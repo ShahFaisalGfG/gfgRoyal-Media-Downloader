@@ -14,16 +14,16 @@ from gfgmd.controllers.blockers_ctrl import BlockersController
 from gfgmd.controllers.browser_ctrl import BrowserController
 from gfgmd.controllers.queue_ctrl import QueueController
 from gfgmd.controllers.signins_ctrl import SignInsController
-from gfgmd.core.blockers import Update
+from gfgmd.core.blockers import BlockerSource, Update
 from gfgmd.core.page_media import Cookie
 from gfgmd.core.secure_dns import DnsError
 from gfgmd.core.tools import ToolSet
-from gfgmd.services.blocker_setup import Outcome, Wanted
+from gfgmd.services.blocker_setup import has_blockers
 from gfgmd.services.context import AppContext
 from gfgmd.services.notifier import Notifier
 from gfgmd.services.tool_manager import ToolManager
 from gfgmd.services import webview2
-from gfgmd.services.webview2 import WebViewError, WebViewEvents
+from gfgmd.services.web_page import Outcome, Wanted, WebViewError, WebViewEvents
 from gfgmd.utils.settings import get_default_settings, load_settings, save_settings
 
 SITE = "https://site.test"
@@ -51,6 +51,9 @@ class FakeBrowser:
 
     def close(self) -> None:
         self.closed = True
+
+    def wait_closed(self, _seconds: float) -> None:
+        pass
 
 
 class FakeView:
@@ -84,9 +87,10 @@ class FakeView:
         self.jar = [cookie for cookie in self.jar if not meant(cookie)]
         done()
 
-    def clear_data(self, done: Any) -> None:
+    def clear_data(self, done: Any) -> bool:
         self.asked.append("clear_data")
         done(self.clears)
+        return True
 
     def run(self, script: str) -> None:
         self.asked.append(script)
@@ -193,7 +197,7 @@ def sign_ins(context):
 
 @pytest.fixture
 def blockers(qapp, context):
-    controller = BlockersController(context, lambda: False, updater=lambda _root, _cancel: Update())
+    controller = BlockersController(context, lambda: False, source=BlockerSource(2, lambda _root: [], lambda _root, _cancel: Update()))
     yield controller
     controller.shutdown()
 
@@ -201,6 +205,8 @@ def blockers(qapp, context):
 @pytest.fixture
 def browser(context, analyze, sign_ins, blockers, monkeypatch):
     monkeypatch.setattr(browser_tab, "VISIT_MS", 20)
+    monkeypatch.setattr(browser_ctrl, "IN_PROCESS", False)  # as on Windows, on every system
+    monkeypatch.setattr(browser_ctrl, "has_blockers", has_blockers)
     for name, short in (("_LOOK_MS", 10), ("_MOST_SECONDS", .5), ("_AFTER_LOADING", .1), ("_AFTER_LIST", .05)):
         monkeypatch.setattr(linked_page, name, short)
     monkeypatch.setattr(FakeSetup, "waits", False)
@@ -309,22 +315,20 @@ def test_what_a_closed_browser_still_reports_is_dropped(browser):
 
 
 def test_links_to_new_windows_open_a_tab_and_pop_ups_wait_for_a_yes(browser, monkeypatch):
-    monkeypatch.setattr(browser_ctrl, "_new_tab_click", lambda: False)
     view = opened(browser)
-    view.events.new_window("https://www.site.test/next", True)
+    view.events.new_window("https://www.site.test/next", True, False)
     assert names(browser) == ["Harbour", "site.test"] and browser.address == "https://www.site.test/next"
     browser.back()  # its first page, so back to the tab it came from
     assert names(browser) == ["Harbour"] and browser.address == PAGE and not view.closed
-    view.events.new_window("https://advert.test/win", True)
-    view.events.new_window("javascript:alert(1)", True)
+    view.events.new_window("https://advert.test/win", True, False)
+    view.events.new_window("javascript:alert(1)", True, False)
     assert names(browser) == ["Harbour"] and browser.message == "Blocked a pop-up from advert.test"
     browser.act()
     assert browser.address == "https://advert.test/win"
 
 
 def test_a_link_clicked_for_a_new_tab_waits_behind(browser, monkeypatch):
-    monkeypatch.setattr(browser_ctrl, "_new_tab_click", lambda: True)
-    opened(browser).events.new_window("https://other.test/film", True)
+    opened(browser).events.new_window("https://other.test/film", True, True)
     assert names(browser) == ["Harbour", "other.test"] and browser.address == PAGE and len(FakeView.made) == 1
     browser.stepTab(1)
     assert browser.address == "https://other.test/film" and len(FakeView.made) == 2 and len(FakeBrowser.made) == 1
@@ -1068,6 +1072,9 @@ def test_blockers_that_fail_are_shown_and_can_be_tried_again(browser, blockers, 
     blockers._busy = False
     setup.finished(Outcome(False))
     assert browser.blocking == "failed"
+    blockers._waits = True  # for one of the app's tools, on a first start on Linux
+    assert browser.blocking == "waiting"
+    blockers._waits = False
     browser.tryBlocking()
     assert browser.blocking == "waiting" and len(setup.asked) > 1
 
@@ -1199,3 +1206,55 @@ def test_groups_come_back_after_a_restart(qapp, context, browser, analyze, sign_
     again.openPages(pages("e", "f"), True)
     assert [known["color"] for known in again.tabSets] == [1, 0]
     again.shutdown()
+
+
+# ── With the engine in the app's own process, as on Linux ─────────────────────
+
+@pytest.fixture
+def in_process(browser, monkeypatch) -> BrowserController:
+    monkeypatch.setattr(browser_ctrl, "IN_PROCESS", True)
+    return browser
+
+
+def test_in_the_apps_process_incognito_blocks_and_stays_off_the_disk(in_process, blockers):
+    for blocks in (False, True):
+        if blocks:
+            block(blockers)
+        in_process.setPrivate(True)
+        opened(in_process)
+        assert FakeBrowser.made[-1].private and FakeSetup.made[-1].asked[-1].on is blocks
+        assert in_process.blocking == ("on" if blocks else "off")
+        in_process.closeTab(in_process.frontTab)
+
+
+def test_in_the_apps_process_no_profile_is_prepared_for_incognito(in_process, blockers):
+    block(blockers)
+    opened(in_process)
+    in_process._keep_spare()
+    assert len(FakeBrowser.made) == 1
+
+
+def test_a_profile_in_the_apps_process_opens_again_only_once_it_has_closed(in_process):
+    opened(in_process)
+    first = FakeBrowser.made[-1]
+    in_process._put_to_sleep(False)
+    in_process.wake()
+    assert first.closed and len(FakeBrowser.made) == 1
+    first.exited()
+    assert len(FakeBrowser.made) == 2 and not FakeBrowser.made[-1].closed
+
+
+def test_an_engine_that_cant_clear_itself_ends_and_its_profile_is_deleted(qapp, in_process, monkeypatch):
+    monkeypatch.setattr(FakeView, "clear_data", lambda _view, _done: False)
+    said: list[str] = []
+    in_process.notice.connect(said.append)
+    opened(in_process)
+    first = FakeBrowser.made[-1]
+    in_process.clearData()
+    assert first.closed and first.profile.exists() and not said and len(FakeBrowser.made) == 1
+    first.exited()
+    assert wait_for(qapp, lambda: said) and said == ["Browsing data cleared."]
+    assert len(FakeBrowser.made) == 2 and FakeView.made[-1].opened == []
+    assert not (first.profile / "Cookies").exists() or FakeBrowser.made[-1].profile == first.profile
+    FakeView.made[-1].events.ready()
+    assert FakeView.made[-1].opened == [PAGE] and in_process.address == PAGE

@@ -1,16 +1,15 @@
 # browser_ctrl.py - the Browser page: its tabs, in Normal and Incognito, and the window their pages are drawn in
 #
-# Each tab (browser_tab.py) has a WebView2 inside `pageWindow`, which QML places; the one in front is seen.
+# Each tab (browser_tab.py) has a page of the system's engine (services/browser_engine.py) in the place QML gives it
+# (PagePlace); the one in front is seen.
 # No browser starts until a tab with an address is shown. Normal keeps its tabs, sign-ins, site data, and
 # history; Incognito's tabs share a new profile folder that is deleted once the last of them has closed, and
 # nothing about them is stored or logged. Only a few pages are kept open at once: the others sleep.
 
 from __future__ import annotations
 
-import ctypes
 import itertools
 import re
-import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -18,8 +17,8 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import Property, QEvent, QObject, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QColor, QGuiApplication, QRegion, QWindow
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtGui import QColor, QWindow
 
 from gfgmd.controllers.analyze_ctrl import AnalyzeController
 from gfgmd.controllers.blockers_ctrl import BlockersController
@@ -33,13 +32,13 @@ from gfgmd.core.sites import Site, resolve_site, site_by_key
 from gfgmd.core.sources import browse_address, search_page, shown_address
 from gfgmd.core.tabs import SET_COLORS, TabGroup, TabSet, next_color
 from gfgmd.models.list_model import DictListModel
-from gfgmd.services.blocker_setup import BlockerSetup, Outcome, has_blockers
+from gfgmd.services.browser_engine import (IN_PROCESS, BlockerSetup, Browser, PagePlace, WebView, has_blockers, make_browser,
+                                            runtime_version)
 from gfgmd.services.browser_profiles import drop
 from gfgmd.services.context import AppContext
 from gfgmd.services.spare_profile import MakeBrowser, MakeSetup, SpareProfile
 from gfgmd.services.tasks import TaskRunner
-from gfgmd.services.webview2 import Browser, WebView, WebViewError, WebViewEvents, runtime_version
-from gfgmd.system import wait_for_exit
+from gfgmd.services.web_page import Outcome, WebViewError, WebViewEvents
 from gfgmd.utils.format import format_duration, format_size
 from gfgmd.utils.logging import write_log
 from gfgmd.utils.settings import load_settings
@@ -77,8 +76,7 @@ _PROXY = re.compile(r"^(https?|socks4|socks5)h?://([\w.-]+|\[[0-9a-f:]+\])(:\d+)
 _PAUSE_ALL = "document.querySelectorAll('video, audio').forEach(player => player.pause())"
 _LEAVE_FULLSCREEN = "document.exitFullscreen && document.exitFullscreen()"
 
-_VK_SHIFT, _VK_CONTROL, _VK_ALT, _VK_MIDDLE = 0x10, 0x11, 0x12, 0x04
-# The app's own keys, which a page with the keyboard would keep: (Ctrl, Shift, key) and what is done.
+# The app's own keys, which WebView2 would keep: (Ctrl, Shift, key) and what is done.
 _KEYS = {(True, False, ord("1") + number): f"page{number + 1}" for number in range(6)} | {
     (True, False, ord("L")): "address", (False, False, 0x75): "address", (True, False, ord("K")): "link",
     (True, False, ord("H")): "history",
@@ -114,7 +112,7 @@ class _Running:
     profile: Path
     network: _Network
     browser: Browser = field(init=False)
-    setup: BlockerSetup | None = None  # None in WebView2's InPrivate mode, which has no extensions
+    setup: BlockerSetup | None = None  # None where nothing can block: in WebView2's InPrivate mode
     blocks: bool | None = None  # whether the blockers do what is wanted; None until that is known
     held: list[Callable[[], None]] | None = field(default_factory=list)  # first pages that wait; None once they don't
     first: bool = False  # the profile never had the blockers, so setting them up takes long
@@ -122,6 +120,7 @@ class _Running:
     tries: int = 0  # how often what failed was tried again
     retrying: bool = False  # and is about to be once more
     again: BrowserTab | None = None  # the tab to load again once its site is blocked, or no longer
+    forgets: bool = False  # its profile is deleted once it has ended, to clear the browsing data
 
 
 @dataclass(frozen=True)
@@ -135,19 +134,6 @@ class _Closed:
 
 
 _NO_SET = TabSet(0)
-
-
-class _FullWindow(QWindow):
-    """The window a fullscreen video fills its screen in; closing it leaves fullscreen."""
-
-    leaving = Signal()
-
-    def event(self, event: QEvent) -> bool:
-        if event.type() == QEvent.Type.Close and self.isVisible():
-            event.ignore()
-            self.leaving.emit()
-            return True
-        return super().event(event)
 
 
 class BrowserController(QObject):
@@ -171,7 +157,7 @@ class BrowserController(QObject):
     signInRefused = Signal(str)
 
     def __init__(self, context: AppContext, analyze: AnalyzeController, sign_ins: SignInsController,
-                 blockers: BlockersController, parent: QObject | None = None, make_browser: MakeBrowser = Browser,
+                 blockers: BlockersController, parent: QObject | None = None, make_browser: MakeBrowser = make_browser,
                  fetcher: Fetcher | None = None, make_setup: MakeSetup = BlockerSetup) -> None:
         super().__init__(parent)
         self._context = context
@@ -201,11 +187,12 @@ class BrowserController(QObject):
         self._tabs = DictListModel(TAB_ROLES, "key", self)
         self._choices = DictListModel(VIDEO_ROLES, "place", self)
         self._listed: list[PageVideo] = []
-        self._host: QWindow | None = None
+        self._pages = PagePlace(self)
+        self._pages.moved.connect(self._place)
+        self._pages.leaving.connect(self._leave_page_fullscreen)
+        self._pages.keyboardCame.connect(self._pass_keyboard)
         self._cover = 0
-        self._full: _FullWindow | None = None
         self._full_tab: BrowserTab | None = None
-        self._root: QWindow | None = None
         self.backdrop = QColor("white")
         self.dark = False
         self._tidying = self._timer(_TIDY_MS, self._tidy)
@@ -242,18 +229,14 @@ class BrowserController(QObject):
     # ── What QML shows ────────────────────────────────────────────────────
 
     @Property(QObject, constant=True)
-    def pageWindow(self) -> QWindow:
-        """The window the page is drawn in, for QML's WindowContainer."""
-        return self._page_window()
+    def pageWindow(self) -> QWindow | None:
+        """The window the page is drawn in, for QML's WindowContainer; None on Linux, where that item itself is."""
+        return self._pages.window
 
-    def _page_window(self) -> QWindow:
-        if self._host is None:
-            self._host = QWindow()
-            self._host.setFlags(Qt.WindowType.FramelessWindowHint)
-            for moved in (self._host.widthChanged, self._host.heightChanged, self._host.visibleChanged,
-                          self._host.screenChanged):
-                moved.connect(self._place)
-        return self._host
+    @Slot(QObject)
+    def useArea(self, area: QObject) -> None:
+        """Take QML's item for the pages, which on Linux are drawn in it."""
+        self._pages.use_area(area)
 
     def _get_cover(self) -> int:
         return self._cover
@@ -261,17 +244,10 @@ class BrowserController(QObject):
     def _set_cover(self, width: int) -> None:
         if width != self._cover:
             self._cover = width
-            self._cut_page()
+            self._pages.cover(width)
 
     # How much of the page's right side the app draws over.
     pageCover = Property(int, _get_cover, _set_cover)
-
-    def _cut_page(self) -> None:
-        """Cut what the app draws over out of the page's window, which would hide it; the page keeps its size."""
-        host = self._page_window()
-        shown = QRegion(0, 0, max(host.width() - self._cover, 1), host.height()) if self._cover else QRegion()
-        if host.mask() != shown:
-            host.setMask(shown)
 
     @Property(bool, notify=changed)
     def private(self) -> bool:
@@ -320,8 +296,8 @@ class BrowserController(QObject):
 
     @Property(bool, notify=changed)
     def needsRuntime(self) -> bool:
-        """True when the problem is that this PC has no WebView2 Runtime."""
-        return bool(self._front.problem) and not runtime_version()
+        """True when the problem is that this PC has no WebView2 Runtime, which Linux doesn't need."""
+        return not IN_PROCESS and bool(self._front.problem) and not runtime_version()
 
     @Property(bool, notify=changed)
     def dnsFailed(self) -> bool:
@@ -723,7 +699,7 @@ class BrowserController(QObject):
             return "allowed"
         if running is None or running.blocks:
             return "on"
-        over = running.blocks is False and not self._blockers.busy and not running.retrying
+        over = running.blocks is False and not self._blockers.coming and not running.retrying
         return "failed" if over else "waiting"
 
     @Property(bool, notify=changed)
@@ -822,8 +798,8 @@ class BrowserController(QObject):
 
     def _keep_spare(self) -> None:
         running = next(iter(self._running.values()), None)
-        if running is not None:
-            self._spare.keep(self._blockers.wanted(False), int(self._page_window().winId()), *running.network)
+        if running is not None and not IN_PROCESS:
+            self._spare.keep(self._blockers.wanted(False), self._pages.target, *running.network)
 
     def when_blocking(self, tab: BrowserTab, run: Callable[[], None]) -> None:
         running = self._running.get(tab.private)
@@ -994,7 +970,7 @@ class BrowserController(QObject):
 
         try:
             running = self._running.get(False) or self._start_browser(False, _browser_network())
-            view = running.browser.open(int(self._page_window().winId()), WebViewEvents(ready=ready))
+            view = running.browser.open(self._pages.target, WebViewEvents(ready=ready))
             view.set_visible(False)
         except WebViewError as error:
             write_log(f"The Browser couldn't sign out of a site: {error}", "critical")
@@ -1108,10 +1084,18 @@ class BrowserController(QObject):
                     view.reload()
                 self.notice.emit("Browsing data cleared.")
 
-            awake[0].clear_data(cleared)
+            if not awake[0].clear_data(cleared):
+                self._clear_ended()
             return
         self.runner.start(drop, self._profiles.normal,
                           on_done=lambda gone: self.notice.emit("Browsing data cleared." if gone else _NOT_CLEARED))
+
+    def _clear_ended(self) -> None:
+        """End Normal's browser and delete its profile; the page in front opens again after that."""
+        self._running[False].forgets = True
+        self._put_to_sleep(False)
+        self._front.show()
+        self.changed.emit()
 
     # ── The browsers ──────────────────────────────────────────────────────
 
@@ -1124,26 +1108,27 @@ class BrowserController(QObject):
         running = self._running.get(tab.private)
         if running is None:
             network = _browser_network()
-            if not tab.private and any(not old.private and old.network != network for old in self._closing):
-                self._waiting = True  # one profile takes one set of options at a time
+            if not tab.private and any(not old.private and (IN_PROCESS or old.network != network) for old in self._closing):
+                self._waiting = True  # one profile takes one set of options at a time, and in the app's process one browser
                 return None
             running = self._start_browser(tab.private, network)
-        return running.browser.open(int(self._page_window().winId()), events)
+        return running.browser.open(self._pages.target, events)
 
     def _start_browser(self, private: bool, network: _Network) -> _Running:
         # Extensions do nothing in WebView2's InPrivate mode. An Incognito that blocks is a profile like any other,
-        # new and deleted afterwards as well.
-        blocks = self._blockers.on or not private
+        # new and deleted afterwards as well. The engine on Linux blocks by itself, in any mode.
+        blocks = IN_PROCESS or self._blockers.on or not private
+        off_record = private and (IN_PROCESS or not blocks)
         running = _Running(private, self._profiles.new_private(blocks) if private else self._profiles.normal, network)
         try:
-            running.browser = self._make_browser(running.profile, not blocks, lambda: self._exited(running), *network)
+            running.browser = self._make_browser(running.profile, off_record, lambda: self._exited(running), *network)
         except WebViewError:
             if private:
                 self.runner.start(drop, running.profile)
             raise
         self._running[private] = running
         if blocks:
-            running.setup = self._make_setup(running.browser, int(self._page_window().winId()), running.profile,
+            running.setup = self._make_setup(running.browser, self._pages.target, running.profile,
                                              lambda outcome: self._blocked(running, outcome), self)
             running.first = self._blockers.on and not has_blockers(running.profile)
             running.setup.apply(self._blockers.wanted(private))
@@ -1168,6 +1153,15 @@ class BrowserController(QObject):
             running.setup.deleteLater()
 
     def _exited(self, running: _Running) -> None:
+        if running.forgets:  # it counts as closing until its files are gone
+            running.forgets = False
+
+            def dropped(gone: bool) -> None:
+                self.notice.emit("Browsing data cleared." if gone else _NOT_CLEARED)
+                self._exited(running)
+
+            self.runner.start(drop, running.profile, on_done=dropped)
+            return
         if running in self._closing:
             self._closing.remove(running)
         elif self._running.get(running.private) is running:  # it ended by itself
@@ -1245,14 +1239,13 @@ class BrowserController(QObject):
         if self._focus_waits and tab is self._front:
             self.focusFront()
 
-    def window_asked(self, tab: BrowserTab, address: str, clicked: bool) -> None:
+    def window_asked(self, tab: BrowserTab, address: str, clicked: bool, behind: bool) -> None:
         """A link that opens a window of its own opens in a new tab. Another site's, which is mostly an
         advert's, waits for a yes, unless it was asked for a new tab with Ctrl or the middle button."""
         if not address.startswith(("https://", "http://")):
             return
-        chosen = clicked and _new_tab_click()
-        if clicked and (chosen or same_site(address, tab.address)):
-            self.open_beside(tab, address, behind=chosen)
+        if clicked and (behind or same_site(address, tab.address)):
+            self.open_beside(tab, address, behind=behind)
         else:
             tab.say(f"Blocked a pop-up from {host_of(address)}", "open", address)
 
@@ -1299,12 +1292,8 @@ class BrowserController(QObject):
         store = self._context.store
         (store.name_visit if again else store.note_visit)(address, title)
 
-    def key_pressed(self, key: int) -> bool:
+    def key_pressed(self, key: int, control: bool, shift: bool, alt: bool) -> bool:
         """The app's own keys, which work with the keyboard in the page too."""
-        if sys.platform != "win32":
-            return False
-        control, shift, alt = (ctypes.windll.user32.GetKeyState(held) & 0x8000 != 0
-                               for held in (_VK_CONTROL, _VK_SHIFT, _VK_ALT))
         name = _KEYS.get((control, shift, key), "") if not alt else "home" if key == _VK_HOME else ""
         if name:
             # Not within the browser's event: what the key does can close this very page.
@@ -1333,11 +1322,10 @@ class BrowserController(QObject):
 
     def attach_window(self, root: QWindow) -> None:
         """The app's window: its pages follow it, and end when the window goes to the tray."""
-        self._root = root
+        self._pages.attach_window(root)
         for moved in (root.xChanged, root.yChanged):
             moved.connect(self._moved)
         root.visibleChanged.connect(self._window_shown)
-        QGuiApplication.instance().focusWindowChanged.connect(self._focus_moved)  # type: ignore[union-attr]
 
     def _get_backdrop(self) -> QColor:
         return self.backdrop
@@ -1379,18 +1367,12 @@ class BrowserController(QObject):
     @Slot()
     def takeKeyboard(self) -> None:
         """Take the keyboard back from the page, for the app's own controls."""
-        if self._root is not None and self._view is not None:
-            ctypes.windll.user32.SetFocus(ctypes.c_void_p(int(self._root.winId())))
+        if self._view is not None:
+            self._pages.take_keyboard()
 
-    def _focus_moved(self, window: QWindow | None) -> None:
-        """Pass the keyboard on when Windows gives it to the page's window rather than the page (Alt+Tab).
-        A click in the page moves it there by itself, and moving it again would undo the click: a
-        player's full screen button is refused then. So this waits until the click has arrived."""
-        if window is not None and window in (self._host, self._full):
-            QTimer.singleShot(0, self, lambda: self._pass_keyboard(window))
-
-    def _pass_keyboard(self, window: QWindow) -> None:
-        if self._view is not None and window in (self._host, self._full) and _keyboard_window() == int(window.winId()):
+    def _pass_keyboard(self) -> None:
+        """The window of the page got the keyboard, which the page itself has to have."""
+        if self._view is not None:
             self._view.focus()
 
     def _moved(self) -> None:
@@ -1408,58 +1390,37 @@ class BrowserController(QObject):
         self._put_to_sleep(False)
         self._show_front()
 
-    def _place(self, *_moved: Any) -> None:
-        """Fill the page's window with the tab in front, in Windows' own pixels."""
-        self._cut_page()
+    def _place(self) -> None:
+        """Show the tab in front, in the page's place or on the whole screen."""
         for tab in self._every_tab:
-            if tab.view is None or not tab.ready:
-                continue
-            window = self._full if tab is self._full_tab else self._host
-            if tab is not self._front or window is None:
-                tab.view.set_visible(False)
-                continue
-            ratio = window.devicePixelRatio()
-            tab.view.set_bounds(0, 0, round(window.width() * ratio), round(window.height() * ratio))
-            tab.view.set_visible(window.isVisible())
+            if tab.view is not None and tab.ready:
+                self._pages.lay_out(tab.view, tab is self._front, tab is self._full_tab)
 
     def tab_fullscreen(self, tab: BrowserTab, full: bool) -> None:
-        """A video fills the screen in a window of its own, so the app's window stays as it is."""
+        """A video fills the screen, or no longer does."""
         if not full:
             if tab is self._full_tab:
                 self._leave_fullscreen_window()
             return
-        host = self._page_window()
-        if self._full is not None or tab.view is None or tab is not self._front:
+        if self._pages.full or tab.view is None or tab is not self._front:
             return
-        window = _FullWindow()
-        window.setFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
-        window.setTitle(tab.title)
-        screen = self._root.screen() if self._root is not None else host.screen()
-        window.setScreen(screen)
-        window.setGeometry(screen.geometry())
-        window.leaving.connect(lambda: tab.view.run(_LEAVE_FULLSCREEN) if tab.view is not None else None)
-        for moved in (window.widthChanged, window.heightChanged, window.visibleChanged):
-            moved.connect(self._place)
-        self._full, self._full_tab = window, tab
-        tab.view.move_to(int(window.winId()))
-        window.showFullScreen()
+        self._full_tab = tab
+        self._pages.fill_screen(tab.view, tab.title)
         self._place()
         tab.view.focus()
 
+    def _leave_page_fullscreen(self) -> None:
+        """The fullscreen window was asked to close: the page ends its fullscreen, which closes it."""
+        if self._full_tab is not None and self._full_tab.view is not None:
+            self._full_tab.view.run(_LEAVE_FULLSCREEN)
+
     def _leave_fullscreen_window(self) -> None:
-        window, self._full = self._full, None
-        tab, self._full_tab = self._full_tab, None
-        if window is None:
+        if not self._pages.full:
             return
-        if tab is not None and tab.view is not None:
-            tab.view.run(_LEAVE_FULLSCREEN)  # when another tab comes in front, the page doesn't know yet
-            tab.view.move_to(int(self._page_window().winId()))
-            self._place()
-        window.hide()
-        window.deleteLater()
-        if self._root is not None:
-            self._root.requestActivate()
-            QTimer.singleShot(0, self, lambda: self._view.focus() if self._view is not None else None)
+        self._leave_page_fullscreen()  # when another tab comes in front, the page doesn't know yet
+        tab, self._full_tab = self._full_tab, None
+        self._pages.leave_screen(tab.view if tab is not None else None)
+        QTimer.singleShot(0, self, lambda: self._view.focus() if self._view is not None else None)
 
     # ── The page in front ─────────────────────────────────────────────────
 
@@ -1535,28 +1496,12 @@ class BrowserController(QObject):
         for private in list(self._running):
             self._end_browser(private)
         for running in self._closing:
-            wait_for_exit(running.browser.process, _QUIT_WAIT_S)
+            running.browser.wait_closed(_QUIT_WAIT_S)
             if running.private:
                 drop(running.profile)
         self._closing.clear()
         self._spare.stop(_QUIT_WAIT_S)
         self.runner.shutdown(3000)
-
-
-def _new_tab_click() -> bool:
-    """Whether a link was clicked with Ctrl held or with the middle button, which ask for a new tab."""
-    if sys.platform != "win32":
-        return False
-    state = ctypes.windll.user32.GetAsyncKeyState
-    # The low bit says the button was pressed since the last look: by now it can be up again.
-    return bool(state(_VK_CONTROL) & 0x8000) or bool(state(_VK_MIDDLE) & 0x8001)
-
-
-def _keyboard_window() -> int:
-    """The window of this app that Windows sends the keys to (0 for another program's)."""
-    get_focus = ctypes.windll.user32.GetFocus
-    get_focus.restype = ctypes.c_void_p
-    return get_focus() or 0
 
 
 def _browser_network() -> _Network:

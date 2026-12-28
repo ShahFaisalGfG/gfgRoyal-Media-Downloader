@@ -10,7 +10,8 @@ import pytest
 
 from gfgmd.core.blockers import Blocker
 from gfgmd.services import blocker_setup
-from gfgmd.services.blocker_setup import RECORD, Outcome, Wanted, blocks_as
+from gfgmd.services.blocker_setup import RECORD, blocks_as
+from gfgmd.services.web_page import Outcome, Wanted
 from gfgmd.services.browser_profiles import BrowserProfiles
 from gfgmd.services.spare_profile import SpareProfile
 from gfgmd.services.tasks import TaskRunner
@@ -19,6 +20,9 @@ from gfgmd.services.tasks import TaskRunner
 class FakeBrowser:
     made: list["FakeBrowser"] = []
     process = 0
+
+    def wait_closed(self, _seconds: float) -> None:
+        pass
 
     def __init__(self, profile: Path, private: bool, exited: Callable[[], None], _proxy: str, _dns: str) -> None:
         assert not private
@@ -101,8 +105,7 @@ def test_another_version_is_prepared_anew(qapp, spare, profiles, tmp_path):
     spare.keep(newer, 1, "", "")
     FakeSetup.made[-1].finished(Outcome(True))
     FakeBrowser.made[-1].exited()
-    record = profiles.spare / RECORD
-    assert settle(qapp, lambda: record.exists() and "ublock-2" in record.read_text(encoding="utf-8"))
+    assert settle(qapp, lambda: blocks_as(profiles.spare, newer))
     assert len(FakeBrowser.made) == 2
 
 

@@ -13,10 +13,19 @@ import hmac
 import os
 import secrets
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
 if sys.platform != "win32":
     from gfgmd.core import keyring_linux
+
+T = TypeVar("T")
+
+# How often a file that is being read or replaced is tried again, and how long after.
+_TRIES = 10
+_PAUSE_S = 0.02
 
 _MAGIC_DPAPI = b"GFGD1"
 _MAGIC_KEYRING = b"GFGK1"
@@ -134,6 +143,17 @@ else:
         return unseal(data[len(_MAGIC_KEYRING):], key, entropy)
 
 
+def _when_free(action: Callable[[], T]) -> T:
+    """Run a file action, again after a moment while another thread or program has the file: Windows neither
+    replaces a file that is being read nor opens one that is being replaced."""
+    for _ in range(_TRIES - 1):
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(_PAUSE_S)
+    return action()
+
+
 def write_secret(path: Path, data: bytes, entropy: bytes) -> None:
     """Encrypt and write atomically, readable only by the current user where the OS supports it."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -144,12 +164,12 @@ def write_secret(path: Path, data: bytes, entropy: bytes) -> None:
         handle.write(blob)
         handle.flush()
         os.fsync(handle.fileno())
-    os.replace(temp, path)
+    _when_free(lambda: os.replace(temp, path))
 
 
 def read_secret(path: Path, entropy: bytes) -> bytes:
     """Read and decrypt; raises SecretError when it can't be decrypted, FileNotFoundError when absent."""
-    return unprotect(path.read_bytes(), entropy)
+    return unprotect(_when_free(path.read_bytes), entropy)
 
 
 def wipe(path: Path) -> None:

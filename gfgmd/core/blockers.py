@@ -1,4 +1,4 @@
-"""The Browser's ad and tracker blockers on Windows: uBlock Origin Lite and Ghostery.
+"""The Browser's ad and tracker blockers on Windows: uBlock Origin Lite and Ghostery (Linux: core/filter_lists.py).
 
 Both are browser extensions from their makers' finished releases on GitHub, checked against the SHA-256
 GitHub records for each file. uBlock blocks ads and trackers; Ghostery blocks trackers and answers cookie
@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -64,10 +65,26 @@ def installed(root: Path) -> list[Blocker]:
 
 @dataclass(frozen=True)
 class Update:
-    """What an update did: the blockers that changed, and why others couldn't be updated, in words for the log."""
+    """What an update did: the blockers that changed, why others couldn't be updated, in words for the log, and
+    whether it `waits` for one of the app's tools, which isn't installed yet."""
 
     changed: tuple[str, ...] = ()
     failures: tuple[str, ...] = ()
+    waits: bool = False
+
+
+@dataclass(frozen=True)
+class BlockerSource:
+    """Where a system's blockers come from: how many it needs, what is on this PC, and their updates."""
+
+    count: int
+    installed: Callable[[Path], list[Blocker]]
+    update: Callable[[Path, threading.Event], Update]
+
+
+def covers(allowed: str, site: str) -> bool:
+    """Whether a site is an allowed one, or a part of it."""
+    return site == allowed or site.endswith(f".{allowed}")
 
 
 def update(root: Path, cancel: threading.Event | None = None, opener: Opener = open_url) -> Update:

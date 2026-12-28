@@ -14,9 +14,10 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QSocketNotifier, Qt
+from PySide6.QtCore import QCoreApplication, QSocketNotifier, Qt
 from PySide6.QtDBus import QDBusConnection, QDBusMessage
 from PySide6.QtGui import QGuiApplication
+from PySide6.QtQuick import QQuickWindow, QSGRendererInterface
 
 assert sys.platform != "win32"  # tells pyright whose code this is
 
@@ -32,6 +33,12 @@ _POWER = {"sleep": "suspend", "hibernate": "hibernate", "shutdown": "poweroff"}
 
 
 # ── Files ─────────────────────────────────────────────────────────────
+
+def prepare_app() -> None:
+    """The Browser's pages are drawn in the app's own windows, for which both have to share OpenGL."""
+    QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
+    QQuickWindow.setGraphicsApi(QSGRendererInterface.GraphicsApi.OpenGL)
+
 
 def open_path(path: str) -> None:
     """Open a file, a folder, or a web address with its usual program."""

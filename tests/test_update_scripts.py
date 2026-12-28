@@ -36,7 +36,7 @@ class TestVersionDetails:
                            ("FileVersion", meta["Version"]), ("OriginalFilename", "gfgmd.exe"),
                            ("FileDescription", "Command line"), ("LegalCopyright", meta_script.copyright_line())):
             assert f"StringStruct({key!r}, {value!r})" in text
-        versioninfo = pytest.importorskip("PyInstaller.utils.win32.versioninfo")
+        versioninfo = pytest.importorskip("PyInstaller.utils.win32.versioninfo", exc_type=ImportError)
         assert type(versioninfo.load_version_info_from_text_file(str(out))).__name__ == "VSVersionInfo"
 
     def test_the_metadata_prints_as_json_without_options(self, capsys):

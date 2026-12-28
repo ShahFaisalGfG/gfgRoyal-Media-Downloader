@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+profile=/opt/gfgRoyal-Media-Downloader/apparmor
+# Older systems have an AppArmor that doesn't know the rule, and don't need it.
+if [ "$1" = configure ] && command -v apparmor_parser > /dev/null \
+    && apparmor_parser --skip-kernel-load --skip-cache "$profile" > /dev/null 2>&1; then
+    cp "$profile" /etc/apparmor.d/gfgmd
+    apparmor_parser --replace /etc/apparmor.d/gfgmd > /dev/null 2>&1 || true
+fi

@@ -383,7 +383,8 @@ def search_command(songs: Sequence[SpotifySong], tools: ToolSet, cache_dir: Path
 
 def _search(songs: Sequence[SpotifySong], tools: ToolSet, cache_dir: Path, options: DownloadOptions,
             runner: Runner, stop: threading.Event) -> dict[str, list[Candidate]]:
-    """The YouTube results of each song's search, by the search's words."""
+    """The YouTube results of each song's search, by the search's words. A run that brought nothing at all (the
+    connection dropped, say) is tried once more, as its songs would count as having no match."""
     marker = run_marker()
     found: dict[str, list[Candidate]] = {}
 
@@ -396,7 +397,10 @@ def _search(songs: Sequence[SpotifySong], tools: ToolSet, cache_dir: Path, optio
                 str(data["id"]), str(data.get("title") or ""), str(data.get("channel") or data.get("uploader") or ""),
                 float(duration) if isinstance(duration, (int, float)) and not isinstance(duration, bool) else 0.0))
 
-    runner(search_command(songs, tools, cache_dir, options, marker), collect, stop)
+    for _ in range(2):
+        runner(search_command(songs, tools, cache_dir, options, marker), collect, stop)
+        if found or stop.is_set():
+            break
     return found
 
 

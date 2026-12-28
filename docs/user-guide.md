@@ -41,7 +41,7 @@ The **Browser** page opens web pages inside the app. Type an address, or words t
 
 Leaving Incognito doesn't stop its downloads: each keeps what it needs in memory until it ends. Pop-ups that open by themselves are blocked, with **Open** to allow one. Pages can't use the camera, the microphone, your location, or notifications, or open other apps.
 
-What it can't do: download copy-protected videos (Netflix and similar), or record live streams found only on a page. A few players build their video without a stream list or a file; those can be watched, not downloaded. You can't add bookmarks or other extensions. The page needs Microsoft Edge WebView2, which Windows 11 includes; without it, the page links to Microsoft's download.
+What it can't do: download copy-protected videos (Netflix and similar), or record live streams found only on a page. A few players build their video without a stream list or a file; those can be watched, not downloaded. You can't add bookmarks or other extensions. On Windows the page needs Microsoft Edge WebView2, which Windows 11 includes; without it, the page links to Microsoft's download. On Linux it comes with the app, without H.264, HEVC, and AAC ([Linux](linux.md)).
 
 ## The Trash
 
@@ -87,7 +87,7 @@ Preferences > Video and Audio hold the defaults: Smart Mode downloads with them,
 | Video | Choices |
 |---|---|
 | Quality | Best available, 2160p, 1440p, 1080p, 720p, 480p, 360p (measured on the shorter side, so portrait Shorts fit too) |
-| File type | MP4 (plays everywhere), MKV (keeps everything), WebM (for web browsers) |
+| File type | MP4 (plays everywhere; a video MP4 can't hold is saved as MKV), MKV (keeps everything), WebM (for web browsers) |
 | Compatibility | Balanced (highest resolution first, the default), Plays everywhere (older devices too), Best quality (not for older devices) |
 | Audio tracks | The original language only, or dubbed languages too as extra tracks in one MP4 or MKV file; the download options list the languages a video has |
 | Subtitles | Pick from the languages a video has (or common languages for a playlist); inside the video, as separate SRT or WebVTT files, or both; optionally the site's automatic captions |

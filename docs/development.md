@@ -31,6 +31,16 @@ Running from source keeps settings next to the code and the library and tools in
 | `python scripts/render_screenshots.py` | Every screen, rendered offscreen into `build/renders` (`--theme`, `--size`, `--only`); `--readme` refreshes the README's `screenshots/` |
 | `./scripts/build.ps1` | Both installers and the portable exe (needs Node.js 22 and Inno Setup 6) |
 
+The Linux packages are built and tested in a container, with Docker on Linux or in WSL:
+
+```bash
+docker build -f scripts/linux/Dockerfile -t gfgmd-linux .
+docker run --rm -v "$PWD:/src" gfgmd-linux sh scripts/linux/build.sh
+docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined -v "$PWD:/src" gfgmd-linux sh scripts/linux/test.sh
+```
+
+`build.sh` leaves the AppImage and the `.deb` in `build/linux`. The container also builds the Browser's ad blocker (`android/blocker`, in Rust). To run the app from source on Linux with blocking, copy `/opt/libblocker.so` from the container to `gfgmd/assets/blocker/`.
+
 The companion extension is in `companion/` (Node.js 22): `npm install`, `npm run build`, `npm run typecheck`, `npm run lint`, `npm test`, and `npm run test:e2e`. The builds carry it in the app; from source, build it once and **Install** in Preferences hands `companion/.output/chrome-mv3` to the browser.
 
 Versions follow [Semantic Versioning](https://semver.org/); the version lives in `pyproject.toml`, and a `v<version>` tag builds and publishes a release with its notes from `release_notes/`. Every exe the build makes carries the app's name as its product name and the version from `pyproject.toml`.
