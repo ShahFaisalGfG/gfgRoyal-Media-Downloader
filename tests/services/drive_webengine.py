@@ -274,8 +274,8 @@ def main() -> None:
     private.close()
     check("Incognito ends", wait(5000, lambda: "private" in exits), exits)
     page.told.clear()
-    page.view.navigate("chrome://crash")
-    check("a crash is told", wait(8000, lambda: page.all("crashed") == [(False,)]), page.told)
+    page.view.navigate("chrome://kill")  # not "crash": a system that saves crash dumps tells of it much later
+    check("a page's process that ends is told", wait(20_000, lambda: page.all("crashed") == [(False,)]), page.told)
     check("everything is in the profile's folder", (root / "normal" / "History").is_file()
           and not [path for path in Path.home().rglob("QtWebEngine") if path.is_dir()], list(Path.home().rglob("QtWebEngine")))
     browser.close()
