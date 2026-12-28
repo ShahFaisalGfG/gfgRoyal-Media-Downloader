@@ -15,6 +15,12 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- App updates come as APKs from the project's GitHub releases; Android asks the user each time. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Asked for only to open a saved file that another app put back after it was moved or copied: Android then
+         takes it for that app's. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <!-- Android 8 and 9 write Download/gfgRoyal directly; 10 and later need no permission for it. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
@@ -56,6 +62,7 @@
             android:excludeFromRecents="true"
             android:exported="true"
             android:label="@string/share_label"
+            android:launchMode="singleTop"
             android:taskAffinity=""
             android:theme="@style/Theme.MediaDownloader.Translucent">
             <intent-filter>

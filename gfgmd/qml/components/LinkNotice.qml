@@ -6,13 +6,14 @@ import QtQuick
 WarningNotice {
     id: notice
 
-    // The Browser page reads the open page's link, so it doesn't offer to open it again.
-    property bool offerBrowser: true
+    // On the Browser page, for the tab that asked; it reads the open page's link, so it doesn't offer to open it again.
+    property bool inBrowser: false
 
     signal signInRequested(string siteKey)
     signal browserRequested(string url)
 
-    visible: analyzeController.error.length > 0
+    visible: analyzeController.error.length > 0 && analyzeController.inBrowser === notice.inBrowser
+        && (!notice.inBrowser || browserController.optionsHere)
     iconName: "error"
     text: analyzeController.error
 
@@ -31,7 +32,7 @@ WarningNotice {
         onClicked: toolsController.updateAll()
     }
     AppButton {
-        visible: notice.offerBrowser && analyzeController.suggestsBrowser
+        visible: !notice.inBrowser && analyzeController.suggestsBrowser
         compact: true
         text: "Open in Browser"
         iconName: "globe"

@@ -1,5 +1,9 @@
 package com.gfgroyal.mediadownloader.ui
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -15,18 +19,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.outlined.ContentPaste
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.PlaylistRemove
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistRemove
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,6 +36,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,26 +44,27 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gfgroyal.kit.ArtworkBackdrop
 import com.gfgroyal.kit.EmptyState
+import com.gfgroyal.kit.GfgIcons
 import com.gfgroyal.kit.GfgTheme
 import com.gfgroyal.kit.Illustration
 import com.gfgroyal.kit.PillButton
 import com.gfgroyal.kit.PillKind
 import com.gfgroyal.kit.SCREEN_EDGE
-import com.gfgroyal.kit.SearchPill
 import com.gfgroyal.kit.SegmentedPill
-import com.gfgroyal.kit.ThumbnailShape
 import com.gfgroyal.kit.TintedCard
 import com.gfgroyal.kit.staggeredEntrance
-import com.gfgroyal.mediadownloader.core.DownloadOptions
 import com.gfgroyal.mediadownloader.core.Site
 import com.gfgroyal.mediadownloader.core.isSearch
 import com.gfgroyal.mediadownloader.core.resolveSite
@@ -68,6 +72,8 @@ import com.gfgroyal.mediadownloader.core.siteByKey
 import com.gfgroyal.mediadownloader.core.urlSplit
 import com.gfgroyal.mediadownloader.data.Job
 import com.gfgroyal.mediadownloader.data.JobState
+import com.gfgroyal.mediadownloader.data.LibraryItem
+import com.gfgroyal.mediadownloader.download.DownloadQueue
 
 private val SAVE_AS = listOf("auto" to "Auto", "video" to "Video", "audio" to "Audio")
 
@@ -86,9 +92,19 @@ fun DownloadsScreen(
     contentPadding: PaddingValues,
 ) {
     val prefs by model.prefs.collectAsStateWithLifecycle()
-    val rows by model.jobs.collectAsStateWithLifecycle()
+    val listed by model.jobs.collectAsStateWithLifecycle()
+    // Followed in the background too: hidden when the app was left, a vault's downloads don't flash up on the way back.
+    val shown by model.shownVaults.collectAsState()
+    val items = remember(listed, shown) { listed.map { if (it is VaultRow && it.open && it.id !in shown) it.copy(open = false, rows = emptyList()) else it } }
+    val rows = remember(items) { items.flatMap { if (it is VaultRow) it.rows else listOf(it as JobRow) } }
+    val openVault = rememberVaultCheck(model)
     val search by model.searchState.collectAsStateWithLifecycle()
     var typed by rememberSaveable { mutableStateOf("") }
+    val ids = remember(rows) { rows.map { it.job.id } }
+    val picked = rememberPicked(ids)
+    val reach = rememberReach(model)
+    var deleting by remember { mutableStateOf(emptyList<LibraryItem>()) }
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -101,30 +117,34 @@ fun DownloadsScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "search") {
-            SearchPill(
+            SearchField(
                 value = typed,
                 onValueChange = { typed = it },
                 placeholder = if (model.searchesMusic(prefs.saveAs)) "Search songs or enter a link" else "Search or enter a link",
-                leading = Icons.Outlined.Search,
-                submitIcon = Icons.AutoMirrored.Outlined.ArrowForward,
+                leading = Icons.Rounded.Search,
+                submitIcon = Icons.AutoMirrored.Rounded.ArrowForward,
                 submitLabel = if (isSearch(typed)) "Search" else "Open link",
-                onSubmit = { model.submit(typed) },
+                onSubmit = {
+                    model.submit(typed)
+                    // A link goes on in its sheet; a search's words stay above its results.
+                    if (!isSearch(typed)) typed = ""
+                },
                 modifier = Modifier.fillMaxWidth(),
-                whenEmpty = { PillButton("Paste", { model.pasteLink(clipboard()) }, icon = Icons.Outlined.ContentPaste) },
+                whenEmpty = { PillButton("Paste", { model.pasteLink(clipboard()) }, icon = Icons.Rounded.ContentPaste) },
             )
         }
         item(key = "save-as") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SegmentedPill(SAVE_AS, prefs.saveAs, model::setSaveAs, Modifier.weight(1f))
-                AnimatedVisibility(rows.any { it.job.state in listOf(JobState.DONE, JobState.CANCELLED) }) {
+                AnimatedVisibility(items.any { if (it is VaultRow) it.clearable else (it as JobRow).job.state in listOf(JobState.DONE, JobState.CANCELLED) }) {
                     IconButton(onClick = model::clearFinished, modifier = Modifier.padding(start = 4.dp)) {
-                        Icon(Icons.Outlined.PlaylistRemove, contentDescription = "Clear finished")
+                        Icon(Icons.Rounded.PlaylistRemove, contentDescription = "Clear finished")
                     }
                 }
             }
         }
         search?.let { state -> searchResults(state, model) }
-        if (rows.isEmpty()) {
+        if (items.isEmpty()) {
             item(key = "empty") {
                 EmptyState(
                     Illustration.Downloads,
@@ -133,24 +153,81 @@ fun DownloadsScreen(
                 )
             }
         }
-        itemsIndexed(rows, key = { _, row -> row.job.id }) { index, row ->
-            JobCard(row, model, onShowLibrary, onBrowse, onSignIn, Modifier.animateItem().staggeredEntrance(index))
+        items.forEachIndexed { index, item ->
+            when (item) {
+                is JobRow -> item(key = item.job.id) {
+                    JobCard(item, model, reach, picked, onShowLibrary, onBrowse, onSignIn, Modifier.animateItem().staggeredEntrance(index))
+                }
+                is VaultRow -> {
+                    item(key = "vault-${item.id}") {
+                        VaultCard(item, model, onOpen = { openVault(item.id) }, Modifier.animateItem().staggeredEntrance(index))
+                    }
+                    // Not animated out: hidden is gone at once.
+                    items(item.rows, key = { it.job.id }) { row ->
+                        JobCard(row, model, reach, picked, onShowLibrary, onBrowse, onSignIn, Modifier.padding(start = 16.dp))
+                    }
+                }
+            }
         }
     }
+    PickedBar(picked, ids) { close ->
+        PickedMenu(rows.filter { it.job.id in picked.keys }, model, reach, onClose = { close(); picked.clear() }, onDelete = { deleting = it })
+    }
+    }
+    if (deleting.isNotEmpty()) DeleteFilesDialog(deleting, onDismiss = { deleting = emptyList() }) { model.deleteFiles(it) }
+}
+
+/** Has gfgLock ask for a vault's password or fingerprint, and shows that vault's downloads once it had it. */
+@Composable
+private fun rememberVaultCheck(model: MainViewModel): (String) -> Unit {
+    // Android may end the app behind gfgLock's screen.
+    var asked by rememberSaveable { mutableStateOf("") }
+    val check = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        model.vaultConfirmed(asked, result.resultCode == Activity.RESULT_OK, result.data)
+        asked = ""
+    }
+    return { id ->
+        asked = id
+        try {
+            check.launch(model.confirmIntent(id))
+        } catch (error: ActivityNotFoundException) {
+            asked = ""
+            model.say(if (model.gfgLockInstalled) "Update gfgLock to open this" else "Requires gfgLock")
+        }
+    }
+}
+
+/** What can be done with the picked downloads: each choice acts on those of them it is for. */
+@Composable
+private fun PickedMenu(rows: List<JobRow>, model: MainViewModel, reach: Reach, onClose: () -> Unit, onDelete: (List<LibraryItem>) -> Unit) {
+    fun among(vararg states: String) = rows.filter { it.job.state in states }.map { it.job.id }
+    val files = rows.flatMap { it.files }
+    val running = among(JobState.RUNNING, JobState.QUEUED)
+    val stopped = among(JobState.PAUSED, JobState.FAILED)
+    val unfinished = among(JobState.RUNNING, JobState.QUEUED, JobState.PAUSED)
+    val ended = rows.map { it.job.id } - unfinished.toSet()
+    FilesMenuItems(files, model, reach, onClose)
+    rows.singleOrNull()?.takeIf { it.link.isNotEmpty() && it.job.state == JobState.DONE }?.let { row ->
+        MenuItem("Download again", onClose) { model.downloadAgain(row.link, row.kind) }
+    }
+    if (running.isNotEmpty()) MenuItem("Pause", onClose) { running.forEach(model::pause) }
+    if (stopped.isNotEmpty()) MenuItem("Resume", onClose) { stopped.forEach(model::resume) }
+    if (unfinished.isNotEmpty()) MenuItem("Cancel", onClose) { unfinished.forEach(model::cancel) }
+    if (ended.isNotEmpty()) MenuItem("Remove from list", onClose) { model.remove(ended) }
+    if (files.isNotEmpty()) MenuItem(if (files.size == 1) "Delete file" else "Delete files", onClose, danger = true) { onDelete(files) }
 }
 
 /**
  * One download. While it runs, a bar along the bottom shows how far it is and the thumbnail carries Pause
  * (Resume, Try again), so the title and status have the rest of the card's width; once done, the card
  * takes the cover art as its background and a tap opens the file (one file plays, a list's files are in
- * the Library). Everything else is in the three-dot menu, also opened by a long press.
+ * the Library). Everything else is in the three-dot menu; a long press picks the card, to act on several.
  */
 @Composable
-private fun JobCard(row: JobRow, model: MainViewModel, onShowLibrary: () -> Unit, onBrowse: (String) -> Unit, onSignIn: (Site) -> Unit, modifier: Modifier) {
+private fun JobCard(row: JobRow, model: MainViewModel, reach: Reach, picked: Picked<Long>, onShowLibrary: () -> Unit, onBrowse: (String) -> Unit, onSignIn: (Site) -> Unit, modifier: Modifier) {
     val job = row.job
     val live = row.live
     val context = LocalContext.current
-    val options = remember(job.optionsJson) { runCatching { DownloadOptions.fromJson(job.optionsJson) }.getOrNull() }
     val thumbnail = live?.thumbnail?.ifEmpty { null } ?: job.thumbnail
     // A private download's progress doesn't name it; its row here does.
     val title = live?.title?.takeIf { it.isNotEmpty() && !job.isPrivate } ?: job.title.ifEmpty { job.url }
@@ -160,40 +237,36 @@ private fun JobCard(row: JobRow, model: MainViewModel, onShowLibrary: () -> Unit
     val fraction = live?.shownFraction() ?: job.progress.takeIf { job.state == JobState.PAUSED && it > 0 }
     val done = job.state == JobState.DONE && row.files.isNotEmpty()
     val single = row.files.singleOrNull()
-    val kind = single?.kind ?: row.files.firstOrNull()?.kind ?: options?.kind ?: "video"
-    val artwork = rememberArtwork(thumbnail)
+    val kind = row.kind
+    val chosen = picked.mark(job.id)
+    val secret = row.vault.isNotEmpty()
+    val picture: Any? = if (secret) rememberSecretPicture(thumbnail) else rememberCover(thumbnail, row.files.firstOrNull())
+    val artwork = rememberArtwork(if (secret) thumbnail else picture, secret)
     var menu by remember { mutableStateOf(false) }
     var details by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     val open: (() -> Unit)? = when {
         !done -> null
-        single != null -> { { openSaved(context, single) } }
+        single != null -> { { reach(single) { openSaved(context, it) } } }
         else -> onShowLibrary
     }
     val body: @Composable () -> Unit = {
-        Row(Modifier.padding(start = 10.dp, top = 10.dp, bottom = if (waiting) 16.dp else 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.width(116.dp)) {
-                CardThumbnail(kind, thumbnail, artwork, single)
-                ThumbnailAction(job, model, Modifier.matchParentSize())
-            }
-            Column(Modifier.weight(1f)) {
-                Row {
-                    Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(top = 2.dp))
-                    Box {
-                        IconButton(onClick = { menu = true }, modifier = Modifier.size(40.dp)) {
-                            Icon(Icons.Outlined.MoreVert, contentDescription = "More options for $title")
-                        }
-                        JobMenu(menu, { menu = false }, row, model, onShowLibrary, onDetails = { details = true }, onDelete = { deleting = true })
+        MediaRow(title, MaterialTheme.colorScheme.onSurface, chosen, onMenu = { menu = true },
+            menu = { JobMenu(menu, { menu = false }, row, model, reach, onShowLibrary, onDetails = { details = true }, onSelect = { picked.toggle(job.id) }, onDelete = { deleting = true }) },
+            picture = {
+                CardThumbnail(kind, picture, artwork, single)
+                if (chosen == null) ThumbnailAction(row, model, Modifier.matchParentSize())
+            },
+            modifier = Modifier.padding(bottom = if (waiting) 16.dp else 10.dp)) {
+            Column(Modifier.padding(top = 2.dp, end = 12.dp)) {
+                if (done) {
+                    MetaLine(kind, row.files)
+                    if (job.message.isNotEmpty()) {
+                        Text(job.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                }
-                Column(Modifier.padding(top = 2.dp, end = 12.dp)) {
-                    if (done) {
-                        MetaLine(kind, row.files)
-                        if (job.message.isNotEmpty()) {
-                            Text(job.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    } else {
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (job.state == JobState.DONE) KindMark(kind)
                         Text(
                             statusOf(row),
                             style = MaterialTheme.typography.bodySmall,
@@ -202,16 +275,17 @@ private fun JobCard(row: JobRow, model: MainViewModel, onShowLibrary: () -> Unit
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    WideAction(job, model, onBrowse, onSignIn)
                 }
+                if (chosen == null) WideAction(row, model, onBrowse, onSignIn)
             }
         }
     }
     TintedCard(
-        modifier.fillMaxWidth(),
-        onClick = open,
-        onClickLabel = open?.let { "Open $title" },
-        onLongClick = { menu = true },
+        modifier.fillMaxWidth().pickRing(chosen).semantics { if (chosen != null) selected = chosen },
+        onClick = if (chosen != null) ({ picked.toggle(job.id) }) else open,
+        onClickLabel = if (chosen != null) "Select" else open?.let { "Open $title" },
+        onLongClick = { picked.toggle(job.id) },
+        onLongClickLabel = "Select",
         color = if (done) Color.Transparent else MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         if (done) {
@@ -224,13 +298,13 @@ private fun JobCard(row: JobRow, model: MainViewModel, onShowLibrary: () -> Unit
             }
         }
     }
-    if (details && single != null) DetailsDialog(single, options) { details = false }
-    if (deleting) DeleteFilesDialog(row.files, onDismiss = { deleting = false }) { model.deleteDownload(job.id, row.files) }
+    if (details && single != null) DetailsDialog(single, row.options) { details = false }
+    if (deleting) DeleteFilesDialog(row.files, onDismiss = { deleting = false }) { model.deleteFiles(it) }
 }
 
 /** A 3 dp accent bar along a download card's bottom, from [fraction]; it slides while the size isn't known yet. */
 @Composable
-private fun CardProgress(fraction: Float?, running: Boolean, modifier: Modifier) {
+fun CardProgress(fraction: Float?, running: Boolean, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
     val bar = modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 5.dp).height(3.dp)
     when {
@@ -245,38 +319,38 @@ private fun CardProgress(fraction: Float?, running: Boolean, modifier: Modifier)
     }
 }
 
-/** The harmless button on the thumbnail: Pause or Resume while a download runs, Try again when it failed. */
+/**
+ * The harmless button on the thumbnail: Pause or Resume while a download runs, Try again when it failed, and
+ * Download again when it was downloaded before and left alone.
+ */
 @Composable
-private fun ThumbnailAction(job: Job, model: MainViewModel, modifier: Modifier) {
+private fun ThumbnailAction(row: JobRow, model: MainViewModel, modifier: Modifier) {
+    val job = row.job
     val (icon, label, onClick) = when (job.state) {
-        JobState.RUNNING, JobState.QUEUED -> Triple(Icons.Outlined.Pause, "Pause") { model.pause(job.id); Unit }
-        JobState.PAUSED -> Triple(Icons.Outlined.PlayArrow, "Resume") { model.resume(job.id); Unit }
+        JobState.RUNNING, JobState.QUEUED -> Triple(Icons.Rounded.Pause, "Pause") { model.pause(job.id); Unit }
+        JobState.PAUSED -> Triple(Icons.Rounded.PlayArrow, "Resume") { model.resume(job.id); Unit }
         // Without its page, a video from the Browser would only fail again: the wide button opens it.
-        JobState.FAILED -> if (job.isPrivate || (job.fromPage && job.action == OPEN_PAGE)) return else Triple(Icons.Outlined.Refresh, "Try again") { model.resume(job.id); Unit }
+        JobState.FAILED -> if (job.fromPage && job.action == OPEN_PAGE) return else Triple(Icons.Rounded.Refresh, "Try again") { model.resume(job.id); Unit }
+        JobState.DONE -> if (row.link.isEmpty() || job.action != "again") return
+            else Triple(GfgIcons.Download, "Download again") { model.downloadAgain(row.link, row.kind) }
         else -> return
     }
-    Box(modifier.clip(ThumbnailShape).background(Color.Black.copy(alpha = 0.3f)), contentAlignment = Alignment.Center) {
-        // White on black whatever the theme, as it sits on a picture.
-        IconButton(onClick, Modifier.size(48.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape)) {
-            Icon(icon, contentDescription = label, tint = Color.White)
-        }
-    }
+    PictureAction(icon, label, modifier, onClick)
 }
 
 /** A failed download's action when opening its page in the Browser may help. */
-private const val OPEN_PAGE = "open_browser"
+private const val OPEN_PAGE = DownloadQueue.NEEDS_PAGE
 
-/** The wider buttons that need words, under the card's text: Sign in, Download again, Open in Browser. */
+/** The wider buttons that need words, under the card's text: Sign in, Open in Browser. */
 @Composable
-private fun WideAction(job: Job, model: MainViewModel, onBrowse: (String) -> Unit, onSignIn: (Site) -> Unit) {
+private fun WideAction(row: JobRow, model: MainViewModel, onBrowse: (String) -> Unit, onSignIn: (Site) -> Unit) {
+    val job = row.job
     val signIn = job.action == "signin" && job.state in listOf(JobState.FAILED, JobState.DONE)
-    val again = job.action == "again" && job.state == JobState.DONE
     val browse = job.action == OPEN_PAGE && job.state == JobState.FAILED && job.url.isNotEmpty()
-    if (!signIn && !again && !browse) return
+    if (!signIn && !browse) return
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (signIn) SignInButton(job, model, onSignIn)
         if (browse) PillButton(BROWSE, { onBrowse(job.url) }, kind = PillKind.Tonal)
-        if (again) PillButton("Download again", { model.again(job.id) }, kind = PillKind.Tonal)
     }
 }
 
@@ -287,28 +361,27 @@ private fun JobMenu(
     onClose: () -> Unit,
     row: JobRow,
     model: MainViewModel,
+    reach: Reach,
     onShowLibrary: () -> Unit,
     onDetails: () -> Unit,
+    onSelect: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val job = row.job
     val single = row.files.singleOrNull()
     val done = job.state == JobState.DONE && row.files.isNotEmpty()
     if (done && single != null) {
-        FileMenu(expanded, onClose, single, "Remove from list", onRemove = { model.remove(job.id) },
-            onExtract = { model.extractAudio(single) }, onDetails = onDetails, onDelete = onDelete)
+        FileMenu(expanded, onClose, single, row.link, model, reach, "Remove from list", onRemove = { model.remove(job.id) },
+            onDetails = onDetails, onSelect = onSelect, onDelete = onDelete)
         return
     }
     DropdownMenu(expanded = expanded, onDismissRequest = onClose) {
-        when {
-            done -> {
-                MenuItem("Show in Library", onClose, onClick = onShowLibrary)
-                MenuItem("Remove from list", onClose) { model.remove(job.id) }
-                MenuItem("Delete files", onClose, danger = true, onClick = onDelete)
-            }
-            job.state in listOf(JobState.RUNNING, JobState.QUEUED, JobState.PAUSED) -> MenuItem("Cancel", onClose) { model.cancel(job.id) }
-            else -> MenuItem("Remove from list", onClose) { model.remove(job.id) }
-        }
+        if (done) MenuItem("Show in Library", onClose, onClick = onShowLibrary)
+        if (job.state == JobState.DONE && row.link.isNotEmpty()) MenuItem("Download again", onClose) { model.downloadAgain(row.link, row.kind) }
+        MenuItem("Select", onClose, onClick = onSelect)
+        if (job.state in listOf(JobState.RUNNING, JobState.QUEUED, JobState.PAUSED)) MenuItem("Cancel", onClose) { model.cancel(job.id) }
+        else MenuItem("Remove from list", onClose) { model.remove(job.id) }
+        if (done) MenuItem("Delete files", onClose, danger = true, onClick = onDelete)
     }
 }
 

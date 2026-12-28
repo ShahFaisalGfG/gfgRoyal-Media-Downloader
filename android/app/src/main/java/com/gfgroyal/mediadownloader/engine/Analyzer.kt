@@ -259,8 +259,7 @@ class Analyzer(private val ytdlp: YtDlp, private val signIns: SignIns, private v
     }
 
     /** What yt-dlp says of [url]; a [quiet] read leaves nothing of it in the phone's log. */
-    private suspend fun infoFromYtDlp(url: String, options: DownloadOptions, auth: Auth?, single: Boolean, quiet: Boolean = false): JsonObject {
-        ytdlp.prepare()
+    private suspend fun infoFromYtDlp(url: String, options: DownloadOptions, auth: Auth?, single: Boolean, quiet: Boolean = false): JsonObject = withTools {
         val payload = StringBuilder()
         val errors = mutableListOf<String>()
         val tail = ArrayDeque<String>()
@@ -285,7 +284,7 @@ class Analyzer(private val ytdlp: YtDlp, private val signIns: SignIns, private v
             val info = runCatching { STRICT_JSON.parseToJsonElement(payload.toString()) }.getOrElse {
                 throw AnalyzeError(classify("yt-dlp returned unreadable details: ${it.message}"))
             }
-            if (info is JsonObject) return info
+            if (info is JsonObject) return@withTools info
         }
         // yt-dlp's own words, for "adb logcat" when a link fails in a way the app can't explain.
         if (!quiet) {
@@ -414,8 +413,7 @@ class Analyzer(private val ytdlp: YtDlp, private val signIns: SignIns, private v
      * Throws AnalyzeError when the search found nothing because it couldn't run.
      */
     suspend fun search(query: String, music: Boolean, options: DownloadOptions, limit: Int = FIRST_RESULTS,
-                       onResult: (SearchResult) -> Unit = {}): List<SearchResult> {
-        ytdlp.prepare()
+                       onResult: (SearchResult) -> Unit = {}): List<SearchResult> = withTools {
         val marker = runMarker()
         val results = mutableListOf<SearchResult>()
         val seen = mutableSetOf<String>()
@@ -431,7 +429,15 @@ class Analyzer(private val ytdlp: YtDlp, private val signIns: SignIns, private v
             }
         }
         if (code != 0 && results.isEmpty()) throw AnalyzeError(classify(errors.lastOrNull() ?: "yt-dlp exited with status $code"))
-        return results
+        results
+    }
+
+    /** Run [work] with yt-dlp ready; throws AnalyzeError when the download tools are missing or don't start. */
+    private suspend fun <T> withTools(work: suspend () -> T): T = try {
+        ytdlp.prepare()
+        work()
+    } catch (error: ToolsMissing) {
+        throw AnalyzeError(Failure(CATEGORIES.getValue("tools"), error.message.orEmpty()))
     }
 
     private companion object {

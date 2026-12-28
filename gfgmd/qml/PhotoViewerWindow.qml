@@ -372,10 +372,10 @@ AppWindow {
                     ViewerButton { iconName: "zoomIn"; toolTipText: "Zoom in (+)"; enabled: viewer.zoom < 8; onClicked: viewer.zoomTo(viewer.zoom * 1.5) }
                     ViewerButton { iconName: "rotate"; toolTipText: "Turn the view (R)"; onClicked: viewer.turn = (viewer.turn + 90) % 360 }
                     ViewerButton { iconName: "openExternal"; toolTipText: "Open in another app"; onClicked: playerController.openInSystem(playerController.photoPath) }
-                    ViewerButton { iconName: "folderOpen"; toolTipText: "Show in folder"; onClicked: appController.revealFile(playerController.photoPath) }
+                    ViewerButton { iconName: "folderOpen"; toolTipText: "Show in folder"; visible: vaultFiles.canReveal(playerController.photoPath); onClicked: appController.revealFile(playerController.photoPath) }
                     ViewerButton {
                         iconName: "delete"
-                        toolTipText: "Move to the Recycle Bin (Delete)"
+                        toolTipText: "Move to the " + appController.trashName + " (Delete)"
                         visible: playerController.photoHistoryId > 0
                         onClicked: deleteDialog.open()
                     }
@@ -424,8 +424,8 @@ AppWindow {
     AppDialog {
         id: deleteDialog
         parent: stage
-        title: "Move this picture to the Recycle Bin?"
-        width: Math.min(440, stage.width - 2 * Theme.spaceXl)
+        title: "Move this picture to the " + appController.trashName + "?"
+        width: 440  // the viewer is never narrower, and a hidden one has no width yet
         standardButtons: Dialog.Ok | Dialog.Cancel
         defaultButton: Dialog.Ok
         onOpened: viewer.slideshow = false
@@ -434,7 +434,7 @@ AppWindow {
         Text {
             textFormat: Text.PlainText
             width: parent.width
-            text: "It goes to the Recycle Bin, where you can restore it, and leaves the library."
+            text: "It goes to the " + appController.trashName + ", where you can restore it, and leaves the library."
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontBody
             color: Theme.text

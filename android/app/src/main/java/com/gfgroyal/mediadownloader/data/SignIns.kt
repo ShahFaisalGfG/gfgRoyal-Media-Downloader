@@ -2,8 +2,6 @@ package com.gfgroyal.mediadownloader.data
 
 import android.content.Context
 import android.webkit.CookieManager
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import android.util.Log
 import com.gfgroyal.mediadownloader.core.Auth
 import com.gfgroyal.mediadownloader.core.Cookie
@@ -19,6 +17,7 @@ import com.gfgroyal.mediadownloader.core.mergeCookies
 import com.gfgroyal.mediadownloader.core.parseNetscape
 import com.gfgroyal.mediadownloader.core.resolveSite
 import com.gfgroyal.mediadownloader.core.sessionExpiry
+import com.gfgroyal.mediadownloader.core.showsAccount
 import com.gfgroyal.mediadownloader.core.signedIn
 import com.gfgroyal.mediadownloader.core.urlSplit
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -30,12 +29,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.io.IOException
 import java.security.GeneralSecurityException
-import java.security.KeyStore
 import java.util.concurrent.ConcurrentHashMap
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 /** A cookies file handed to one run, and what it held, so the run's changes can be merged back. */
 class Checkout(val site: Site, val file: File, val base: List<Cookie>) {
@@ -53,6 +47,7 @@ class Checkout(val site: Site, val file: File, val base: List<Cookie>) {
  */
 class SignIns(context: Context) {
     private val folder = File(context.noBackupFilesDir, "signins").apply { mkdirs() }
+    private val seal = KeystoreSeal("gfgmd-signins")
     private val lock = Any()
     private val state = MutableStateFlow(signedInSites())
     /** The sites signed in to, by key, with when each sign-in ends (0 = unknown). */
@@ -68,9 +63,6 @@ class SignIns(context: Context) {
     private val seen = ConcurrentHashMap<String, List<Cookie>>()
 
     private fun file(site: Site) = File(folder, "${site.key}.bin")
-
-    // Kept while the user wants the Browser's sign-in at the site left to the Browser.
-    private fun refusal(site: Site) = File(folder, "${site.key}.no")
 
     private fun signedInSites(): Map<String, Long> = SITES.filter { file(it).isFile }.associate { site ->
         site.key to (runCatching { sessionExpiry(load(site), site) }.getOrDefault(0L))
@@ -129,29 +121,21 @@ class SignIns(context: Context) {
         if (!signedIn(web, site)) return false
         save(site, web.map(::lasting))
         seen[site.key] = web
-        refusal(site).delete()
         return true
     }
 
-    /** Leave the Browser's sign-in at the site to the Browser. */
-    fun refuse(site: Site) {
-        runCatching { refusal(site).createNewFile() }.onFailure { Log.w(TAG, "an answer couldn't be kept", it) }
-    }
-
-    fun refused(site: Site): Boolean = refusal(site).isFile
-
-    /** Bring the site's jar up to what the Browser's pages have changed since. */
+    /** Bring the site's jar up to what the Browser's pages have changed since, or make it from a session it has there. */
     private fun follow(site: Site) {
         when (session(site)) {
-            WebSession.CHANGED -> use(site)
+            WebSession.NEW, WebSession.CHANGED -> if (site.showsAccount) use(site)
             WebSession.SAME -> {
                 val web = inBrowser(site)
-                val before = seen.put(site.key, web)
-                if (before != null && before != web) {
+                val before = seen.put(site.key, web).orEmpty() // none known yet in this run: the Browser's are the newer ones
+                if (before != web) {
                     synchronized(lock) { write(site, mergeCookies(before, web, load(site)).map(::lasting)) }
                 }
             }
-            else -> Unit
+            WebSession.NONE -> Unit
         }
     }
 
@@ -162,9 +146,9 @@ class SignIns(context: Context) {
     /** The sign-in a link's downloads use, as a plain cookies file in [runDir]; null when not signed in. */
     fun checkout(url: String, runDir: File): Checkout? {
         val site = resolveSite(urlSplit(url).hostname)
-        if (!file(site).isFile) return null
         val cookies = try {
             follow(site)
+            if (!file(site).isFile) return null
             synchronized(lock) { dropExpired(forSite(load(site), site)) }
         } catch (error: GeneralSecurityException) {
             Log.w(TAG, "the ${site.label} sign-in can't be read; signing out", error)
@@ -193,47 +177,16 @@ class SignIns(context: Context) {
         }
     }
 
-    private fun load(site: Site): List<Cookie> {
-        val data = file(site).readBytes()
-        if (data.size < IV_BYTES) throw GeneralSecurityException("the sign-in file is damaged")
-        val cipher = Cipher.getInstance(CIPHER).apply {
-            init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data, 0, IV_BYTES))
-            updateAAD(site.key.toByteArray())
-        }
-        return parseNetscape(cipher.doFinal(data, IV_BYTES, data.size - IV_BYTES).toString(Charsets.UTF_8))
-    }
+    private fun load(site: Site): List<Cookie> = parseNetscape(seal.open(file(site).readBytes(), site.key).toString(Charsets.UTF_8))
 
     private fun write(site: Site, cookies: List<Cookie>) {
-        val cipher = Cipher.getInstance(CIPHER).apply {
-            init(Cipher.ENCRYPT_MODE, key())
-            updateAAD(site.key.toByteArray())
-        }
-        val sealed = cipher.iv + cipher.doFinal(formatNetscape(cookies).toByteArray())
         val temporary = File(folder, "${site.key}.tmp")
-        temporary.writeBytes(sealed)
+        temporary.writeBytes(seal.seal(formatNetscape(cookies).toByteArray(), site.key))
         if (!temporary.renameTo(file(site))) throw IOException("the ${site.label} sign-in couldn't be saved")
-    }
-
-    /** The app's sign-in key, made in the keystore on first use. */
-    private fun key(): SecretKey {
-        val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE).run {
-            init(KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build())
-            generateKey()
-        }
     }
 
     private companion object {
         const val TAG = "SignIns"
-        const val KEYSTORE = "AndroidKeyStore"
-        const val KEY_ALIAS = "gfgmd-signins"
-        const val CIPHER = "AES/GCM/NoPadding"
-        const val IV_BYTES = 12
         const val KEEP_SECONDS = 180L * 24 * 60 * 60
 
         /** Overwrite a plain cookies file before deleting it. */

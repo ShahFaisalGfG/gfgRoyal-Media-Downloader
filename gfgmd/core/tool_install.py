@@ -48,12 +48,15 @@ TIMEOUT_S = 30
 FIRST_START_TIMEOUT_S = 120
 FIRST_START_TRIES = 3
 FIRST_START_PAUSE_S = 5
+# A file or folder being moved into place can be held for a moment too, by the antivirus or a program reading it.
+MOVE_TRIES = 20
+MOVE_PAUSE_S = 0.5
 _CHUNK = 256 * 1024
+_KEEP_DOWNLOADS_S = 7 * 24 * 3600  # an unfinished download can go on for this long
 _HEX64 = re.compile(r"\b([0-9a-fA-F]{64})\b")
 _TAG = re.compile(r"/releases/download/([^/]+)/")
 # Write failures that mean the drive is full or the folder is locked, not that the connection dropped.
 _DISK_ERRNOS = (errno.ENOSPC, errno.EACCES)
-USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 Progress = Callable[[str, int, int], None]  # (stage text, bytes done, bytes total)
 
@@ -162,7 +165,7 @@ def check_url(url: str) -> None:
 def open_url(url: str, headers: dict[str, str] | None = None) -> Any:
     """Open a release URL, following redirects only to the release hosts."""
     check_url(url)
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, **(headers or {})})
+    request = urllib.request.Request(url, headers={"User-Agent": web.USER_AGENT, **(headers or {})})
     redirects = _AllowedHostsOnly()
     response = web.open_url(request, TIMEOUT_S, redirects=redirects)  # through the app's proxy
     response.redirect_chain = redirects.chain
@@ -280,18 +283,37 @@ def _pick(package: Package, files: dict[str, Any]) -> str:
     raise ToolVerifyError(f"{package.label}'s release has no Windows build this app recognizes")
 
 
+def _move(source: Path, target: Path) -> None:
+    """Move a file or folder into place, waiting for a program that holds either one."""
+    for tries_left in reversed(range(MOVE_TRIES)):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if not tries_left:
+                raise
+            time.sleep(MOVE_PAUSE_S)
+
+
+def _hash_file(path: Path) -> hashlib._Hash:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(_CHUNK), b""):
+            digest.update(chunk)
+    return digest
+
+
 def download(url: str, target: Path, sha256: str, progress: Progress | None = None,
              cancel: threading.Event | None = None, opener: Opener = open_url,
              limit: int = MAX_PACKAGE_BYTES) -> Path:
-    """Download to target, resuming a ".part" file, and verify the SHA-256; returns target."""
+    """Download to target, resuming a ".part" file, and verify the SHA-256; returns target. A finished
+    download that an earlier try left there (its install failed later on) is used again."""
+    if target.is_file() and _hash_file(target).hexdigest() == sha256.lower():
+        return target
     part = target.with_name(target.name + ".part")
     target.parent.mkdir(parents=True, exist_ok=True)
     start = part.stat().st_size if part.exists() else 0
-    digest = hashlib.sha256()
-    if start:
-        with part.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(_CHUNK), b""):
-                digest.update(chunk)
+    digest = _hash_file(part) if start else hashlib.sha256()
     headers = {"Range": f"bytes={start}-"} if start else None
     try:
         with opener(url, headers) as response:
@@ -328,7 +350,7 @@ def download(url: str, target: Path, sha256: str, progress: Progress | None = No
     if digest.hexdigest() != sha256.lower():
         part.unlink(missing_ok=True)
         raise ToolVerifyError("The download doesn't match its published checksum, so it was deleted")
-    os.replace(part, target)
+    _move(part, target)
     return target
 
 
@@ -413,7 +435,7 @@ def install(package: Package, tools_root: Path, progress: Progress | None = None
     final = tools_root / package.tool / folder_name
     shutil.rmtree(final, ignore_errors=True)
     final.parent.mkdir(parents=True, exist_ok=True)
-    os.replace(staging, final)
+    _move(staging, final)
     entries = {}
     for name, path in programs.items():
         relative = (final / path.relative_to(staging)).relative_to(tools_root).as_posix()
@@ -464,7 +486,7 @@ def write_manifest(tools_root: Path, manifest: dict[str, Any]) -> None:
         json.dump(manifest, handle, indent=2)
         handle.flush()
         os.fsync(handle.fileno())
-    os.replace(temp, tools_root / MANIFEST)
+    _move(temp, tools_root / MANIFEST)
 
 
 def rollback(tools_root: Path, tool_names: tuple[str, ...]) -> bool:
@@ -499,6 +521,13 @@ def remove_unused(tools_root: Path) -> None:
             if version_dir.is_dir() and version_dir.resolve() not in keep:
                 shutil.rmtree(version_dir, ignore_errors=True)
     shutil.rmtree(tools_root / ".staging", ignore_errors=True)
+    downloads = tools_root / ".downloads"
+    for left in downloads.iterdir() if downloads.is_dir() else ():
+        try:  # one given up long ago; a newer release has another name and never goes on from it
+            if time.time() - left.stat().st_mtime > _KEEP_DOWNLOADS_S:
+                left.unlink()
+        except OSError:
+            continue
 
 
 def latest_tag(package: Package, opener: Opener = open_url) -> tuple[str, str]:

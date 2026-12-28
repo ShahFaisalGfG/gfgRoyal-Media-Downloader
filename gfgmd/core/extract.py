@@ -146,8 +146,10 @@ def audio_encoding(options: DownloadOptions, source_codec: str) -> tuple[str, li
             return container, ["-c:a", "copy"]
         audio_format = "flac"
     args = ["-c:a", ENCODERS[audio_format]]
-    if audio_format not in FormatDefaults.LOSSLESS_AUDIO:
-        args += ["-b:a", f"{options.audio_quality}k"]
+    if audio_format == "vorbis":
+        args += ["-q:a", str(FormatDefaults.VORBIS_LEVELS[options.audio_quality])]
+    elif audio_format not in FormatDefaults.LOSSLESS_AUDIO:
+        args += ["-b:a", f"{options.audio_bitrate}k"]
     return FormatDefaults.AUDIO_EXTENSIONS[audio_format], args
 
 

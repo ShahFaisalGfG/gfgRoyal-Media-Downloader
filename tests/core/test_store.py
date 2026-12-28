@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from gfgmd.core.speed_dial import START_PAGES
-from gfgmd.core.store import SCHEMA_VERSION, Store
+from gfgmd.core.store import SCHEMA_VERSION, LibraryError, Store, trouble_text
 
 
 @pytest.fixture
@@ -146,13 +146,15 @@ def test_tabs_and_the_speed_dial_are_kept(tmp_path: Path) -> None:
     assert not db.change_dial(added["id"], START_PAGES[0][1], "Taken") and db.change_dial(added["id"], "https://b.test/", "B")
     db.arrange_dials([added["id"], *(row["id"] for row in first)])
     db.remove_dial(first[0]["id"])
-    db.save_tabs([("https://a.test/1", "One", False), ("https://a.test/2", "Two", True)])
-    db.save_tabs([("https://a.test/2", "Two", True)])
+    one, two = ({"address": f"https://a.test/{number}", "title": title, "front": front, "set_key": 3, "set_name": "Work",
+                 "set_color": 2, "set_folded": 0} for number, title, front in ((1, "One", 0), (2, "Two", 1)))
+    db.save_tabs([one, two])
+    db.save_tabs([two])
     db.close()
     again = Store(tmp_path / "library.db")
     try:
         assert [row["title"] for row in again.speed_dial()] == ["B", *(title for title, _address in START_PAGES[1:])]
-        assert again.open_tabs() == [{"address": "https://a.test/2", "title": "Two", "front": 1}]
+        assert again.open_tabs() == [two]
         for row in again.speed_dial():
             again.remove_dial(row["id"])
     finally:
@@ -299,3 +301,73 @@ def test_only_the_newest_pages_are_remembered(tmp_path: Path, monkeypatch) -> No
         assert {row["title"] for row in db.visits("", 9)} == {"2", "3", "4"}
     finally:
         db.close()
+
+
+# ── Trouble with the file ─────────────────────────────────────────────
+
+def filled(path: Path, count: int = 3000) -> None:
+    db = Store(path)
+    job = add(db, "job", items=[{"id": f"v{n}", "title": f"Video {n}"} for n in range(50)])
+    with db._transaction() as raw:
+        raw.executemany("INSERT INTO history (job_id, title, filepath, finished) VALUES (?, ?, ?, ?)",
+                        [(job, f"Title {n}", f"C:/Videos/{n}.mp4", n) for n in range(count)])
+    db.close()
+
+
+def test_a_damaged_library_keeps_what_can_be_read(tmp_path: Path) -> None:
+    path = tmp_path / "library.db"
+    filled(path)
+    raw = bytearray(path.read_bytes())
+    middle = len(raw) // 2 // 4096 * 4096
+    raw[middle:middle + 8192] = b"\xff" * 8192
+    path.write_bytes(raw)
+    db = Store(path)
+    assert "repaired" in db.repaired
+    assert db.history_count() > 2000 and [job["title"] for job in db.jobs()] == ["job"]
+    add(db, "after")
+    db.close()
+    again = Store(path)
+    assert again.repaired == "" and len(again.jobs()) == 2
+    again.close()
+
+
+def test_a_library_that_is_no_database_starts_empty_and_is_kept(tmp_path: Path) -> None:
+    path = tmp_path / "library.db"
+    path.write_bytes(b"\0" * 20000)
+    db = Store(path)
+    assert "starts empty" in db.repaired and db.jobs() == [] and len(db.speed_dial()) == len(START_PAGES)
+    db.close()
+    assert (tmp_path / "library.damaged.db").read_bytes() == b"\0" * 20000
+
+
+def test_a_repair_cut_off_at_its_last_step_is_finished(tmp_path: Path) -> None:
+    filled(tmp_path / "library.rescued.db", 5)
+    (tmp_path / "library.db-wal").write_bytes(b"changes of the damaged library")
+    db = Store(tmp_path / "library.db")
+    assert db.history_count() == 5 and not (tmp_path / "library.rescued.db").exists()
+    db.close()
+
+
+def test_a_newer_library_is_refused_and_not_touched(tmp_path: Path) -> None:
+    path = tmp_path / "library.db"
+    filled(path, 5)
+    raw = sqlite3.connect(path)
+    raw.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
+    raw.close()
+    with pytest.raises(LibraryError, match="newer version"):
+        Store(path)
+    assert not (tmp_path / "library.damaged.db").exists()
+
+
+def test_a_full_drive_is_told_and_writing_goes_on_once_there_is_room(store: Store) -> None:
+    heard: list[str] = []
+    store.on_trouble = lambda error: heard.append(trouble_text(error))
+    job = add(store, "a")
+    pages = store._db.execute("PRAGMA page_count").fetchone()[0]
+    store._db.execute(f"PRAGMA max_page_count = {pages}")  # SQLite then answers as for a full drive
+    with pytest.raises(sqlite3.OperationalError):
+        store.update_job(job, message="x" * 100_000)
+    assert heard and "full" in heard[0]
+    store._db.execute("PRAGMA max_page_count = 1000000")
+    store.update_job(job, message="x" * 100_000)
+    assert len(store.job(job)["message"]) == 100_000

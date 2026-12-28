@@ -52,7 +52,8 @@ def test_reading_the_video_finds_the_original_track_cover_and_tags() -> None:
 
 def test_formats_bitrates_and_the_original_sound() -> None:
     assert audio_encoding(audio(audio_format="mp3", audio_quality=192), "aac") == ("mp3", ["-c:a", "libmp3lame", "-b:a", "192k"])
-    assert audio_encoding(audio(audio_format="vorbis"), "aac") == ("ogg", ["-c:a", "libvorbis", "-b:a", "320k"])
+    assert audio_encoding(audio(audio_format="vorbis"), "aac") == ("ogg", ["-c:a", "libvorbis", "-q:a", "9"])
+    assert audio_encoding(audio(audio_format="opus"), "aac") == ("opus", ["-c:a", "libopus", "-b:a", "256k"])
     assert audio_encoding(audio(audio_format="flac"), "aac") == ("flac", ["-c:a", "flac"])
     assert audio_encoding(audio(audio_format="best"), "opus") == ("opus", ["-c:a", "copy"])
     # A track no common audio file holds is kept lossless instead of converted to a lossy format.

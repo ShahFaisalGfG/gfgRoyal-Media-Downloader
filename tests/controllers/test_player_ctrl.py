@@ -10,6 +10,7 @@ from gfgmd.controllers.player_ctrl import PlayerController, language_name
 from gfgmd.core.store import SCHEMA_VERSION, Store
 from gfgmd.core.tools import ToolSet
 from gfgmd.services.context import AppContext
+from gfgmd.system import ON_WINDOWS, SYSTEM_NAME
 from gfgmd.utils.settings import get_default_settings, load_settings, save_settings
 
 TOOLS = ToolSet("FAKE-YT-DLP", "FAKE-FFMPEG", "FAKE-FFPROBE", "deno")
@@ -132,8 +133,13 @@ def test_language_names(player, code, name):
     assert player.languageName(code) == (name or code)
 
 
+def in_another_case(path: str) -> str:
+    """The same file with other letters, where the system doesn't tell them apart."""
+    return path.upper() if ON_WINDOWS else path
+
+
 def test_open_in_another_player_failures_read_plainly(player, tmp_path, monkeypatch):
-    """Windows' error text goes to the log; the notice says what happened."""
+    """The system's error text goes to the log; the notice says what happened."""
     notices, logged = [], []
     player.notice.connect(notices.append)
     monkeypatch.setattr("gfgmd.controllers.player_ctrl.write_log", lambda message, level: logged.append(message))
@@ -142,9 +148,9 @@ def test_open_in_another_player_failures_read_plainly(player, tmp_path, monkeypa
     for error in (no_program, FileNotFoundError(2, "not found"), PermissionError(13, "denied")):
         def startfile(_path: str, error: OSError = error) -> None:
             raise error
-        monkeypatch.setattr("gfgmd.controllers.player_ctrl.os.startfile", startfile, raising=False)
+        monkeypatch.setattr("gfgmd.controllers.player_ctrl.desktop.open_path", startfile)
         player.openInSystem(str(tmp_path / "clip.mkv"))
-    assert notices == ["Windows has no program set up to play this file.",
+    assert notices == [f"{SYSTEM_NAME} has no program set up to play this file.",
                        "The file isn't there any more; it may have been moved or deleted.",
                        "Couldn't open the file in another player."]
     assert len(logged) == 3 and "No application is associated" in logged[0]
@@ -195,13 +201,13 @@ def test_version_1_library_gains_playback(tmp_path):
 
 def test_release_files_lets_go_of_what_the_players_hold(player, tmp_path):
     """Files about to be deleted leave the audio bar's list (the song playing stays) and lose their
-    resume places; the path matches however its letters are cased."""
+    resume places; the path matches however its letters are cased on Windows."""
     clip, other = files(tmp_path, "clip.mp4", "other.mp4")
     song_a, song_b, song_c = files(tmp_path, "a.mp3", "b.mp3", "c.mp3")
     player.playVideo(clip, [clip, other])
     player.playAudio([song_a, song_b, song_c], 0)
     player.savePosition(song_b, 125_000, 600_000)
-    player.release_files([song_b.upper()])
+    player.release_files([in_another_case(song_b)])
     assert player.videoPath == clip and player.audioPath == song_a and player.audioCount == 2
     assert [player.queue.get(i)["path"] for i in range(player.queue.count)] == [song_a, song_c]
     assert player.resumeAt(song_b) == 0
@@ -247,7 +253,7 @@ def test_pictures_open_in_the_photo_viewer_with_their_neighbours(player, tmp_pat
 def test_release_files_moves_the_viewer_on_or_closes_it(player, tmp_path):
     first, second, third = files(tmp_path, "a.jpg", "b.jpg", "c.jpg")
     player.viewPhotos([first, second, third], 1)
-    player.release_files([second.upper()])
+    player.release_files([in_another_case(second)])
     assert player.photoPath == third and player.photoCount == 2
     player.release_files([third])
     assert player.photoPath == first and player.photoCount == 1

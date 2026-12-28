@@ -213,6 +213,16 @@ class DownloadOptions:
         return self.audio_format in FormatDefaults.LOSSLESS_AUDIO
 
     @property
+    def audio_bitrate(self) -> int:
+        """The bitrate to encode with, in kbps: the one chosen, or the most every sound can have in this format."""
+        return min(self.audio_quality, FormatDefaults.OPUS_MAX_QUALITY) if self.audio_format == "opus" else self.audio_quality
+
+    def same_choices(self, other: DownloadOptions) -> bool:
+        """True when both save the same file of a video to the same place."""
+        return (self.kind, self.profile, self.section_start, self.section_end, self.vault) == \
+            (other.kind, other.profile, other.section_start, other.section_end, other.vault)
+
+    @property
     def profile(self) -> str:
         """The archive suffix: "1080p" or "best" for MP4 video (the original script's names, so its archives
         still match), "best-mkv" or "720p-webm" for the other file types, which are files of their own;

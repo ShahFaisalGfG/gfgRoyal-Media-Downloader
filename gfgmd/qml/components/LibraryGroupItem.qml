@@ -9,15 +9,16 @@ import "MediaKind.js" as MediaKind
 // and how many songs, videos, and pictures. They all play in order (View all for pictures) on Enter,
 // its thumbnail's Play, or its menu. Its button opens it into its files, listed under it in order,
 // and Open folder shows them in File Explorer, as a file's Show in folder does; picking it picks
-// all of them.
+// all of them. In the Trash its files are gone, so Download again takes the place of playing and Open folder.
 Rectangle {
     id: group
 
     signal expandToggled(string groupKey, bool expanded)
     signal playAllRequested(string groupKey)
+    signal downloadAgainRequested(string groupKey)
     signal menuRequested(string groupKey, string title, string kind, string folder)
     signal selectToggled(string groupKey, int index)
-    signal rangeRequested(int index)
+    signal rowClicked(int index, int modifiers)
 
     required property int index
     required property string groupKey
@@ -30,6 +31,7 @@ Rectangle {
     required property string countText
     required property int fileCount
     required property bool expanded
+    property bool trashed: false
     property bool current: false
     property bool selected: false
     property bool selecting: false
@@ -67,7 +69,7 @@ Rectangle {
             stack: true
             count: group.fileCount
             // Plays them all in order, as Enter and the menu's Play all do.
-            playable: group.kind !== "photo"
+            playable: !group.trashed && group.kind !== "photo"
             onPlayRequested: group.playAllRequested(group.groupKey)
 
             SelectMark {
@@ -117,6 +119,15 @@ Rectangle {
             onClicked: group.expandToggled(group.groupKey, !group.expanded)
         }
         AppButton {
+            visible: group.trashed
+            kind: "ghost"
+            compact: true
+            iconName: "download"
+            toolTipText: "Download again"
+            onClicked: group.downloadAgainRequested(group.groupKey)
+        }
+        AppButton {
+            visible: !group.trashed
             kind: "ghost"
             compact: true
             iconName: "folderOpen"
@@ -138,8 +149,7 @@ Rectangle {
         onClicked: function (mouse) {
             if (group.ListView.view) group.ListView.view.currentIndex = group.index
             if (mouse.button === Qt.RightButton) group.menuRequested(group.groupKey, group.title, group.kind, group.path)
-            else if (mouse.modifiers & Qt.ControlModifier) group.selectToggled(group.groupKey, group.index)
-            else if (mouse.modifiers & Qt.ShiftModifier) group.rangeRequested(group.index)
+            else group.rowClicked(group.index, mouse.modifiers)
         }
         onDoubleClicked: group.expandToggled(group.groupKey, !group.expanded)
     }

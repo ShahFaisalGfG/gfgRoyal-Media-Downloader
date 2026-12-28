@@ -5,6 +5,7 @@ import android.util.Log
 import com.gfgroyal.mediadownloader.core.ToolSet
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
@@ -72,8 +73,12 @@ class YtDlp(private val context: Context, private val solver: JsSolver, private 
         prepared.withLock {
             if (ready) return
             withContext(Dispatchers.IO) {
-                YoutubeDL.getInstance().init(context)
-                FFmpeg.getInstance().init(context)
+                try {
+                    YoutubeDL.getInstance().init(context)
+                    FFmpeg.getInstance().init(context)
+                } catch (error: YoutubeDLException) {
+                    throw ToolsMissing("The download tools couldn't be unpacked: ${error.message}")
+                }
             }
             val missing = listOf(File(nativeDir, PYTHON), File(tools.ffmpeg), File(tools.quickjs), ytdlpFile).filterNot { it.isFile }
             if (missing.isNotEmpty()) throw ToolsMissing("Missing download tools: ${missing.joinToString { it.name }}")
@@ -416,7 +421,12 @@ class YtDlpProcess internal constructor(
             pid = line.removePrefix(YtDlp.PID_MARKER).trim().toIntOrNull() ?: 0
             return
         }
-        synchronized(lock) { onLine(stream, line) }
+        // This thread is no caller's: what a line sets off there may not end the app.
+        try {
+            synchronized(lock) { onLine(stream, line) }
+        } catch (error: RuntimeException) {
+            Log.e("YtDlp", "a line of yt-dlp's couldn't be read: ${error.javaClass.name}")
+        }
     }
 
     /** Wait for yt-dlp to end and every line to be delivered; returns its exit status. */

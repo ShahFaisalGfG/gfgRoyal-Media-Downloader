@@ -7,10 +7,11 @@ import QtQuick.Layouts
 import "../components"
 
 // Browser: open a video's page, watch it, and download what it plays. Normal keeps its sign-ins and
-// history; Incognito keeps nothing. Download takes the video that plays, or lists the page's videos to
-// choose from when none does; the page's other videos carry a small Download button of their own.
-// The page is a window of its own, drawn over everything here, so the options open beside it (or in its
-// place in a narrow window), and `covered` hides it while a dialog is open.
+// history; Incognito keeps nothing. The page's videos carry their own Download button, the one playing under it;
+// a page with several, such as a playlist, has one in the address bar.
+// The page is a window of its own, drawn over everything here, so the options have their part cut out of it: they
+// lie over the page, which keeps its size (a narrow window shows them in its place). `covered` hides it while a
+// dialog is open.
 Item {
     id: page
 
@@ -18,13 +19,16 @@ Item {
     // Something of the app's has to show where the page is.
     property bool covered: false
     property bool optionsOpen: false
+    property bool historyOpen: false
     property string kind: "video"
-    readonly property bool optionsShown: page.optionsOpen && (analyzeController.busy || analyzeController.hasResult)
-    readonly property bool choosing: browserController.videos.count > 0
-    readonly property bool _panelShown: page.optionsShown || page.choosing
-    readonly property bool _beside: page.width >= 800
+    readonly property bool historyShown: page.historyOpen && !browserController.private
+    readonly property bool optionsShown: !page.historyShown && page.optionsOpen && browserController.optionsHere && analyzeController.inBrowser
+        && (analyzeController.busy || analyzeController.hasResult)
+    readonly property bool choosing: !page.historyShown && browserController.videos.count > 0
+    readonly property bool _panelShown: page.optionsShown || page.choosing || page.historyShown
+    readonly property bool _over: page.width >= 800
     // The page itself can be seen, so whatever the app draws there is hidden behind it.
-    readonly property bool webShown: page.visible && browserController.opened && !page.covered && (page._beside || !page._panelShown)
+    readonly property bool webShown: page.visible && browserController.opened && !browserController.preparing && !page.covered && (page._over || !page._panelShown)
     readonly property bool _inUse: page.visible && page.window !== null && page.window.visible
 
     signal signInRequested(string siteKey)
@@ -35,20 +39,45 @@ Item {
         address.selectInput()
     }
 
+    function showHistory(shown) {
+        page.historyOpen = shown
+        if (shown) browserController.takeKeyboard()
+        else browserController.focusPage()
+    }
+
+    // Browser clicked while it is already chosen: in a narrow window, a panel there gives the page its place back.
+    function uncoverPage() {
+        if (page._over || !page._panelShown) return
+        page.historyOpen = false
+        page.optionsOpen = false
+        if (page.choosing) browserController.closeChoices()
+    }
+
     on_InUseChanged: if (page._inUse) browserController.wake()
 
     Connections {
         target: browserController
         function onOptionsRequested() {
             page.kind = prefsController.value("downloads.kind") === "audio" ? "audio" : "video"
+            page.historyOpen = false
             page.optionsOpen = true
         }
+        function onHistoryRequested() { page.showHistory(!page.historyShown && !browserController.private) }
         function onAddressRequested() { page.focusAddress() }
+    }
+    Connections {
+        target: browserController.videos
+        function onCountChanged() { if (browserController.videos.count > 0) page.historyOpen = false }
     }
     Binding {
         target: browserController
         property: "pageBackdrop"
         value: Theme.background
+    }
+    Binding {
+        target: browserController
+        property: "pageCover"
+        value: page._over && page._panelShown ? panel.width : 0
     }
     Binding {
         target: browserController
@@ -58,8 +87,10 @@ Item {
 
     Shortcut { sequence: "F6"; enabled: page.visible; onActivated: browserController.focusPage() }
     Shortcut { sequences: ["F5", "Ctrl+R"]; enabled: page.visible; onActivated: browserController.reload() }
+    Shortcut { sequence: "Ctrl+H"; enabled: page.visible; onActivated: browserController.press("history") }
     Shortcut { sequence: "Alt+Left"; enabled: page.visible; onActivated: browserController.back() }
     Shortcut { sequence: "Alt+Right"; enabled: page.visible; onActivated: browserController.forward() }
+    Shortcut { sequence: "Alt+Home"; enabled: page.visible; onActivated: browserController.press("home") }
     Shortcut { sequence: "Ctrl+T"; enabled: page.visible; onActivated: browserController.press("newTab") }
     Shortcut { sequence: "Ctrl+Shift+T"; enabled: page.visible; onActivated: browserController.press("reopenTab") }
     Shortcut { sequences: ["Ctrl+W", "Ctrl+F4"]; enabled: page.visible; onActivated: browserController.press("closeTab") }
@@ -70,15 +101,11 @@ Item {
         anchors.fill: parent
         spacing: 0
 
-        TabStrip {
-            Layout.fillWidth: true
-            Layout.margins: Theme.spaceMd
-            Layout.bottomMargin: 0
-        }
         RowLayout {
             Layout.fillWidth: true
-            Layout.margins: Theme.spaceMd
-            Layout.topMargin: Theme.spaceSm
+            Layout.margins: Theme.spaceSm
+            Layout.leftMargin: Theme.spaceMd
+            Layout.rightMargin: Theme.spaceMd
             spacing: Theme.spaceXs
 
             AppButton {
@@ -102,6 +129,13 @@ Item {
                 enabled: !browserController.blank
                 onClicked: browserController.reload()
             }
+            AppButton {
+                kind: "ghost"
+                iconName: "home"
+                toolTipText: "Home (Alt+Home)"
+                enabled: !browserController.blank
+                onClicked: browserController.home()
+            }
             AddressBar {
                 id: address
                 Layout.fillWidth: true
@@ -113,6 +147,7 @@ Item {
                 id: shield
                 readonly property string _state: browserController.blocking
                 kind: "ghost"
+                tells: true
                 leftPadding: (width - Theme.iconMd) / 2
                 // Filled while it blocks, red when it can't.
                 iconComponent: Icon {
@@ -129,7 +164,7 @@ Item {
 
                 AppMenu {
                     id: shieldMenu
-                    popupType: Theme.overWebPage ? Popup.Window : Popup.Item
+                    PageLayer { popup: shieldMenu }
                     AppMenuItem {
                         readonly property bool _allowed: shield._state === "allowed"
                         visible: browserController.site.length > 0 && (_allowed || shield._state === "on")
@@ -150,40 +185,35 @@ Item {
                 }
             }
             AppButton {
+                visible: !browserController.private
                 kind: "ghost"
-                iconName: "pin"
-                toolTipText: "Add to speed dial"
-                enabled: !browserController.blank && !browserController.private
-                onClicked: speedDialController.addPage(browserController.address, browserController.title)
-            }
-            SegmentedChoice {
-                Layout.leftMargin: Theme.spaceXs
-                accessibleName: "Browsing mode"
-                value: browserController.private ? "private" : "normal"
-                options: [
-                    {"label": "Normal", "code": "normal", "icon": "globe"},
-                    {"label": "Incognito", "code": "private", "icon": "hide"}
-                ]
-                onActivated: function (code) { browserController.setPrivate(code === "private") }
+                iconName: "history"
+                toolTipText: "History (Ctrl+H)"
+                checked: page.historyShown
+                onClicked: page.showHistory(!page.historyShown)
             }
             AppButton {
-                Layout.leftMargin: Theme.spaceXs
-                kind: "primary"
-                iconName: "download"
-                text: browserController.finding ? "Looking..." : "Download"
-                toolTipText: toolsController.ready ? "Download the playing video" : "Get the download tools first"
-                enabled: browserController.opened && !browserController.finding && toolsController.ready
-                onClicked: browserController.findVideos()
+                id: incognito
+                readonly property bool _open: browserController.private
+                kind: "ghost"
+                round: true
+                checked: incognito._open
+                iconComponent: IncognitoIcon { color: incognito._open || incognito.hovered ? Theme.accent : Theme.text }
+                toolTipText: incognito._open ? "Back to Normal" : "Incognito"
+                Accessible.name: "Incognito"
+                Accessible.checkable: true
+                onClicked: browserController.setPrivate(!incognito._open)
             }
         }
 
         ProgressBar {
             Layout.fillWidth: true
             Layout.preferredHeight: 2
-            opacity: browserController.loading ? 1 : 0
-            indeterminate: browserController.loading
-            Accessible.name: "Loading the page"
-            Accessible.ignored: !browserController.loading
+            readonly property bool _working: browserController.loading || browserController.finding
+            opacity: _working ? 1 : 0
+            indeterminate: _working
+            Accessible.name: browserController.loading ? "Loading the page" : "Looking for the video"
+            Accessible.ignored: !_working
         }
 
         WarningNotice {
@@ -193,7 +223,7 @@ Item {
             text: browserController.message
             AppButton {
                 readonly property string _label: ({"reload": "Reload", "open": "Open",
-                    "use_sign_in": "Use", "signed_in": "Done"})[browserController.messageAction] || ""
+                    "signed_in": "Done"})[browserController.messageAction] || ""
                 visible: _label.length > 0
                 compact: true
                 text: _label
@@ -210,7 +240,7 @@ Item {
         LinkNotice {
             Layout.fillWidth: true
             Layout.margins: Theme.spaceSm
-            offerBrowser: false
+            inBrowser: true
             onSignInRequested: function (siteKey) { page.signInRequested(siteKey) }
         }
 
@@ -224,15 +254,13 @@ Item {
             onChosen: function (index) { prefsController.saveSettings({"network.dns": dnsMenu._servers[index].code}) }
         }
 
-        RowLayout {
+        Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 0
 
             Item {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                visible: page._beside || !page._panelShown
+                anchors.fill: parent
+                visible: page._over || !page._panelShown
 
                 WindowContainer {
                     anchors.fill: parent
@@ -245,6 +273,26 @@ Item {
                     onOpened: function (address) { browserController.open(address) }
                 }
 
+                ColumnLayout {
+                    anchors.centerIn: parent
+                    width: Math.min(parent.width - 2 * Theme.spaceXl, 460)
+                    visible: browserController.preparing
+                    spacing: Theme.spaceMd
+
+                    EmptyState {
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.fillWidth: true
+                        iconName: "shield"
+                        title: "Getting the ad blockers ready"
+                        text: "Only the first time. It can take up to a minute."
+                    }
+                    AppButton {
+                        Layout.alignment: Qt.AlignHCenter
+                        kind: "ghost"
+                        text: "Open without them"
+                        onClicked: browserController.openUnblocked()
+                    }
+                }
                 ColumnLayout {
                     anchors.centerIn: parent
                     width: Math.min(parent.width - 2 * Theme.spaceXl, 460)
@@ -292,66 +340,93 @@ Item {
                 }
             }
 
-            ColumnLayout {
-                Layout.fillWidth: !page._beside
-                Layout.fillHeight: true
-                Layout.preferredWidth: Math.min(430, page.width * 0.46)
-                Layout.margins: Theme.spaceMd
+            Rectangle {
+                id: panel
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
+                width: page._over ? Math.min(430, page.width * 0.46) + 2 * Theme.spaceMd : parent.width
                 visible: page._panelShown
-                spacing: Theme.spaceSm
+                color: Theme.background
 
-                PageVideos {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    visible: page.choosing
-                    onChosen: function (place) { browserController.choose(place) }
-                    onLinkRequested: browserController.readLink()
-                    onClosed: browserController.closeChoices()
+                Rectangle {
+                    width: 1
+                    height: parent.height
+                    visible: page._over
+                    color: Theme.border
                 }
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: options.wanted
+                // A press beside the controls isn't one on what lies under the panel.
+                MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; hoverEnabled: true; onWheel: wheel => wheel.accepted = true }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: Theme.spaceMd
                     spacing: Theme.spaceSm
-                    SegmentedChoice {
-                        visible: !analyzeController.photos && !analyzeController.songsOnly
-                        accessibleName: "Save as"
-                        value: page.kind
-                        options: [
-                            {"label": "Video", "code": "video", "icon": "video"},
-                            {"label": "Audio", "code": "audio", "icon": "audio"}
-                        ]
-                        onActivated: function (code) { page.kind = code }
+
+                    PageVideos {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: page.choosing
+                        onChosen: function (place) { browserController.choose(place) }
+                        onLinkRequested: browserController.readLink()
+                        onClosed: browserController.closeChoices()
                     }
-                    Item { Layout.fillWidth: true }
-                    AppButton {
-                        visible: browserController.hasOthers
-                        kind: "ghost"
-                        text: "Other videos"
-                        iconName: "list"
-                        onClicked: browserController.listVideos()
+                    HistoryPanel {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        visible: page.historyShown
+                        onChosen: function (address) { page.historyOpen = false; browserController.open(address) }
+                        onSeveralChosen: function (pages, together) {
+                            page.historyOpen = false
+                            browserController.openPages(pages, together)
+                        }
+                        onClosed: page.showHistory(false)
                     }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: options.wanted
+                        spacing: Theme.spaceSm
+                        SegmentedChoice {
+                            visible: !analyzeController.photos && !analyzeController.songsOnly
+                            accessibleName: "Save as"
+                            value: page.kind
+                            options: [
+                                {"label": "Video", "code": "video", "icon": "video"},
+                                {"label": "Audio", "code": "audio", "icon": "audio"}
+                            ]
+                            onActivated: function (code) { page.kind = code }
+                        }
+                        Item { Layout.fillWidth: true }
+                        AppButton {
+                            visible: browserController.hasOthers
+                            kind: "ghost"
+                            text: "Other videos"
+                            iconName: "list"
+                            onClicked: browserController.listVideos()
+                        }
+                    }
+                    // Made when first needed: it is as large as the rest of the page. In a short window it
+                    // scrolls inside the height that is left.
+                    Loader {
+                        id: options
+                        readonly property bool wanted: page.optionsShown && !page.choosing
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.maximumHeight: implicitHeight
+                        active: false
+                        visible: options.wanted
+                        onWantedChanged: if (options.wanted) options.active = true
+                        sourceComponent: OptionsPanel {
+                            maxHeight: page.height
+                            kind: page.kind
+                            offerBrowser: false
+                            Component.onCompleted: reset()
+                            onClosed: page.optionsOpen = false
+                            onQueued: appController.notice("Added to Downloads.")
+                        }
+                    }
+                    Item { Layout.fillHeight: true; visible: options.wanted }
                 }
-                // Made when first needed: it is as large as the rest of the page. In a short window it
-                // scrolls inside the height that is left.
-                Loader {
-                    id: options
-                    readonly property bool wanted: page.optionsShown && !page.choosing
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    Layout.maximumHeight: implicitHeight
-                    active: false
-                    visible: options.wanted
-                    onWantedChanged: if (options.wanted) options.active = true
-                    sourceComponent: OptionsPanel {
-                        maxHeight: page.height
-                        kind: page.kind
-                        offerBrowser: false
-                        Component.onCompleted: reset()
-                        onClosed: page.optionsOpen = false
-                        onQueued: appController.notice("Added to Downloads.")
-                    }
-                }
-                Item { Layout.fillHeight: true; visible: !page.choosing }
             }
         }
     }

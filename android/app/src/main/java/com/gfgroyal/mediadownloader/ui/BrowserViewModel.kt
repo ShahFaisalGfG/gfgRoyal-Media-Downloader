@@ -162,6 +162,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     if (front.state.failure == DnsRelay.DNS_SILENT) tryAgain()
                 }
         }
+        viewModelScope.launch {
+            graph.settings.flow.map { it.zoomAnyPage }.distinctUntilChanged().collect { on -> if (on) (normal.tabs + incognito.tabs).forEach(BrowserTab::allowZoom) }
+        }
     }
 
     // ── The address bar ──────────────────────────────────────────────────────
@@ -405,6 +408,39 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (!stay) listTabs(false) else if (!listed.value.listed) appear()
     }
 
+    // ── History ──────────────────────────────────────────────────────────────
+
+    /** The pages opened in Normal, the last one first. */
+    val history: StateFlow<List<WebVisit>?> = visits.latest().stateIn(viewModelScope, SharingStarted.WhileSubscribed(DIALS_KEPT_MS), null)
+
+    /** Forget these pages. */
+    fun forget(pages: Collection<WebVisit>) {
+        // SQLite takes only so many addresses at once.
+        viewModelScope.launch { pages.map { it.address }.chunked(500).forEach { visits.forget(it) } }
+    }
+
+    /** Forget every page, and the tabs that could be opened again. What sites keep stays. */
+    fun clearHistory() {
+        viewModelScope.launch { visits.clear() }
+        closed.clear()
+        dropUndo()
+        publish()
+    }
+
+    /** Open pages from the history in tabs of their own in Normal, the first in front, as one group if [together]. */
+    fun openPages(pages: List<WebVisit>, together: Boolean) {
+        if (pages.isEmpty()) return
+        setPrivate(false)
+        val empty = front.takeIf { it.state.blank && !it.state.canReturn }
+        val tabs = pages.map { page -> newTab(false, page.address, page.title).also { normal.add(it) } }
+        if (together) putTogether(tabs.map { it.state.id }, "", TabSet.nextColor(sets.values))
+        bringUp(tabs.first())
+        // It only held the place of the pages.
+        empty?.let { it.close(); normal.remove(it) }
+        publish()
+        listTabs(false)
+    }
+
     // ── Groups of tabs ───────────────────────────────────────────────────────
 
     /** Put these tabs in one group, where the first of them stands: the group one of them is in, or a new one. */
@@ -548,7 +584,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     override fun newPage(tab: BrowserTab, events: PageEvents): WebPage {
         val data = if (tab.private) session ?: opened(profiles.newPrivate()).also { session = it }
             else openNormal()
-        return WebPage(window, profiles, data, tab.private, graph.webRoute, graph.blocker, events)
+        return WebPage(window, profiles, data, tab.private, graph.webRoute, graph.blocker, { graph.settings.current.zoomAnyPage }, events)
     }
 
     /** Normal's profile, whose session at a site its downloads can use. */
@@ -629,24 +665,17 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         when (graph.signIns.session(site)) {
             WebSession.NONE -> Unit
             WebSession.SAME -> if (wanted) tab.say(PageNotice("Sign in again, or with another account"))
-            WebSession.CHANGED -> useSignIn(tab)
-            WebSession.NEW -> if (wanted) useSignIn(tab) else if (!graph.signIns.refused(site)) {
-                tab.say(PageNotice("Use this ${site.label} sign-in for downloads too?", PageAction.USE_SIGN_IN))
-            }
+            WebSession.NEW, WebSession.CHANGED -> useSignIn(tab)
         }
     }
 
     override fun useSignIn(tab: BrowserTab) {
         val site = signInSite(tab) ?: return
-        val renewed = graph.signIns.isSignedIn(site.key)
         if (!graph.signIns.use(site)) {
             graph.say("Not signed in to ${site.label} yet")
             return
         }
-        if (tab.signIn == null) {
-            if (!renewed) graph.say("Downloads use your ${site.label} sign-in now")
-            return
-        }
+        if (tab.signIn == null) return
         graph.say("Signed in to ${site.label}")
         val wasFront = isFront(tab)
         tab.close()
@@ -717,12 +746,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun leaveFullScreen() = front.leaveFullScreen()
 
-    /** The message's close button; to a question, a no. */
-    fun dismiss() {
-        val tab = front
-        if (tab.state.notice?.action == PageAction.USE_SIGN_IN) signInSite(tab)?.let(graph.signIns::refuse)
-        tab.dismiss()
-    }
+    /** The message's close button. */
+    fun dismiss() = front.dismiss()
 
     fun act() = front.act()
 

@@ -137,6 +137,8 @@ class AnalyzeController(QObject):
         self._entries = EntryModel(self)
         self._reads: dict[tuple[str, int], _Read] = {}
         self._current: _Read | None = None
+        # The Browser's tab that asked for what is shown; None for the Downloads page.
+        self.owner: object | None = None
         self._shown = 0  # how many of the current read's entries the list shows
         # The link as given, and for a video inside a playlist which one is read ("video", "playlist").
         self._link = ""
@@ -157,6 +159,11 @@ class AnalyzeController(QObject):
         """What is known of the link: yt-dlp's read, or what a video's page says until it is in."""
         current = self._current
         return (current.result or current.preview) if current else None
+
+    @Property(bool, notify=changed)
+    def inBrowser(self) -> bool:
+        """True for what a tab of the Browser asked for, which the Downloads page doesn't show."""
+        return self.owner is not None
 
     @Property(QObject, constant=True)
     def entries(self) -> EntryModel:
@@ -449,12 +456,14 @@ class AnalyzeController(QObject):
 
     @Slot(str)
     @Slot(str, str)
-    def analyze(self, url: str, scope: str = "") -> None:
+    def analyze(self, url: str, scope: str = "", owner: object | None = None) -> None:
         """Show a link's details, reading them unless they were read (or are being read) already.
 
         For a link to a video inside a playlist, `scope` says which is read: "video" or "playlist";
         without it, the answer remembered in Preferences, else the video.
         """
+        if not scope:  # with one, it is the link shown that is read another way
+            self.owner = owner
         self._links = []
         try:
             source = source_from_url(url)
@@ -472,15 +481,17 @@ class AnalyzeController(QObject):
             return
         self._show(read)
 
-    def show_page_video(self, info: dict[str, Any], page: str, private: bool) -> None:
+    def show_page_video(self, info: dict[str, Any], page: str, private: bool, owner: object | None = None) -> None:
         """Show a video found on the Browser page, whose details are known already."""
+        self.owner = owner
         self._links, self._scope, self._link = [], "", "" if private else page
         source = page_source(str(info["id"]), page, private)
         self._show(_Read(self._link, source, (self._link, 0), False, finished_at=time.monotonic(),
                          result=parse_info(info, _read_options()), page_info=info, private=private))
 
-    def read_private(self, url: str) -> None:
+    def read_private(self, url: str, owner: object | None = None) -> None:
         """Read the link of a page open in Incognito: without a sign-in, and remembered nowhere."""
+        self.owner = owner
         try:
             source = source_from_url(url)
             tools = self._context.tools()
@@ -535,6 +546,7 @@ class AnalyzeController(QObject):
         if len(links) == 1:
             self.analyze(links[0])
             return
+        self.owner = None
         self._current, self._links, self._link, self._scope = None, links, "", ""
         self._error = self._action = ""
         self._entries.load([], set())
@@ -857,6 +869,7 @@ class AnalyzeController(QObject):
     def clear(self) -> None:
         """Close what Download options show."""
         self.cancel()
+        self.owner = None
         self._current, self._links, self._link, self._scope = None, [], "", ""
         self._error = self._action = ""
         self._entries.load([], set())
@@ -876,6 +889,20 @@ class AnalyzeController(QObject):
         root = self._context.download_root(chosen.kind)
         current.archived = read_archive_ids(archive_path(root, current.source, chosen.profile))
         self._entries.set_archived(current.archived)
+
+    @Slot("QVariantMap", result=dict)
+    def savedCopy(self, options: dict[str, Any]) -> dict[str, Any]:
+        """The file this link was saved as before, for these choices ({} for none; see QueueController.saved_copy)."""
+        current, result = self._current, self._result
+        if current is None or result is None or current.private or self._links:
+            return {}
+        try:
+            chosen = DownloadOptions.from_dict({**base_options(load_settings(), str(options.get("kind"))).to_dict(), **options})
+            if current.page_info is not None:  # its page may hold others, so only its ID tells
+                return self._queue.saved_copy("", page_source(str(current.page_info["id"]), current.url, False), chosen, result.heights)
+            return self._queue.saved_copy(canonical_url(current.source, current.url), current.source, chosen, result.heights)
+        except ValueError:
+            return {}  # a time being typed
 
     # ── Queueing ──────────────────────────────────────────────────────────
 

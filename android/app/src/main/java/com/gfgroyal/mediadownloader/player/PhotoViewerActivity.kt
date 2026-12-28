@@ -2,8 +2,8 @@ package com.gfgroyal.mediadownloader.player
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
@@ -26,8 +26,8 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -96,7 +96,10 @@ class PhotoViewerActivity : ComponentActivity() {
 
     private fun delete(item: LibraryItem) {
         lifecycleScope.launch {
-            if (app.saver.delete(Uri.parse(item.uri))) app.db.library().delete(item.id)
+            if (!app.savedPlaces.delete(item)) {
+                Toast.makeText(this@PhotoViewerActivity, "Couldn't delete it. Use the Files app.", Toast.LENGTH_LONG).show()
+                return@launch
+            }
             pictures = pictures.filter { it.id != item.id }
             if (pictures.isEmpty()) finish()
         }
@@ -140,13 +143,13 @@ private fun TopBar(item: LibraryItem, onClose: () -> Unit, onDelete: (LibraryIte
     var details by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.45f)).safeDrawingPadding().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Close the picture", tint = Color.White) }
+        IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Close the picture", tint = Color.White) }
         Text(item.title, color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f))
         if (!item.isOutside) Box {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "More options for ${item.title}", tint = Color.White) }
+            IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "More options for ${item.title}", tint = Color.White) }
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                MenuItem("Share", { menu = false }) { shareSaved(context, item) }
+                MenuItem("Share", { menu = false }) { shareSaved(context, listOf(item)) }
                 MenuItem("Details", { menu = false }) { details = true }
                 MenuItem("Delete file", { menu = false }, danger = true) { deleting = true }
             }

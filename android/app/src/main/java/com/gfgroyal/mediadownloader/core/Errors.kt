@@ -41,6 +41,13 @@ data class Failure(val category: Category, val text: String, val itemId: String 
     /** True for a stream's server that failed: other streams of the same video, from other servers, can get past it. */
     val otherStreamsMayWork: Boolean get() = category.key in setOf("refused", "stalled", "network")
 
+    /**
+     * True when one video that failed so with the site's sign-in may download without it (YouTube's signed-in
+     * streams can break off); what often passes by itself is first tried again.
+     */
+    fun signInMayCause(attempt: Int): Boolean = category.key in SIGN_IN_MAY_CAUSE &&
+        (attempt > 1 || category.policy != Policy.RETRY && category.key != "refused")
+
     /** What the user reads when a link can't be read: nothing has been downloaded yet, so nothing about a download. */
     val whileReading: String get() = when (category.key) {
         "unknown" -> "The site gave an answer the app couldn't use. Try again in a moment."
@@ -111,6 +118,9 @@ val CATEGORIES: Map<String, Category> = listOf(
         finalMessage = "Something went wrong with this download. Try again; if it keeps happening, update the " +
             "download tools."),
 ).associateBy { it.key }
+
+private val SIGN_IN_MAY_CAUSE = setOf("network", "unknown", "bot_check", "refused", "reload", "extractor_broken", "format", "no_formats",
+    "cookies_stale")
 
 /** What a server says to addresses from the Browser once they have run out. */
 private val PAGE_EXPIRED = setOf("refused", "removed", "auth_required", "cookies_stale", "bot_check", "limited_or_private",

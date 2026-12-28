@@ -9,7 +9,7 @@ import "../components"
 T.ToolTip {
     id: control
 
-    popupType: Theme.overWebPage ? T.Popup.Window : T.Popup.Item
+    PageLayer { popup: control }
 
     // Long tooltips wrap at this width instead of spanning the window.
     readonly property int maxWidth: 320

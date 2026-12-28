@@ -3,13 +3,13 @@ import QtQuick
 import QtQuick.Controls
 
 // A button drawn over a video or picture (the player's and the photo viewer's control bars): an icon
-// or short text, light on the dark bar in both themes, with a checked state and a tooltip. Like
+// or short text, light on the dark bar in both themes, with a checked state. Like
 // AppButton, its fill fades between states, a press sinks it in, and its icon answers the pointer.
 AbstractButton {
     id: button
 
     property string iconName: ""
-    property string toolTipText: ""
+    property string toolTipText: ""  // its name for screen readers
 
     implicitWidth: button.text.length > 0 ? label.implicitWidth + 20 : 36
     implicitHeight: 36
@@ -23,9 +23,6 @@ AbstractButton {
     Accessible.name: button.toolTipText || button.text
     Accessible.checkable: button.checkable
     Accessible.checked: button.checked
-    ToolTip.visible: button.toolTipText.length > 0 && (button.hovered || button.visualFocus)
-    ToolTip.text: button.toolTipText
-    ToolTip.delay: 500
 
     background: Rectangle {
         radius: Theme.radius

@@ -2,7 +2,8 @@
 #
 # The page is made when the tab is first shown, and put away while the tab sleeps. While it is open, the
 # lists and media files it asks for are noted; Download reads them (core.page_media) and offers the video that
-# plays, the one its own button on the page was pressed on, or the choice between several. What a tab needs of the browser around it is its TabHost, the controller.
+# plays, the one its own button on the page was pressed on, or the choice between several. What a tab needs of the
+# browser around it is its TabHost, the controller.
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from PySide6.QtCore import QObject, QTimer
 from PySide6.QtGui import QColor
 
 from gfgmd.controllers.analyze_ctrl import READ_WHOLE
+from gfgmd.controllers.linked_page import LinkedPage
 from gfgmd.core.page_media import (Cookie, Fetcher, Page, PageMedia, PageRequests, PageVideo, Player, current_player,
                                    media_kind, read_page, read_players, read_press)
 from gfgmd.core.sites import Site, resolve_site, site_by_key
@@ -48,6 +50,9 @@ class TabHost(Protocol):
 
     def tab_changed(self, tab: BrowserTab) -> None:
         """Its address, title, or state changed."""
+
+    def page_left(self, tab: BrowserTab) -> None:
+        """It goes to another page."""
 
     def tab_found(self, tab: BrowserTab) -> None:
         """What Download has to offer changed."""
@@ -84,7 +89,8 @@ class TabHost(Protocol):
     def left_page(self) -> None:
         """Tab went past the page's last control."""
 
-    def offer_video(self, tab: BrowserTab, video: PageVideo) -> None: ...
+    def offer_video(self, tab: BrowserTab, video: PageVideo, page: str) -> None:
+        """Show a video found on `page` in Download options."""
 
     def offer_link(self, tab: BrowserTab, address: str) -> None: ...
 
@@ -100,6 +106,7 @@ class BrowserTab(QObject):
         super().__init__(parent)
         self._host = host
         self.key, self.private, self.opener = key, private, opener
+        self.set = opener.set if opener is not None else 0  # the group it is in; 0 for none
         self.sign_in = sign_in  # the site it was opened to sign in to; it closes once that is done
         self.title = title
         self.view: WebView | None = None
@@ -110,8 +117,9 @@ class BrowserTab(QObject):
         self.shown_at = 0.0  # when it was last in front, to tell which has been out of sight the longest
         self._address = ""
         self._wanted = address  # opened as soon as the page is there
+        self._left = ("", "")  # the page the speed dial took the place of: its address and title
         self._visited = ""  # the address last put in the history
-        self._held = False  # the page is there, and waits for the blockers
+        self.held = False  # the page is there, and waits for the blockers
         self._plain = False  # the page still has the app's color behind it
         self._page: object | None = None  # which page's events and answers still count
         # The page's media: what it asked for, and what was found when that was last read.
@@ -120,6 +128,7 @@ class BrowserTab(QObject):
         self.asked = False  # Download was pressed, so what is found is offered
         self.choices: list[PageVideo] = []
         self._reading: object | None = None
+        self._linked: LinkedPage | None = None  # the page of the thumbnail Download was pressed on
         self._visit = QTimer(self)
         self._visit.setSingleShot(True)
         self._visit.setInterval(VISIT_MS)
@@ -144,9 +153,10 @@ class BrowserTab(QObject):
         self._wanted, self.problem = address, ""
         self.dismiss()
         if self.view is None:
+            self.forget()
             self._address = ""
             self._start()
-        elif self.ready and not self._held:
+        elif self.ready and not self.held:
             self._navigate()
         self._host.tab_changed(self)
 
@@ -194,14 +204,14 @@ class BrowserTab(QObject):
         self.ready = self._plain = True
         self.follow_theme()
         self._host.tab_ready(self)
-        self._held = self.loading = True
+        self.held = self.loading = True
         page = self._page
         self._host.when_blocking(self, lambda: self._let_go() if page is self._page else None)
         self._host.tab_changed(self)
 
     def _let_go(self) -> None:
         """The wait for the blockers is over."""
-        self._held = self.loading = False
+        self.held = self.loading = False
         self._navigate()
 
     def follow_theme(self) -> None:
@@ -236,10 +246,12 @@ class BrowserTab(QObject):
 
     def sleep(self) -> None:
         """Put the page away to free its memory; the tab opens it again when it is shown."""
+        if self.blank:
+            return
         self._wanted, self._address = self.address, ""
         self._visit.stop()
         self._page = self._reading = None
-        self._held = self.loading = self.can_back = self.can_forward = self.sounding = False
+        self.held = self.loading = self.can_back = self.can_forward = self.sounding = False
         self._forget_media()
         view, self.view, self.ready = self.view, None, False
         if view is not None:
@@ -247,20 +259,44 @@ class BrowserTab(QObject):
         self._host.tab_changed(self)
 
     def home(self) -> None:
-        """Back to the speed dial."""
+        """Show the speed dial; Back returns to the page."""
+        if not self.blank:
+            self._show_dial(page_before=True)
+
+    def _show_dial(self, page_before: bool) -> None:
+        """Show the speed dial in the page's place, which is one step back from it or one forward."""
+        self._left = self.address, self.title
         self.sleep()
         self._wanted = self.title = self.problem = ""
+        self.can_back, self.can_forward = page_before, not page_before
         self._host.tab_changed(self)
 
+    def _come_back(self) -> None:
+        """From the speed dial to the page it took the place of."""
+        address, title = self._left
+        self.open(address)
+        self.title = title
+
+    def forget(self) -> None:
+        """On the speed dial: nothing to go back or forward to."""
+        self._left = "", ""
+        if self.view is None:
+            self.can_back = self.can_forward = False
+
     def back(self) -> None:
-        if self.view is not None and self.can_back:
+        if self.blank:
+            if self.can_back:
+                self._come_back()
+        elif self.view is not None and self.can_back:
             self.view.back()
         else:
-            self.home()
+            self._show_dial(page_before=False)
 
     def forward(self) -> None:
         if self.view is not None:
             self.view.forward()
+        elif self.blank and self.can_forward:
+            self._come_back()
 
     def reload(self) -> None:
         """Load the page again, or stop loading it."""
@@ -322,8 +358,8 @@ class BrowserTab(QObject):
     # ── Messages ──────────────────────────────────────────────────────────
 
     def say(self, message: str, action: str = "", target: str = "") -> None:
-        """Show a message over the page, with the button it offers: "reload", "open", "use_sign_in",
-        "signed_in", or ""."""
+        """Show a message over the page, with the button it offers: "reload", "open", "signed_in", or "".
+        """
         self.message, self.action, self.target = message, action, target
         self._host.tab_said(self)
 
@@ -340,15 +376,19 @@ class BrowserTab(QObject):
             self.reload()
         elif action == "open" and target:
             self._host.open_beside(self, target)
-        elif action in ("use_sign_in", "signed_in"):
+        elif action == "signed_in":
             self._host.use_sign_in(self)
 
     # ── The page's videos ─────────────────────────────────────────────────
 
     def _forget_media(self, keep: str = "") -> None:
         self.media, self.asked, self.choices = None, False, []
+        linked, self._linked = self._linked, None
+        if linked is not None:
+            linked.close()
         self.requests.clear(keep=keep)
         self.dismiss()
+        self._host.page_left(self)
         self._host.tab_found(self)
 
     def _answered(self, address: str, status: int, kind: str, referer: str, origin: str) -> None:
@@ -370,12 +410,31 @@ class BrowserTab(QObject):
             return
         self.close_choices()
         self.dismiss()
+        if player is not None and player.preview and player.link and site_by_key(site_of(player.link)) is None:
+            self._read_linked(player.link)
+            return
         if (player is not None and player.preview) or site_of(self.address) in READ_WHOLE:
             self._offer_link(player)
             return
         self.asked = True
         self._host.tab_found(self)
         self._read(player)
+
+    def _read_linked(self, link: str) -> None:
+        """Offer the video of a link's page as its own player shows it, or else what yt-dlp reads there."""
+        self.asked = True
+        self._host.tab_found(self)
+
+        def done(video: PageVideo | None, page: str) -> None:
+            self._linked, self.asked = None, False
+            if self._host.is_front(self):  # else Download is pressed again once it is
+                if video is not None:
+                    self._host.offer_video(self, video, page)
+                else:
+                    self._host.offer_link(self, link)
+            self._host.tab_found(self)
+
+        self._linked = LinkedPage(self._host, self, link, done)
 
     def _read(self, wanted: Player | None) -> None:
         """Ask the page for its players and the browser for its cookies, then read the page's media."""
@@ -394,8 +453,8 @@ class BrowserTab(QObject):
             page = Page(self.address, self.title, view.user_agent, self.private, image, players, tuple(cookies))
             work = unnamed_errors(read_page) if self.private else read_page
             self._host.runner.start(work, page, list(self.requests), self._host.fetcher,
-                                    on_done=lambda media: self._media_read(reading, media, meant),
-                                    on_error=lambda _message: self._media_read(reading, PageMedia(), meant))
+                                    on_done=lambda media: self._media_read(reading, media, meant, players),
+                                    on_error=lambda _message: self._media_read(reading, PageMedia(), meant, players))
 
         def told(answers: list[str]) -> None:
             players, image = read_players(answers)
@@ -404,22 +463,23 @@ class BrowserTab(QObject):
         QTimer.singleShot(_ANSWER_MS, self, lambda: start((), "", []))
         view.ask_frames(f"({page_script()})()", told)
 
-    def _media_read(self, reading: object, media: PageMedia, player: Player | None) -> None:
+    def _media_read(self, reading: object, media: PageMedia, player: Player | None, players: tuple[Player, ...]) -> None:
         if reading is not self._reading:  # another page opened in the meantime
             return
         self._reading = None
         self.media, self.asked = media, False
-        self._offer(media, player)
+        self._offer(media, player, players)
         self._host.tab_found(self)
 
-    def _offer(self, media: PageMedia, player: Player | None) -> None:
-        """Show the player's video in Download options or, without a player, what the page holds; else say what
-        stands in the way, or read a link."""
-        video = media.shown_by(player) if player is not None else media.clear
+    def _offer(self, media: PageMedia, player: Player | None, players: tuple[Player, ...]) -> None:
+        """Show the video of the player, one of the page's `players`, in Download options or, without a player,
+        what the page holds; else say what stands in the way, or read a link."""
+        known = site_by_key(site_of(self.address)) is not None
+        video = media.meant_by(player, players, known) if player is not None else media.clear
         if not self._host.is_front(self):
             pass  # Download is pressed again once it is
         elif video is not None:
-            self._host.offer_video(self, video)
+            self._host.offer_video(self, video, self.address)
         elif player is None and media.videos:
             self.list_videos()
         elif media.protected:
@@ -446,7 +506,7 @@ class BrowserTab(QObject):
         if 0 <= place < len(self.choices):
             video = self.choices[place]
             self.close_choices()
-            self._host.offer_video(self, video)
+            self._host.offer_video(self, video, self.address)
 
     def close_choices(self) -> None:
         """Choose none of the videos."""
@@ -485,3 +545,24 @@ def _is_feed(address: str) -> bool:
         return source_from_url(address).kind not in _ONE_VIDEO
     except ValueError:  # no link the app reads
         return True
+
+
+# What a page whose link holds more than one video is called.
+_WHOLE = {"playlist": "playlist", "channel": "channel", "profile": "profile", "post": "post"}
+
+
+def whole_page(address: str, sounding: bool) -> str:
+    """What a page's own link downloads that no button on the page does: "playlist", "channel", "profile", "post", or
+    the "page" of a site the app knows, or that plays what page.js can't see; "" when there is no such thing."""
+    try:
+        source = source_from_url(address)
+    except ValueError:  # no link the app reads
+        return ""
+    if source.site == "spotify" and source.kind == "video":
+        return "song"
+    if source.video_id:  # a video opened from its playlist: the button under it asks which is meant
+        return ""
+    inner = len(urlsplit(address).path) > 1
+    if source.kind == "generic" and inner and (sounding or site_by_key(source.site) is not None):
+        return "page"
+    return _WHOLE.get(source.kind, "")

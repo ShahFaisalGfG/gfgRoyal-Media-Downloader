@@ -20,10 +20,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
@@ -33,11 +30,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
@@ -48,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gfgroyal.kit.ChipRow
+import com.gfgroyal.kit.GfgIcons
 import com.gfgroyal.kit.GlassSheet
 import com.gfgroyal.kit.MorphLoader
 import com.gfgroyal.kit.PillButton
@@ -67,6 +67,7 @@ import com.gfgroyal.mediadownloader.core.browserMayHaveBetter
 import com.gfgroyal.mediadownloader.core.isMix
 import com.gfgroyal.mediadownloader.core.itemsSpec
 import com.gfgroyal.mediadownloader.core.urlSplit
+import com.gfgroyal.mediadownloader.download.DownloadQueue
 
 // The audio formats the sheet offers; Settings has every one.
 private val SHEET_AUDIO = listOf("mp3" to "MP3", "m4a" to "M4A", "opus" to "Opus", "flac" to "FLAC")
@@ -156,10 +157,20 @@ private fun OpenContent(model: MainViewModel, state: LinkState.Open, onBrowse: (
     val height = (heights.ifEmpty { limits }).let { offered -> picked?.takeIf { it in offered } ?: usualHeight(offered, prefs.maxHeight) }
     val entries = read?.entries?.takeIf { listed && read.selectable }.orEmpty()
 
+    val chosen = entries.map { it.index }.filter { it !in unticked }
+    val choice = Choice(kind, height, audioFormat, if (chosen.size == entries.size) "" else itemsSpec(chosen), videoOnly, vault,
+        entries.filter { it.index !in unticked }.map { it.url })
+    // The file this link was saved as before, for what is picked now.
+    val saved by produceState<DownloadQueue.SavedCopy?>(null, state.url, read, listed, choice) {
+        value = if (listed) null else model.savedCopy(state, choice)
+    }
+    val haveIt = saved?.same == true
+
     // The choices scroll; Download stays in reach under them.
     Column(Modifier.padding(vertical = 8.dp)) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             OpenHeader(state, read, wholeList)
+            saved?.let { SavedNote(it, model) }
             if (state.inList) {
                 SegmentedPill(listOf(true to "This video", false to "Whole playlist"), videoOnly, { only -> videoOnly = only; if (!only) model.readList() },
                     Modifier.fillMaxWidth(), onGlass = true)
@@ -212,21 +223,39 @@ private fun OpenContent(model: MainViewModel, state: LinkState.Open, onBrowse: (
             }
             if (onBrowse != null && state.info == null && !state.private && !listed && read != null &&
                 browserMayHaveBetter(state.url, state.source.site, read, prefs.maxHeight)) {
-                OtherWay(Icons.Outlined.Language, BROWSE, "The page may have a higher quality") { onBrowse(state.url) }
+                OtherWay(GlobeIcon, BROWSE, "The page may have a higher quality") { onBrowse(state.url) }
             }
-            if (state.others > 0) OtherWay(Icons.Outlined.VideoLibrary, "Other videos", "${state.others} more on this page", onOthers)
+            if (state.others > 0) OtherWay(VideosIcon, "Other videos", "${state.others} more on this page", onOthers)
         }
         Spacer(Modifier.height(8.dp))
-        val chosen = entries.map { it.index }.filter { it !in unticked }
         // An Incognito page's link downloads from its details, so those come first.
         Buttons(
             onCancel = model::closeLink,
+            action = if (haveIt) "Download again" else "Download",
+            quiet = haveIt,
             enabled = (entries.isEmpty() || chosen.isNotEmpty()) && (!state.private || state.info != null),
             between = { if (prefs.vaultId.isNotEmpty()) VaultToggle(prefs.vaultName, vault) { vault = it } },
         ) {
-            val items = if (chosen.size == entries.size) "" else itemsSpec(chosen)
-            val urls = entries.filter { it.index !in unticked }.map { it.url }
-            model.download(state, Choice(kind, height, audioFormat, items, videoOnly, vault, urls))
+            model.download(state, choice.copy(again = haveIt))
+        }
+    }
+}
+
+/** Says that the link's file is here already, with Open for it; as what it was saved, when that isn't what is picked. */
+@Composable
+private fun SavedNote(copy: DownloadQueue.SavedCopy, model: MainViewModel) {
+    val context = LocalContext.current
+    val reach = rememberReach(model)
+    TintedCard(Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Text(copy.text, Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.titleSmall)
+            PillButton("Open", {
+                reach(copy.file) {
+                    openSaved(context, it)
+                    model.closeLink()
+                }
+            }, kind = if (copy.same) PillKind.Primary else PillKind.Ghost)
         }
     }
 }
@@ -356,13 +385,14 @@ private fun Badge(text: String) {
 /** "80.5 MB", or [otherwise] when the size isn't known. */
 private fun sizeNote(size: Long, otherwise: String): String = if (size > 0) formatBytes(size) else otherwise
 
-/** Cancel and the main action, at the sheet's foot, with a small control [between] them when there is one. */
+/** Cancel and the main action ([quiet] when something else is likelier), at the sheet's foot, with a small control [between] them when there is one. */
 @Composable
 private fun Buttons(
     onCancel: () -> Unit,
     cancel: String = "Cancel",
     action: String = "Download",
     enabled: Boolean = true,
+    quiet: Boolean = false,
     between: @Composable () -> Unit = {},
     onAction: () -> Unit,
 ) {
@@ -370,8 +400,8 @@ private fun Buttons(
         verticalAlignment = Alignment.CenterVertically) {
         PillButton(cancel, onCancel, Modifier.weight(1f), kind = PillKind.Ghost)
         between()
-        PillButton(action, onAction, Modifier.weight(1.4f), kind = PillKind.Primary,
-            icon = if (action == "Download") DownloadIcon else null, enabled = enabled)
+        PillButton(action, onAction, Modifier.weight(1.4f), kind = if (quiet) PillKind.Tonal else PillKind.Primary,
+            icon = if (action == "Download") GfgIcons.Download else null, enabled = enabled)
     }
 }
 
@@ -405,7 +435,7 @@ private fun VaultToggle(name: String, checked: Boolean, onChange: (Boolean) -> U
         ),
         border = BorderStroke(1.dp, if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Icon(if (checked) Icons.Filled.Lock else Icons.Outlined.LockOpen, contentDescription = label)
+        Icon(if (checked) GfgIcons.Lock else GfgIcons.LockOpen, contentDescription = label)
     }
 }
 

@@ -243,7 +243,7 @@ Button {
                                 anchors.centerIn: parent
                                 opacity: row.ticked ? 1 : 0
                                 scale: row.ticked ? 1 : 0.4
-                                name: "checkMark"
+                                name: "check"
                                 size: 12
                                 color: Theme.textOnAccent
                                 Behavior on opacity { NumberAnimation { duration: Theme.motionFast } }

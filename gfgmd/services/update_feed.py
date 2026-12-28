@@ -11,17 +11,20 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
+from gfgmd.core import web
 from gfgmd.utils import signature
 
 SCHEMA = 1
-MANIFEST_NAME = "update.json"
-SIGNATURE_NAME = "update.json.sig"
+# Linux has a list of its own: released Windows versions refuse one that names packages they don't know.
+MANIFEST_NAME = "update.json" if sys.platform == "win32" else "update-linux.json"
+SIGNATURE_NAME = f"{MANIFEST_NAME}.sig"
 CHECK_TIMEOUT_S = 10
 _MAX_MANIFEST_BYTES = 64 * 1024
 _MAX_SIGNATURE_BYTES = 1024
@@ -69,7 +72,7 @@ class UpdateSource:
 
     @property
     def user_agent(self) -> str:
-        return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        return web.USER_AGENT
 
 
 @dataclass(frozen=True)

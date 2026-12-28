@@ -36,6 +36,7 @@ class BootThread(QThread):
             import gfgmd.controllers.tools_ctrl  # noqa: F401
             import gfgmd.controllers.update_ctrl  # noqa: F401
             import gfgmd.controllers.vault_ctrl  # noqa: F401
+            import gfgmd.controllers.extension_ctrl  # noqa: F401
 
             self.boot_ready.emit()
         except Exception:  # reported (and logged) by the window's start-up, which quits

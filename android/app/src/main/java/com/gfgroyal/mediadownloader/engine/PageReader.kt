@@ -21,8 +21,8 @@ class PageReader(private val page: Page, private val cookies: (String) -> String
 
     override suspend fun text(address: String, request: PageRequest): Pair<String, String>? = attempt {
         open(address, request).use { response ->
-            val body = response.readLimited(LIST_MAX_BYTES)
-            if (response.code == 404 || body.size > LIST_MAX_BYTES) null else response.finalUrl to body.toString(Charsets.UTF_8)
+            // A video whose address looks like a list's ends at its first bytes: several at once would fill the app's memory.
+            if (response.code == 404) null else response.readText(LIST_MAX_BYTES)?.let { response.finalUrl to it }
         }
     }
 

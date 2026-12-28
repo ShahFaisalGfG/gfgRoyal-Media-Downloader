@@ -18,10 +18,12 @@ from gfgmd.services.webview2 import Browser, WebView, WebViewError, WebViewEvent
 from gfgmd.utils.logging import write_log
 
 RECORD = "blockers.json"
-_LIMIT_MS = 60_000
-_TURNS = 3
+_LIMIT_MS = 240_000
+# How many times each wait is as long as the first try's: a slow PC needs far more for a first start.
+_PATIENCE = (1, 3, 6)
 
 # Both scripts return in any case: '' when the extension's worker isn't there, which in a new profile happens.
+# `patience` is defined around them.
 
 # uBlock blocks everywhere but on the allowed sites, with its usual strength.
 _SET_UBLOCK = """(async () => {
@@ -29,30 +31,34 @@ _SET_UBLOCK = """(async () => {
   const wait = time => new Promise(done => setTimeout(done, time));
   const runs = async () => (await navigator.serviceWorker.getRegistrations()).some(one => one.active?.state === 'activated');
   for (let turn = 0; !await runs(); turn++) {
-    if (turn === 15) return '';
+    if (turn === 15 * patience) return '';
     await wait(200);
   }
-  const kept = await Promise.race([wait(8000), chrome.runtime.sendMessage({ what: 'setFilteringModeDetails',
+  const kept = await Promise.race([wait(8000 * patience), chrome.runtime.sendMessage({ what: 'setFilteringModeDetails',
     modes: { none, basic: [], optimal: ['all-urls'], complete: [] } })]);
   if (!kept) return '';
   return none.every(site => kept.none.includes(site)) && kept.none.length === none.length ? 'kept' : '';
 })()"""
-# Ghostery leaves ads to uBlock, keeps its reports and its pages to itself, and pauses on the allowed sites. It
+# Ghostery leaves ads to uBlock, keeps its reports, its pages, and its notices over pages to itself (a notice that
+# was shown often enough doesn't come again), and pauses on the allowed sites. It
 # writes its settings itself while it starts, so they are given again until they have stayed.
 _SET_GHOSTERY = """(async () => {
   const paused = Object.fromEntries(%s.map(site => [site, { revokeAt: 0 }]));
   const wanted = { blockAds: false, blockTrackers: true, blockAnnoyances: true, feedback: false, sync: false,
     wtmSerpReport: false, pauseAssistant: false, onboarding: true };
+  const notifications = Object.fromEntries(['youtube-ads', 'youtube-wall', 'youtube-share', 'pin-it', 'review']
+    .map(id => [id, { id, shown: 1000, lastShownAt: Date.UTC(2100, 0) }]));
   const sites = value => Object.keys(value || {}).sort().join();
   const wait = time => new Promise(done => setTimeout(done, time));
-  for (let turn = 0, stayed = 0; turn < 40; turn++) {
-    const { options = {}, optionsVersion } = await Promise.race([wait(2000).then(() => ({})),
-      chrome.storage.local.get(['options', 'optionsVersion'])]);
-    if (sites(options.paused) === sites(paused) && Object.keys(wanted).every(name => options[name] === wanted[name])) {
+  for (let turn = 0, stayed = 0; turn < 40 * patience; turn++) {
+    const { options = {}, optionsVersion, notifications: shown = {} } = await Promise.race([wait(2000 * patience).then(() => ({})),
+      chrome.storage.local.get(['options', 'optionsVersion', 'notifications'])]);
+    if (sites(options.paused) === sites(paused) && Object.keys(notifications).every(id => shown[id]?.shown >= 1000)
+        && Object.keys(wanted).every(name => options[name] === wanted[name])) {
       if (++stayed > 2) return 'kept';
     } else if (optionsVersion) {
       stayed = 0;
-      await chrome.storage.local.set({ options: { ...options, ...wanted, paused } });
+      await chrome.storage.local.set({ options: { ...options, ...wanted, paused }, notifications, youtube: { visits: 0, wall: false } });
       chrome.runtime.sendMessage({ action: 'updateOptions' }).catch(() => 0); // an answer may never come
     }
     await wait(100);
@@ -83,6 +89,12 @@ class Outcome:
 # A step waits for the answer of what it starts: it yields a function that is given the callback.
 _Step = Callable[[Callable[..., None]], Any]
 _Work = Generator[_Step, Any, Outcome]
+
+
+def has_blockers(profile: Path) -> bool:
+    """Whether a profile had both blockers set up, in whatever versions: the next start of them is a quick one."""
+    record = _read_record(profile / RECORD)
+    return record.keys() == _SETTINGS.keys() and all(entry["set"] for entry in record.values())
 
 
 def holds(profile: Path, blockers: tuple[Blocker, ...]) -> bool:
@@ -248,13 +260,14 @@ class BlockerSetup(QObject):
 
     def _settle(self, view: WebView, extension: str, page: str, settings: str) -> Generator[_Step, Any, bool]:
         """Run the settings script on the extension's page. One whose worker didn't start is switched off and on."""
-        for turn in range(_TURNS):
+        for turn, patience in enumerate(_PATIENCE):
             if turn:
                 yield lambda done: self._load("about:blank", done)
                 yield lambda done: view.enable_extension(extension, False, done)
                 yield lambda done: view.enable_extension(extension, True, done)
             yield lambda done: self._load(f"chrome-extension://{extension}/{page}", done)
-            if (yield lambda done: view.evaluate(settings, done)) == "kept":
+            script = f"{{ const patience = {patience}; {settings} }}"
+            if (yield lambda done, script=script: view.evaluate(script, done)) == "kept":
                 return True
         return False
 

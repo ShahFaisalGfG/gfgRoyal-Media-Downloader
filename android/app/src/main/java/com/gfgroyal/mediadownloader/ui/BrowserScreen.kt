@@ -46,22 +46,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Menu
-import androidx.compose.material.icons.outlined.PlayCircle
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material.icons.outlined.Videocam
-import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
@@ -89,7 +83,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -110,6 +104,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gfgroyal.kit.EmptyState
+import com.gfgroyal.kit.GfgIcons
 import com.gfgroyal.kit.GfgShapes
 import com.gfgroyal.kit.GlassSheet
 import com.gfgroyal.kit.GlassSurface
@@ -121,10 +116,10 @@ import com.gfgroyal.kit.NavItem
 import com.gfgroyal.kit.PillButton
 import com.gfgroyal.kit.PillKind
 import com.gfgroyal.kit.SCREEN_EDGE
-import com.gfgroyal.kit.SearchPill
 import com.gfgroyal.kit.TintedCard
 import com.gfgroyal.mediadownloader.browser.HeldLink
 import com.gfgroyal.mediadownloader.browser.PageNotice
+import com.gfgroyal.mediadownloader.browser.PageView
 import com.gfgroyal.mediadownloader.browser.TabState
 import com.gfgroyal.mediadownloader.browser.hostOf
 import com.gfgroyal.mediadownloader.core.CUSTOM
@@ -144,6 +139,8 @@ val BROWSER_BAR_SPACE = 52.dp
 private const val FLING_MS = 3000L
 private const val SETTLE_MS = 400L
 
+// The keyboard has been away this long: it was closed.
+
 /**
  * The Browser tab: the address bar with the page under it, above what is [below] it and the app's bar or,
  * while browsing ([ownBar]), [BrowserBar]. Both bars leave while the page is scrolled down. The page keeps its place
@@ -152,16 +149,15 @@ private const val SETTLE_MS = 400L
  */
 @Composable
 fun BrowserScreen(state: TabState, tabs: TabsState, browser: BrowserViewModel, bars: HidingBars, inFront: Boolean, ownBar: Boolean, below: Dp,
-                  onSettings: () -> Unit) {
+                  onSettings: () -> Unit, onHistory: () -> Unit) {
     val keyboard = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
     var typing by remember { mutableStateOf(false) }
     var typed by remember { mutableStateOf("") }
     var pages by remember { mutableStateOf(emptyList<WebVisit>()) }
-    val focus = LocalFocusManager.current
+    val box = LocalTyping.current
     fun leaveBar() {
-        focus.clearFocus()
-        // With a hardware keyboard the focus would come straight back; it belongs to the page now.
-        state.view?.requestFocus()
+        box.rest()
+        state.view?.requestFocus() // it belongs to the page now
     }
     LaunchedEffect(typing, typed) { pages = if (typing && typed != state.address) browser.suggest(typed) else emptyList() }
     // A page out of sight rests.
@@ -172,9 +168,9 @@ fun BrowserScreen(state: TabState, tabs: TabsState, browser: BrowserViewModel, b
     }
     LaunchedEffect(inFront, state.id) { if (inFront) browser.appear() }
     BackHandler(inFront && state.canGoBack && !typing, browser::back)
-    BackHandler(inFront && typing && !state.blank) { leaveBar() }
     LaunchedEffect(state.id, state.opened, state.failure, state.view, typing) { bars.show() }
-    state.view?.let { ScrollsBars(it, bars) }
+    val bar = if (ownBar) BROWSER_BAR_SPACE else NAV_BAR_SPACE
+    state.view?.let { ScrollsBars(it, bars, ADDRESS_SPACE + bar) }
     if (state.private && !state.blank) HiddenFromRecents()
     if (tabs.covered) {
         BackHandler(inFront) { browser.setPrivate(false) }
@@ -187,7 +183,6 @@ fun BrowserScreen(state: TabState, tabs: TabsState, browser: BrowserViewModel, b
         browser.open(text)
     }
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val bar = if (ownBar) BROWSER_BAR_SPACE else NAV_BAR_SPACE
     // While the bars move, the page has the size it has without them.
     val whole by remember(bars) { derivedStateOf { bars.hidden || bars.gone > 0f } }
     Box(Modifier.fillMaxSize().padding(top = top, bottom = below.coerceAtLeast(keyboard)).clipToBounds()) {
@@ -210,17 +205,17 @@ fun BrowserScreen(state: TabState, tabs: TabsState, browser: BrowserViewModel, b
         }
         Row(Modifier.fillMaxWidth().offset { IntOffset(0, -(ADDRESS_SPACE.toPx() * bars.gone).roundToInt()) }.height(ADDRESS_SPACE)
             .padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            SearchPill(
+            SearchField(
                 value = if (typing) typed else state.address,
                 onValueChange = { typed = it },
                 placeholder = "Search the web or enter an address",
                 leading = when {
-                    state.private -> Icons.Outlined.VisibilityOff
-                    typing || state.address.isEmpty() -> Icons.Outlined.Search
-                    state.address.startsWith("https:") && state.failure.isEmpty() -> Icons.Outlined.Lock
-                    else -> Icons.Outlined.Language
+                    state.private -> GfgIcons.Hidden
+                    typing || state.address.isEmpty() -> Icons.Rounded.Search
+                    state.address.startsWith("https:") && state.failure.isEmpty() -> GfgIcons.Lock
+                    else -> GlobeIcon
                 },
-                submitIcon = if (typing) Icons.AutoMirrored.Outlined.ArrowForward else if (state.loading) Icons.Outlined.Close else Icons.Outlined.Refresh,
+                submitIcon = if (typing) Icons.AutoMirrored.Rounded.ArrowForward else if (state.loading) Icons.Rounded.Close else Icons.Rounded.Refresh,
                 submitLabel = if (typing) "Open" else if (state.loading) "Stop" else "Reload",
                 onSubmit = { if (typing) open(typed) else browser.reload() },
                 onEnter = { open(typed) },
@@ -233,7 +228,13 @@ fun BrowserScreen(state: TabState, tabs: TabsState, browser: BrowserViewModel, b
                     if (focused) typed = state.address
                     typing = focused
                 },
+                onLeave = ::leaveBar,
+                stays = typed != state.address, // its suggestions are there to be read
             )
+            // A page has it in the menu under it.
+            if (state.blank && !state.private && !typing) {
+                IconButton(onClick = onHistory) { Icon(Icons.Rounded.History, contentDescription = "History") }
+            }
             if (!state.blank && !typing) ShieldButton(hostOf(state.address), browser, onSettings)
             // The browser's own bar has it too.
             if (!ownBar) TabsButton(tabs.shown.size) { browser.listTabs(true) }
@@ -252,7 +253,7 @@ private fun ShieldButton(site: String, browser: BrowserViewModel, onSettings: ()
     val scheme = MaterialTheme.colorScheme
     Box {
         IconButton(onClick = { open = true }) {
-            Icon(if (shield == Shield.ON) FilledShieldIcon else ShieldIcon, contentDescription = when (shield) {
+            Icon(if (shield == Shield.ON) FilledShieldIcon else GfgIcons.Shield, contentDescription = when (shield) {
                 Shield.ON -> "Ads and trackers are blocked"
                 Shield.ALLOWED -> "Ads are allowed on this site"
                 Shield.OFF -> "Blocking is off"
@@ -267,13 +268,13 @@ private fun ShieldButton(site: String, browser: BrowserViewModel, onSettings: ()
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             val close = { open = false }
             when (shield) {
-                Shield.ON -> if (site.isNotEmpty()) MenuItem("Allow ads on $site", close, icon = ShieldIcon) { browser.allowAds(true) }
+                Shield.ON -> if (site.isNotEmpty()) MenuItem("Allow ads on $site", close, icon = GfgIcons.Shield) { browser.allowAds(true) }
                 Shield.ALLOWED -> MenuItem("Block ads on $site", close, icon = FilledShieldIcon) { browser.allowAds(false) }
                 Shield.OFF -> MenuItem("Turn on blocking", close, icon = FilledShieldIcon, onClick = browser::startBlocking)
-                Shield.FAILED -> MenuItem("Try again", close, icon = Icons.Outlined.Refresh, onClick = browser::startBlocking)
-                Shield.WAITING -> MenuItem("Getting ready", close, icon = ShieldIcon) {}
+                Shield.FAILED -> MenuItem("Try again", close, icon = Icons.Rounded.Refresh, onClick = browser::startBlocking)
+                Shield.WAITING -> MenuItem("Getting ready", close, icon = GfgIcons.Shield) {}
             }
-            MenuItem("Blocking settings", close, icon = Icons.Outlined.Settings, onClick = onSettings)
+            MenuItem("Blocking settings", close, icon = GfgIcons.Settings, onClick = onSettings)
         }
     }
 }
@@ -357,10 +358,10 @@ private fun Cover(content: @Composable () -> Unit) {
 /** Pages opened before that match what is typed, over the page. */
 @Composable
 private fun Suggestions(pages: List<WebVisit>, onPick: (WebVisit) -> Unit) {
-    TintedCard(Modifier.fillMaxWidth().padding(horizontal = SCREEN_EDGE, vertical = 4.dp)) {
+    TintedCard(Modifier.fillMaxWidth().padding(horizontal = SCREEN_EDGE, vertical = 4.dp).partOfTyping()) {
         LazyColumn {
             items(pages, key = { it.address }) { page ->
-                TwoLines(Icons.Outlined.Language, page.title.ifEmpty { page.address }, page.address) { onPick(page) }
+                TwoLines(GlobeIcon, page.title.ifEmpty { page.address }, page.address) { onPick(page) }
             }
         }
     }
@@ -399,7 +400,7 @@ private fun Strip(text: String, action: String?, onAction: () -> Unit, onDismiss
             Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f).padding(vertical = 10.dp).semantics { liveRegion = LiveRegionMode.Polite })
             action?.let { PillButton(it, onAction, kind = PillKind.Ghost) }
-            IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, contentDescription = "Dismiss") }
+            IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Dismiss") }
         }
     }
 }
@@ -409,24 +410,25 @@ private fun Strip(text: String, action: String?, onAction: () -> Unit, onDismiss
  * which leads to the app's other [places] too.
  */
 @Composable
-fun BrowserBar(state: TabState, tabs: TabsState, browser: BrowserViewModel, places: List<NavItem>, onPlace: (NavItem) -> Unit) {
+fun BrowserBar(state: TabState, tabs: TabsState, browser: BrowserViewModel, places: List<NavItem>, onHistory: () -> Unit, onPlace: (NavItem) -> Unit) {
     GlassSurface(Modifier.fillMaxWidth(), shape = RectangleShape, shadow = 0.dp) {
         Row(Modifier.navigationBarsPadding().fillMaxWidth().height(BROWSER_BAR_SPACE).padding(horizontal = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = browser::back, enabled = state.canGoBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back") }
+            IconButton(onClick = browser::back, enabled = state.canGoBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back") }
             IconButton(onClick = browser::forward, enabled = state.canGoForward) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = "Forward")
+                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Forward")
             }
             IconButton(onClick = browser::home, enabled = !state.blank) { Icon(HomeIcon, contentDescription = "Home") }
             TabsButton(tabs.shown.size) { browser.listTabs(true) }
             var open by remember { mutableStateOf(false) }
             Box {
-                IconButton(onClick = { open = true }) { Icon(Icons.Outlined.Menu, contentDescription = "Menu") }
+                IconButton(onClick = { open = true }) { Icon(Icons.Rounded.Menu, contentDescription = "Menu") }
                 DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
                     val close = { open = false }
-                    MenuItem("New tab", close, icon = Icons.Outlined.Add, onClick = browser::openTab)
-                    if (!state.blank) MenuItem("Download page link", close, icon = Icons.Outlined.Link, onClick = browser::readLink)
-                    if (!state.blank && !state.private) MenuItem("Add to speed dial", close, icon = Icons.Outlined.Star, onClick = browser::addPage)
+                    MenuItem("New tab", close, icon = Icons.Rounded.Add, onClick = browser::openTab)
+                    if (!state.blank) MenuItem("Download page link", close, icon = Icons.Rounded.Link, onClick = browser::readLink)
+                    if (!state.blank && !state.private) MenuItem("Add to speed dial", close, icon = Icons.Rounded.StarOutline, onClick = browser::addPage)
+                    if (!state.private) MenuItem("History", close, icon = Icons.Rounded.History, onClick = onHistory)
                     HorizontalDivider()
                     places.forEach { place -> MenuItem(place.label, close, icon = place.icon) { onPlace(place) } }
                 }
@@ -455,18 +457,30 @@ private fun DownloadButton(finding: Boolean, onClick: () -> Unit, modifier: Modi
 // The app icon's gradient, as scripts/make_icons.py draws it.
 private val ICON_COLORS = listOf(Color(0xFFF43F5E), Color(0xFFBE123C))
 
-/** Hides and shows the [bars] by how the page is scrolled: as a whole, or a part of it under the finger. */
+/**
+ * Whether a page that scrolls by [room] pixels can have the [bars]' height too. One little longer than the screen would
+ * then fit it and jump back to its top, which brings the bars back, over and over. One that doesn't scroll as a whole
+ * (0) may have a part that does.
+ */
+internal fun roomForPage(room: Int, bars: Int): Boolean = room <= 0 || room >= 2 * bars
+
+/** Hides and shows the [bars], [height] together, by how the page is scrolled: as a whole, or a part of it under the finger. */
 @SuppressLint("ClickableViewAccessibility") // it only watches; the page gets every touch
 @Composable
-private fun ScrollsBars(view: WebView, bars: HidingBars) {
-    DisposableEffect(view, bars) {
+private fun ScrollsBars(view: WebView, bars: HidingBars, height: Dp) {
+    val pixels = with(LocalDensity.current) { height.roundToPx() }
+    DisposableEffect(view, bars, pixels) {
         var touchedAt = 0L
         var turnedAt = 0L
+        // From the second finger until all have left, the page is zoomed: bars that moved then would move the page
+        // under the fingers, which scrolls it, which moves the bars.
+        var pinched = false
         var finger = 0f
         fun scrolled(down: Float) {
             // A page that has just been given another size moves by itself.
             val now = SystemClock.uptimeMillis()
             if (now - turnedAt < SETTLE_MS) return
+            if (!bars.hidden && !roomForPage((view as? PageView)?.scrollRoom ?: 0, pixels)) return
             val before = bars.hidden
             bars.scrolled(down)
             if (bars.hidden != before) turnedAt = now
@@ -474,10 +488,14 @@ private fun ScrollsBars(view: WebView, bars: HidingBars) {
         view.setOnTouchListener { _, event ->
             // Places on the screen: the page itself moves with the bars.
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> finger = event.rawY
+                MotionEvent.ACTION_DOWN -> {
+                    finger = event.rawY
+                    pinched = false
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> pinched = true
                 MotionEvent.ACTION_MOVE -> {
                     val still = !view.canScrollVertically(1) && !view.canScrollVertically(-1)
-                    if (still && event.pointerCount == 1) scrolled(finger - event.rawY)
+                    if (still && !pinched) scrolled(finger - event.rawY)
                     finger = event.rawY
                 }
             }
@@ -485,6 +503,7 @@ private fun ScrollsBars(view: WebView, bars: HidingBars) {
             false
         }
         view.setOnScrollChangeListener { _, _, y, _, before ->
+            if (pinched) return@setOnScrollChangeListener
             if (y <= 0) bars.show() else if (SystemClock.uptimeMillis() - touchedAt < FLING_MS) scrolled((y - before).toFloat())
         }
         onDispose {
@@ -503,15 +522,15 @@ private fun PageVideosSheet(videos: List<PageVideo>, browser: BrowserViewModel) 
             TintedCard(Modifier.fillMaxWidth()) {
                 LazyColumn(Modifier.heightIn(max = 360.dp)) {
                     items(videos) { video ->
-                        TwoLines(Icons.Outlined.Videocam, factsOf(video), fileOf(video), onClick = { browser.show(video) }, trailing = {
+                        TwoLines(CameraIcon, factsOf(video), fileOf(video), onClick = { browser.show(video) }, trailing = {
                             if (video.playing) {
-                                Icon(Icons.Outlined.PlayCircle, contentDescription = "Playing", tint = MaterialTheme.colorScheme.primary)
+                                Icon(PlayIcon, contentDescription = "Playing", tint = MaterialTheme.colorScheme.primary)
                             }
                         })
                     }
                 }
             }
-            PillButton("Use the page's link", browser::readLink, icon = Icons.Outlined.Link, kind = PillKind.Ghost)
+            PillButton("Use the page's link", browser::readLink, icon = Icons.Rounded.Link, kind = PillKind.Ghost)
         }
     }
 }
@@ -525,10 +544,10 @@ private fun HeldLinkSheet(link: HeldLink, private: Boolean, browser: BrowserView
             if (link.text.isNotEmpty()) Text(link.text, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(link.address, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp))
-            LinkChoice(Icons.Outlined.Add, "Open in a new tab") { browser.openHeld(private) }
-            if (!private) LinkChoice(Icons.Outlined.VisibilityOff, "Open in Incognito") { browser.openHeld(true) }
-            LinkChoice(DownloadIcon, "Download", browser::readHeld)
-            LinkChoice(Icons.Outlined.ContentCopy, "Copy link") {
+            LinkChoice(Icons.Rounded.Add, "Open in a new tab") { browser.openHeld(private) }
+            if (!private) LinkChoice(GfgIcons.Hidden, "Open in Incognito") { browser.openHeld(true) }
+            LinkChoice(GfgIcons.Download, "Download", browser::readHeld)
+            LinkChoice(GfgIcons.Copy, "Copy link") {
                 val copied = ClipData.newPlainText("Link", link.address)
                 context.getSystemService(ClipboardManager::class.java).setPrimaryClip(copied)
                 browser.letGo()
@@ -559,18 +578,28 @@ private fun fileOf(video: PageVideo): String {
     return if (name.isEmpty()) parts.hostname else "$name from ${parts.hostname}"
 }
 
-/** While an Incognito page is open, the phone's list of recent apps keeps no picture of it. */
+/** How many screens keep the app out of the list of recent apps now, and how many of them out of screenshots too. */
+private var unlisted = 0
+private var unpictured = 0
+
+/**
+ * While an Incognito page or a vault's downloads are open, the phone's list of recent apps keeps no picture of them.
+ * With [screenshots] off, none can be taken either. Several screens may ask for this at once.
+ */
 @Composable
-fun HiddenFromRecents() {
+fun HiddenFromRecents(screenshots: Boolean = true) {
     val activity = LocalActivity.current ?: return
-    DisposableEffect(activity) {
-        fun hide(hidden: Boolean) = when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> activity.setRecentsScreenshotEnabled(!hidden)
-            hidden -> activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            else -> activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    DisposableEffect(activity, screenshots) {
+        fun count(change: Int) {
+            unlisted += change
+            if (!screenshots) unpictured += change
+            val listsApart = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+            if (listsApart) activity.setRecentsScreenshotEnabled(unlisted == 0)
+            if (unpictured > 0 || (!listsApart && unlisted > 0)) activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            else activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
-        hide(true)
-        onDispose { hide(false) }
+        count(1)
+        onDispose { count(-1) }
     }
 }
 

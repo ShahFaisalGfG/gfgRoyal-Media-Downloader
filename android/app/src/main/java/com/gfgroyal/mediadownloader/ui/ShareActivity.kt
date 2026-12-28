@@ -30,7 +30,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The "Download" entry in other apps' share sheets: the link's qualities in the link sheet, over the app
- * that shared it. Choosing one (or closing the sheet) goes back to that app.
+ * that shared it. Choosing one (or closing the sheet) goes back to that app. A link shared while an earlier
+ * one's sheet is still open takes its place; without singleTop, Android only brings the old sheet back.
  */
 class ShareActivity : ComponentActivity() {
     private val model: MainViewModel by viewModels()
@@ -38,10 +39,18 @@ class ShareActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val shared = listOfNotNull(intent?.getStringExtra(Intent.EXTRA_TEXT), intent?.getStringExtra(Intent.EXTRA_SUBJECT)).joinToString("\n")
-        val fresh = savedInstanceState == null
-        setContent { MediaDownloaderTheme { ShareScreen(model, shared, fresh, ::browse, ::signIn, ::finish) } }
+        if (savedInstanceState == null) read(intent)
+        setContent { MediaDownloaderTheme { ShareScreen(model, ::browse, ::signIn, ::finish) } }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        read(intent)
+    }
+
+    private fun read(intent: Intent) = model.readShared(
+        listOfNotNull(intent.getStringExtra(Intent.EXTRA_TEXT), intent.getStringExtra(Intent.EXTRA_SUBJECT)).joinToString("\n"))
 
     /** The link's page opens in the app itself, whose Browser tab it is. */
     private fun browse(url: String) {
@@ -59,9 +68,9 @@ class ShareActivity : ComponentActivity() {
 private const val MESSAGE_MILLIS = 1_600L
 private const val SETTLE_MILLIS = 600L
 
-/** The link sheet for [shared] on a see-through screen; [onDone] once it is closed and its message shown. */
+/** The shared link's sheet on a see-through screen; [onDone] once it is closed and its message shown. */
 @Composable
-private fun ShareScreen(model: MainViewModel, shared: String, fresh: Boolean, onBrowse: (String) -> Unit, onSignIn: (Site) -> Unit, onDone: () -> Unit) {
+private fun ShareScreen(model: MainViewModel, onBrowse: (String) -> Unit, onSignIn: (Site) -> Unit, onDone: () -> Unit) {
     val link by model.linkState.collectAsStateWithLifecycle()
     val asking by model.storageNeeded.collectAsStateWithLifecycle()
     val adding by model.adding.collectAsStateWithLifecycle()
@@ -72,7 +81,6 @@ private fun ShareScreen(model: MainViewModel, shared: String, fresh: Boolean, on
             if (model.linkState.value is LinkState.Idle) onDone()
         }
     }
-    LaunchedEffect(Unit) { if (fresh) model.readShared(shared) }
     LaunchedEffect(link, asking, adding) {
         if (link !is LinkState.Idle || asking || adding) return@LaunchedEffect
         delay(SETTLE_MILLIS)

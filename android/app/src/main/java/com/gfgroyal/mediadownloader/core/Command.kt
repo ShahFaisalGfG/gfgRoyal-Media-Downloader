@@ -70,6 +70,11 @@ const val MUSIC_TITLE_NOISE = "(?i)\\s*[(\\[](?:official\\s+(?:music\\s+|lyrics?
 /** Channel names that aren't the artist: YouTube Music's "<Artist> - Topic" and "<Artist>VEVO". */
 const val ARTIST_SUFFIX = "( - Topic|VEVO)$"
 private const val FACEBOOK_COUNTS = "^[\\d.,]+[KMB]? (?:views|plays)(?: · [\\d.,]+[KMB]? reactions)? \\| "
+/**
+ * On a page without its own support, yt-dlp numbers the videos' titles and IDs, even a page's only one:
+ * "Harbour walk (1)", "page-1". Alone, it keeps the page's name.
+ */
+private const val ONLY_VIDEO = "%(playlist_index|)s%(extractor|)s@@%(id)s@@%(title)s:^html5@@.+-1@@(?P<title>.+) \\(1\\)$"
 const val ARTIST_TITLE = "(?P<meta_artist>[^|]+?) - (?P<meta_title>[^|]+?)(?:\\s+\\|.*)?$"
 private const val TITLE_TAGS = "%(artist|)s@@%(title)s:^@@$ARTIST_TITLE"
 private val FILENAME_PREFIX = mapOf(
@@ -251,6 +256,7 @@ fun mediaArgs(source: Source, options: DownloadOptions, pieces: Boolean = false)
     if (options.embedMetadata || options.multiAudio) add("--embed-metadata")
     // A part or a chapter's file would carry the whole video's chapter marks, at the wrong times.
     if (options.embedChapters && !options.hasSection && !options.splitChapters) add("--embed-chapters")
+    if (siteByKey(source.site) == null) addAll(listOf("--parse-metadata", ONLY_VIDEO))
     if (source.site == "facebook") addAll(listOf("--replace-in-metadata", "title", FACEBOOK_COUNTS, ""))
     if (options.sponsorblock != "off" && source.site == "youtube") {
         val cut = options.sponsorblock == "remove" && !options.hasSection
@@ -269,7 +275,9 @@ fun keepsCaptionTimings(source: Source, options: DownloadOptions): Boolean =
 private fun audioArgs(source: Source, options: DownloadOptions): List<String> = buildList {
     // Before anything reads the title: the file name and the tags both take the song's own.
     addAll(listOf("--extract-audio", "--audio-format", options.audioFormat, "--replace-in-metadata", "title", MUSIC_TITLE_NOISE, ""))
-    if (!options.losslessAudio) addAll(listOf("--audio-quality", "${options.audioQuality}K"))
+    // yt-dlp counts Vorbis' levels from the best, 0, to 10.
+    if (!options.losslessAudio) addAll(listOf("--audio-quality",
+        if (options.audioFormat == "vorbis") "${10 - FormatDefaults.VORBIS_LEVELS.getValue(options.audioQuality)}" else "${options.audioBitrate}K"))
     if (options.embedThumbnail) {
         // WAV can't hold a cover, so it is saved beside it; the empty template leaves out the list's own cover.
         if (options.audioFormat == "wav") addAll(listOf("--write-thumbnail", "--output", "pl_thumbnail:"))

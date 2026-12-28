@@ -1,4 +1,5 @@
-# queue_rows.py - the Downloads list's rows: one per download, and one per video of an open playlist
+# queue_rows.py - the Downloads list's rows: one per download, one per video of an open playlist, and one
+# per gfgLock vault with downloads, which stands for them until the vault is unlocked
 #
 # Pure functions from stored jobs, their items, and live progress to the values QML shows, kept apart
 # from the queue's running logic. Every row carries every role (blank where it doesn't apply), since
@@ -13,6 +14,7 @@ from typing import Any
 from gfgmd.core.naming import format_label
 from gfgmd.core.progress import PHASE_DOWNLOAD, PHASE_POST, PHASE_WAIT, Snapshot
 from gfgmd.core.store import PRIVATE_ORIGIN
+from gfgmd.services.thumbnails import saved_file
 from gfgmd.utils.format import (about_time, file_facts, format_bytes, format_duration, format_received, format_time_left,
                                 media_noun)
 from gfgmd.utils.paths import file_url
@@ -21,7 +23,7 @@ ROLES = ("rowKey", "rowType", "jobId", "itemId", "number", "title", "url", "site
          "entryState", "statusText", "progress", "detail", "itemText", "message", "action", "folder", "lastFile",
          "canPause", "canResume", "canRetry", "canRedownload", "entryCount", "savedCount", "expanded", "format",
          "videosAtOnce", "canVideosAtOnce", "facts", "duration", "canMoveUp", "canMoveDown", "canFirst",
-         "canPauseItem", "canResumeItem", "canFirstItem", "canRetryItem")
+         "canPauseItem", "canResumeItem", "canFirstItem", "canRetryItem", "deleted", "vaultId", "inVault")
 BLANK: dict[str, Any] = {
     "rowKey": "", "rowType": "job", "jobId": 0, "itemId": "", "number": 0, "title": "", "url": "", "site": "",
     "kind": "video", "thumbnail": "", "jobState": "", "entryState": "", "statusText": "", "progress": 0.0,
@@ -29,7 +31,7 @@ BLANK: dict[str, Any] = {
     "canResume": False, "canRetry": False, "canRedownload": False, "entryCount": 0, "savedCount": 0,
     "expanded": False, "format": "", "videosAtOnce": 1, "canVideosAtOnce": False, "facts": [], "duration": "",
     "canMoveUp": False, "canMoveDown": False, "canFirst": False, "canPauseItem": False, "canResumeItem": False,
-    "canFirstItem": False, "canRetryItem": False,
+    "canFirstItem": False, "canRetryItem": False, "deleted": False, "vaultId": "", "inVault": False,
 }
 # The Downloads list shows what is happening first: what downloads (or finishes up) now, then what
 # failed, tries again soon, or needs a sign-in, then what waits its turn (paused ones included), then
@@ -54,6 +56,12 @@ STATE_TEXT = {
     "running": "Starting", "paused": "Paused", "retry_wait": "Trying again soon", "needs_auth": "Sign-in needed",
     "failed": "Failed", "done": "Done", "cancelled": "Cancelled",
 }
+# What a vault's Pause, Resume, and Try again act on, by the state of its downloads.
+PAUSABLE = ("queued", "scheduled", "waiting_live", "running", "retry_wait")
+RESUMABLE = ("paused",)
+TROUBLED = ("failed", "needs_auth")
+# A download whose files are no longer where they were saved.
+DELETED = "Deleted"
 _ENTRY_TEXT = {
     "done": "Saved", "archived": "Downloaded before", "skipped": "Skipped", "failed": "Couldn't download",
     "deferred": "Waiting for its server", "held": "Paused",
@@ -185,6 +193,11 @@ def record_facts(record: dict[str, Any]) -> list[dict[str, str]]:
                       bool(record.get("subtitles")), bool(record.get("lyrics")))
 
 
+def saved_picture(record: dict[str, Any]) -> str:
+    """The address of a saved file's own small picture, which the cache keeps when the file is deleted."""
+    return saved_file(str(record["filepath"]), str(record["kind"]), record["finished"])
+
+
 def job_row(job: dict[str, Any], site_label: str, last_file: str, counts: dict[str, int], expanded: bool,
             noun_kind: str, record: dict[str, Any] | None = None) -> dict[str, Any]:
     """One download's row as stored (a running one gets its live values on top). A finished download
@@ -199,6 +212,12 @@ def job_row(job: dict[str, Any], site_label: str, last_file: str, counts: dict[s
     finished = sum(counts.get(name, 0) for name in FINISHED_ITEMS)
     # A private download keeps nothing to start again from once it has ended.
     private = job["origin"] == PRIVATE_ORIGIN
+    # Without a picture from its site, a download shows its file's own. One kept from others isn't cached.
+    picture = job["thumbnail"]
+    if not picture and record and not private and not options.get("vault"):
+        picture = saved_picture(record)
+    elif not picture and options.get("kind") == "photo":
+        picture = file_url(last_file)
     if state == "done":
         progress = 1.0
     else:
@@ -207,16 +226,16 @@ def job_row(job: dict[str, Any], site_label: str, last_file: str, counts: dict[s
         **BLANK,
         "rowKey": job_key(job["id"]), "rowType": "job", "jobId": job["id"], "title": job["title"] or "Reading the link...",
         "url": job["url"], "site": site_label, "kind": kind_of(options),
-        # A picture download without a picture of its own shows the last picture it saved.
-        "thumbnail": job["thumbnail"] or (file_url(last_file) if options.get("kind") == "photo" else ""),
+        "thumbnail": picture,
         "jobState": state, "statusText": STATE_TEXT.get(state, ""), "progress": progress, "detail": detail,
-        "message": job["message"], "action": job["action"], "folder": job["output_root"], "lastFile": last_file,
-        "canPause": state in ("queued", "scheduled", "waiting_live", "running", "retry_wait"),
+        "message": job["message"], "action": job["action"], "folder": job["output_root"],
+        "lastFile": last_file,
+        "canPause": state in PAUSABLE,
         "canResume": state == "paused" or state == "cancelled" and not private,
         # A finished download can only gain from Try again when something in it was skipped.
         "canRetry": not private and state in ("failed", "needs_auth")
         or (state == "done" and (counts.get("skipped", 0) > 0 or job["skip_ids_json"] not in ("", "[]"))),
-        "canRedownload": state == "done" and not job["input_path"] and not private,
+        "canRedownload": state == "done" and bool(job["url"]) and not private,
         "entryCount": total, "savedCount": counts.get("done", 0), "expanded": expanded and total > 0,
         "format": format_label(last_file, options),
         "itemText": "" if not total or state == "done" else f"{finished} of {total} {media_noun(noun_kind, total)}",
@@ -226,18 +245,48 @@ def job_row(job: dict[str, Any], site_label: str, last_file: str, counts: dict[s
     }
 
 
-def unnamed_rows(rows: list[dict[str, Any]], title: str) -> list[dict[str, Any]]:
-    """A download's rows without what it is: `title` for its name, and a number for each of its videos.
-    Its link stays only where Open in Browser needs it."""
-    kept = {"thumbnail": "", "lastFile": "", "site": "", "duration": "", "facts": []}
-    for row in rows:
-        entry = row["rowType"] == "entry"
-        noun = media_noun("audio" if row["kind"] == "audio" else "video", 1).capitalize()
-        if not entry and not row["message"] and row["detail"] == row["site"]:
-            row["detail"] = ""
-        row.update(kept, title=f"{noun} {row['number']}" if entry else title,
-                   url=row["url"] if row["action"] == "open_browser" else "")
-    return rows
+def vault_key(vault: str) -> str:
+    """The list key of a vault's row."""
+    return f"v{vault}"
+
+
+def vault_row(vault: str, name: str, jobs: list[dict[str, Any]], saved: int, fractions: dict[int, float],
+              left_behind: int, speed: float, is_open: bool) -> dict[str, Any]:
+    """A vault's row, above its downloads once it `is_open` and in their place until then. It says how far they
+    are together, and never what they are.
+
+    `saved` counts the downloads that are in the vault already and off the list, `fractions` tells how far each
+    one is, and `left_behind` counts the finished ones whose files the vault didn't take.
+    """
+    states = [str(job["state"]) for job in jobs]
+    counted = [job for job in jobs if job["state"] != "cancelled"]
+    total = saved + len(counted)
+    progress = (saved + sum(fractions.get(job["id"], 0.0) for job in counted)) / total if total else 0.0
+    troubled = left_behind + sum(state in TROUBLED for state in states)
+    if "running" in states or "retry_wait" in states:
+        state, status = "running", "Downloading"
+    elif any(state in PAUSABLE for state in states):
+        state, status = "queued", "Waiting"
+    elif "paused" in states:
+        state, status = "paused", "Paused"
+    elif troubled:
+        state, status = "failed", "Not finished"
+    elif counted:
+        state, status = "running", "Saving to the vault"
+    else:
+        state, status = "cancelled", "Cancelled"
+    parts = [f"{int(progress * 100)}%"] if counted else []
+    if speed > 0:
+        parts.append(f"{format_bytes(int(speed))}/s")
+    if troubled:
+        parts.append(f"{troubled} need{'s' if troubled == 1 else ''} attention")
+    return {
+        **BLANK, "rowKey": vault_key(vault), "rowType": "vault", "vaultId": vault, "title": name, "jobState": state,
+        "statusText": status, "progress": progress, "detail": "  ·  ".join(parts), "expanded": is_open,
+        "itemText": f"{saved} of {total} saved" if total > 1 else "", "entryCount": len(jobs), "savedCount": saved,
+        "canPause": any(state in PAUSABLE for state in states), "canResume": any(state in RESUMABLE for state in states),
+        "canRetry": any(state in TROUBLED for state in states),
+    }
 
 
 def entry_row(job: dict[str, Any], item: dict[str, Any], number: int, kind: str, record: dict[str, Any] | None,
@@ -246,16 +295,20 @@ def entry_row(job: dict[str, Any], item: dict[str, Any], number: int, kind: str,
     the file's facts (`record`, its library record) in place of a bare "Saved"."""
     state = str(item["state"])
     active = job["state"] in ACTIVE
-    saved_file = str(record["filepath"]) if record else ""
+    file = str(record["filepath"]) if record else ""
+    saved = state in ("done", "archived")
+    deleted = saved and bool(record and record.get("missing"))
     length = float((record or {}).get("duration") or item.get("duration") or 0)
     row = {
         **BLANK,
         "rowKey": entry_key(job["id"], item["item_id"]), "rowType": "entry", "jobId": job["id"],
         # A video its list named by link only shows its ID until its title is read (see core.describe).
         "itemId": item["item_id"], "number": number, "title": item["title"] or item["item_id"] or "Untitled",
-        "url": item["url"], "kind": kind, "thumbnail": item["thumbnail"], "jobState": job["state"],
-        "entryState": state, "lastFile": saved_file,
-        "format": format_label(saved_file, json.loads(job["options_json"])) if saved_file else "",
+        "url": item["url"], "kind": kind, "jobState": job["state"],
+        "thumbnail": item["thumbnail"] or (saved_picture(record) if record else ""),
+        "entryState": state, "lastFile": "" if deleted else file, "deleted": deleted,
+        "canRedownload": saved and bool(item["url"]),
+        "format": format_label(file, json.loads(job["options_json"])) if file else "",
         "duration": format_duration(length) if length else "",
     }
     # Its own button: Pause while it downloads or waits, Resume once paused, Download first while it
@@ -273,9 +326,9 @@ def entry_row(job: dict[str, Any], item: dict[str, Any], number: int, kind: str,
     if state == "pending":
         row["statusText"] = "Waiting" if active else "Not downloaded"
     else:
-        row["statusText"] = _ENTRY_TEXT.get(state, "")
-        row["progress"] = 1.0 if state in ("done", "archived") else 0.0
-        if state in ("done", "archived") and record:
+        row["statusText"] = DELETED if deleted else _ENTRY_TEXT.get(state, "")
+        row["progress"] = 1.0 if saved else 0.0
+        if saved and record:
             row["facts"] = record_facts(record)
         if state == "deferred":
             row["detail"] = "It gets another try after the rest" if active else ""

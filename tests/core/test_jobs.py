@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from gfgmd.core import naming
+from gfgmd.core import jobs, naming
 from gfgmd.core.archive import archive_path
 from gfgmd.core.command import Auth, RunPaths
 from gfgmd.core.jobs import JobExecutor, JobSpec
@@ -177,6 +177,34 @@ def test_a_signed_in_lists_video_that_breaks_off_is_saved_without_the_sign_in(fa
     assert argv[argv.index("--") + 1:] == ["https://fake.test/alone/bbbbbbbbbbb"] and "--cookies" not in argv
     rows = [value[1] for kind, value in executor.take_updates() if kind == "state" and value[0] == "bbbbbbbbbbb"]
     assert rows == ["failed", "pending"]
+
+
+@pytest.mark.parametrize(("says", "tries"), [("HTTP Error 403: Forbidden", 2), ("Sign in to confirm you're not a bot", 1)])
+@pytest.mark.parametrize("cause", [True, False])
+def test_one_video_that_fails_with_the_sign_in_is_tried_once_without_it(tmp_path: Path, says: str, tries: int,
+                                                                        cause: bool) -> None:
+    """At once, or after one more try where the failure often passes. When that fails as well, the sign-in wasn't
+    the reason, and the download goes on with it."""
+    signed: list[bool] = []
+
+    def run(command: list[str], on_line, _stop) -> tuple[int, bool]:
+        signed.append("--cookies" in command)
+        if cause and not signed[-1]:
+            return 0, False
+        on_line("err", f"ERROR: [youtube] abcdefghijk: {says}" if signed[-1] else
+                "ERROR: [youtube] abcdefghijk: Sign in to confirm your age")
+        return 1, False
+
+    spec = make_spec(tmp_path, "video", auth=Auth(cookies_file=str(tmp_path / "cookies.txt")), max_attempts=2)
+    waits: list[float] = []
+    result = JobExecutor(spec, lambda: TOOLS, runner=run).run(sleep=lambda seconds: waits.append(seconds) or False)
+    assert signed[:tries + 1] == [True] * tries + [False]
+    if cause:
+        assert result.state == "done" and len(signed) == tries + 1 and len(waits) == tries - 1
+    else:
+        assert result.failure.category.key == ("refused" if tries == 2 else "bot_check")
+        # The quick way and the usual one, and never again.
+        assert signed[tries:tries + 2] == [False, False] and all(signed[tries + 2:])
 
 
 def test_a_video_that_fails_without_the_sign_in_too_is_tried_so_once(fake_ytdlp: list[str], tmp_path: Path,
@@ -561,3 +589,19 @@ def test_a_mix_downloads_its_first_videos_unless_some_were_picked(tmp_path: Path
     assert JobSpec("u", mix, DownloadOptions(), paths).options.items == "1:50"
     assert JobSpec("u", mix, DownloadOptions(items="3,7"), paths).options.items == "3,7"
     assert JobSpec("u", source_from_url("https://www.youtube.com/playlist?list=PLtest123"), DownloadOptions(), paths).options.items == ""
+
+
+@pytest.mark.parametrize("error, tries", [
+    ("ERROR: [generic] aaaaaaaaaaa: Something nobody has seen before", jobs.SAME_TROUBLE_ATTEMPTS),
+    ("ERROR: [youtube] aaaaaaaaaaa: <urlopen error [Errno 11001] getaddrinfo failed>", 30)])
+def test_the_same_answer_every_time_ends_and_a_lost_connection_never_does(tmp_path: Path, error, tries) -> None:
+    def fails(command, on_line, stop, feed=b""):
+        on_line("err", error)
+        return 1, False
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        return len(waits) >= 30  # the user stops it
+    result = JobExecutor(make_spec(tmp_path, "any", auth=SIGNED_IN), lambda: TOOLS, runner=fails).run(sleep=sleep)
+    assert (result.state, len(waits)) == (("stopped", 30) if tries == 30 else ("failed", tries - 1))

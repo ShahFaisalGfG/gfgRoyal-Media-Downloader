@@ -18,11 +18,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.ArrowForward
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +55,7 @@ import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.gfgroyal.kit.GfgIcons
 import com.gfgroyal.kit.GfgTextField
 import com.gfgroyal.kit.GlassDialog
 import com.gfgroyal.kit.PillButton
@@ -142,15 +141,15 @@ fun SpeedDialPage(browser: BrowserViewModel) {
                 fun shift(to: Int) = browser.arrangeDials((order - dial).toMutableList().apply { add(to, dial) }.map { it.id })
                 DropdownMenu(expanded = menu == dial.id && !held, onDismissRequest = { menu = NONE }) {
                     val close = { menu = NONE }
-                    MenuItem("Edit", close, icon = Icons.Outlined.Edit) { editing = dial }
-                    if (at > 0) MenuItem("Move back", close, icon = Icons.AutoMirrored.Outlined.ArrowBack) { shift(at - 1) }
-                    if (at < order.lastIndex) MenuItem("Move forward", close, icon = Icons.AutoMirrored.Outlined.ArrowForward) { shift(at + 1) }
-                    MenuItem("Remove", close, danger = true, icon = Icons.Outlined.Delete) { browser.removeDial(dial) }
+                    MenuItem("Edit", close, icon = GfgIcons.Edit) { editing = dial }
+                    if (at > 0) MenuItem("Move back", close, icon = Icons.AutoMirrored.Rounded.ArrowBack) { shift(at - 1) }
+                    if (at < order.lastIndex) MenuItem("Move forward", close, icon = Icons.AutoMirrored.Rounded.ArrowForward) { shift(at + 1) }
+                    MenuItem("Remove", close, danger = true, icon = GfgIcons.Delete) { browser.removeDial(dial) }
                 }
             }
         }
         item(key = "add") {
-            Tile("Add", Modifier.animateItem().clickable { adding = true }) { Icon(Icons.Outlined.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+            Tile("Add", Modifier.animateItem().clickable { adding = true }) { Icon(Icons.Rounded.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
         }
     }
     if (adding) DialDialog("Add a site", "", "", onClose = { adding = false }) { title, address -> browser.addDial(address, title) }

@@ -115,3 +115,8 @@ def test_a_garbled_message_is_called_a_version_mismatch() -> None:
     with patch.object(companion, "ALLOWED_ORIGINS", (ORIGIN,)):
         assert run(["host.exe", ORIGIN], io.BytesIO(struct.pack("<I", 3) + b"{x}"), out) == 1
     assert replies(out.getvalue()) == [{"ok": False, "message": companion.MISMATCH}]
+
+
+def test_an_impossible_expiry_makes_a_session_cookie() -> None:
+    text = '[{"name": "a", "value": "1", "domain": "site.test", "expirationDate": Infinity}]'
+    assert [cookie.expires for cookie in companion.cookies_from_extension(text)] == [0]

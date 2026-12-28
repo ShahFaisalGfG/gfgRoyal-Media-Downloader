@@ -52,6 +52,7 @@ def command_vectors() -> list[dict]:
         ("channel", "https://www.youtube.com/@Some", {}, {}),
         ("profile", "https://www.tiktok.com/@someone", {}, {}),
         ("generic", "https://vimeo.com/1", {}, {}),
+        ("ordinary page", "https://example.test/harbour", {}, {}),
         ("folder named outright", video, {"max_height": 720}, {"folder": "Mix: 100%/Videos"}),
         ("audio", video, {"kind": "audio", "embed_thumbnail": True, "embed_metadata": True}, {}),
         ("audio flac", youtube_list, {"kind": "audio", "audio_format": "flac", "embed_thumbnail": True, "cover": "original"}, {}),
@@ -334,6 +335,7 @@ def analyze_vectors() -> list[dict]:
                                                                                {"url": "m", "width": 336}]},
                       {"id": "b", "title": "B", "playlist_index": 5, "availability": "private"},
                       {"title": "no id"}, {"id": "c", "url": "https://soundcloud.com/band/world-on-fire-1"}]}, {}),
+        ({"id": "harbour-1", "title": "Harbour walk (1)", "extractor": "html5", "formats": []}, {}),
         ({"_type": "playlist", "title": "Ch", "entries": [{"_type": "url", "id": "UC1", "ie_key": "YoutubeTab"}]}, {}),
         ({"id": "v", "title": "V", "duration": 30, "live_status": "not_live", "uploader": "U", "artist": "A",
           "formats": [{"format_id": "137", "vcodec": "avc1", "acodec": "none", "width": 1920, "height": 1080, "filesize": 3000},
@@ -422,10 +424,10 @@ def page_vectors() -> dict:
             "page": {**page.__dict__, "players": [player.__dict__ for player in page.players],
                      "cookies": [cookie.__dict__ for cookie in page.cookies]},
             "requests": [request.__dict__ for request in requests], "texts": fetch.texts, "sizes": fetch.sizes,
-            "videos": videos, "protected": found.protected, "live": found.live,
+            "videos": videos, "protected": found.protected,
             "clear": found.videos.index(found.clear) if found.clear is not None else -1})
     typed = [{"typed": text, "address": address} for text, address in params(test_sources, "test_what_the_address_bar_opens")]
-    return {"kinds": kinds, "pages": pages, "typed": typed, "script": page_media.PLAYERS_SCRIPT,
+    return {"kinds": kinds, "pages": pages, "typed": typed,
             "startPages": [list(page) for page in speed_dial.START_PAGES],
             "icons": [{"html": html, "page": page, "links": links}
                       for html, page, links in params(test_speed_dial, "test_a_sites_icons_come_best_first")]}

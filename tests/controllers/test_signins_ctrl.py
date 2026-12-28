@@ -8,7 +8,7 @@ import pytest
 from gfgmd.controllers.signins_ctrl import SignInsController
 from gfgmd.core.auth import Cookie, WebSession, format_netscape
 from gfgmd.core.tools import ToolSet
-from gfgmd.services.browser_signin import Browser
+from gfgmd.services.browsers import Browser
 from gfgmd.services.context import AppContext
 from gfgmd.utils.settings import get_default_settings, load_settings, save_settings
 
@@ -89,13 +89,13 @@ def test_the_browsers_sign_in_leaves_another_browsers_alone_while_it_works(signi
     assert controller.web_session(site, vimeo("mine")) is WebSession.NEW
 
 
-def test_a_sign_in_left_to_the_browser_is_remembered_until_it_is_used(signins):
-    controller, _notices = signins
-    site = controller.site("vimeo")
-    controller.keep_apart(site)
-    assert controller.kept_apart(site) and load_settings()["browser"]["sign_ins_kept_apart"] == ["vimeo"]
-    controller.use_web_session(site, vimeo("a"))
-    assert not controller.kept_apart(site)
+def test_the_browsers_youtube_sign_in_is_used_without_a_check(signins):
+    """Its pages show that it works; the check (Watch later) is for a session another browser hands over."""
+    controller, notices = signins
+    controller._program_runner = None
+    site = controller.site("youtube")
+    assert controller.use_web_session(site, [Cookie(".youtube.com", "/", "SAPISID", "a", expires=FUTURE)], quiet=True)
+    assert notices == [] and controller.followed_sites() == [site]
 
 
 def test_an_unusable_site_address_gets_an_example(signins):

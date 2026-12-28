@@ -7,7 +7,7 @@
     and runs its --self-test. No installer is produced: the exe runs without installation and keeps
     its settings, library, and download tools in a "gfgRoyal Media Downloader data" folder beside itself.
 .NOTES
-    Requirements: PowerShell 7.2+ and the venv from requirements.txt.
+    Requirements: PowerShell 7.2+, the venv from requirements.txt, and Node.js 22.
 #>
 
 Set-StrictMode -Version Latest
@@ -22,7 +22,9 @@ Enable-Venv
 Assert-BuildTools
 $Meta = Get-AppMeta
 
-$PortableExe = New-AppBundle -Name "$($Meta.FileName)_$($Meta.Version)_portable" -Mode onefile -DistPath "build"
+New-Extension
+$HostExe = New-HostExe -BundleDir "build\host"
+$PortableExe = New-AppBundle -Name "$($Meta.FileName)_$($Meta.Version)_portable" -Mode onefile -DistPath "build" -HostExe $HostExe
 
 Write-Host ""
 Write-Host "Build complete in $(Format-Elapsed ((Get-Date) - $BuildStart))." -ForegroundColor Green

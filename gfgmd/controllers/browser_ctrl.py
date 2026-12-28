@@ -11,18 +11,19 @@ import ctypes
 import itertools
 import re
 import sys
+import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import Property, QEvent, QObject, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QColor, QGuiApplication, QWindow
+from PySide6.QtGui import QColor, QGuiApplication, QRegion, QWindow
 
 from gfgmd.controllers.analyze_ctrl import AnalyzeController
 from gfgmd.controllers.blockers_ctrl import BlockersController
-from gfgmd.controllers.browser_tab import BrowserTab, host_of, same_site
+from gfgmd.controllers.browser_tab import BrowserTab, host_of, same_site, whole_page
 from gfgmd.controllers.signins_ctrl import SignInsController
 from gfgmd.core.auth import Cookie, WebSession, belongs_to, for_site, shows_account
 from gfgmd.core.page_media import Cookie as PageCookie
@@ -30,31 +31,40 @@ from gfgmd.core.page_media import Fetcher, PageVideo
 from gfgmd.core.secure_dns import DnsError, DnsServer, chosen_server, measure_server
 from gfgmd.core.sites import Site, resolve_site, site_by_key
 from gfgmd.core.sources import browse_address, search_page, shown_address
-from gfgmd.core.tabs import TabGroup
+from gfgmd.core.tabs import SET_COLORS, TabGroup, TabSet, next_color
 from gfgmd.models.list_model import DictListModel
-from gfgmd.services.blocker_setup import BlockerSetup, Outcome
-from gfgmd.services.browser_profiles import drop, wait_for_exit
+from gfgmd.services.blocker_setup import BlockerSetup, Outcome, has_blockers
+from gfgmd.services.browser_profiles import drop
 from gfgmd.services.context import AppContext
 from gfgmd.services.spare_profile import MakeBrowser, MakeSetup, SpareProfile
 from gfgmd.services.tasks import TaskRunner
 from gfgmd.services.webview2 import Browser, WebView, WebViewError, WebViewEvents, runtime_version
+from gfgmd.system import wait_for_exit
 from gfgmd.utils.format import format_duration, format_size
 from gfgmd.utils.logging import write_log
 from gfgmd.utils.settings import load_settings
 
 RUNTIME_PAGE = "https://developer.microsoft.com/microsoft-edge/webview2/#download"
 VIDEO_ROLES = ("place", "quality", "detail", "playing")
-TAB_ROLES = ("key", "name", "address", "loading", "sounding")
+# A group's heading is a row before its first tab, under the group's key made negative.
+TAB_ROLES = ("key", "name", "address", "loading", "sounding", "set", "color", "folded", "size")
 SUGGESTIONS = 6
 
 # The pages kept open at once, and the closed tabs that can be opened again.
 MAX_AWAKE = 8
 MAX_CLOSED = 10
 _TIDY_MS = 700
+_NOT_CLEARED = "The browsing data couldn't be cleared. Try again."
 _SAVE_MS = 500
 _QUIT_WAIT_S = 4.0
-# A browser's first page waits this long for the blockers, and then opens without them.
+# A browser's first page waits this long for the blockers, and then opens without them. A profile that never
+# had them needs the longer time, on a slow PC most of it.
 _BLOCKING_WAIT_MS = 6000
+_FIRST_BLOCKING_WAIT_MS = 60_000
+# Blockers that couldn't be set up are tried again after these times.
+_BLOCKING_TRIES_MS = (5000, 20_000, 60_000)
+# A page that opened without them loads again once they work, unless it has been in use for this long.
+_FRESH_S = 60.0
 # The next Incognito's profile is prepared this long after a browser's blockers are set up.
 _SPARE_MS = 8000
 
@@ -71,14 +81,22 @@ _VK_SHIFT, _VK_CONTROL, _VK_ALT, _VK_MIDDLE = 0x10, 0x11, 0x12, 0x04
 # The app's own keys, which a page with the keyboard would keep: (Ctrl, Shift, key) and what is done.
 _KEYS = {(True, False, ord("1") + number): f"page{number + 1}" for number in range(6)} | {
     (True, False, ord("L")): "address", (False, False, 0x75): "address", (True, False, ord("K")): "link",
+    (True, False, ord("H")): "history",
     (True, False, 0xBC): "preferences", (True, False, ord("Q")): "quit", (False, False, 0x70): "about",
     (True, True, ord("P")): "pause", (True, True, ord("O")): "options",
     (True, False, ord("T")): "newTab", (True, True, ord("T")): "reopenTab", (True, False, ord("W")): "closeTab",
     (True, False, 0x73): "closeTab", (True, False, 0x09): "nextTab", (True, True, 0x09): "previousTab",
 }
 
-# YouTube ends a sign-in that is used in two places, so its downloads keep one of their own.
-_APART = "youtube"
+_VK_HOME = 0x24  # with Alt; the page itself handles Alt+Left and Alt+Right
+
+# Google's page for a browser it won't let anyone sign in with.
+_REFUSED_PAGE = "/signin/rejected"
+# How often the downloads' sign-ins follow the open pages: YouTube renews its cookies every few minutes, and ends a
+# session whose old ones are used.
+_FOLLOW_MS = 60_000
+# A site whose downloads were turned away has its session read again at most this often.
+_RENEW_SECONDS = 600
 
 
 class _Network(NamedTuple):
@@ -99,16 +117,24 @@ class _Running:
     setup: BlockerSetup | None = None  # None in WebView2's InPrivate mode, which has no extensions
     blocks: bool | None = None  # whether the blockers do what is wanted; None until that is known
     held: list[Callable[[], None]] | None = field(default_factory=list)  # first pages that wait; None once they don't
+    first: bool = False  # the profile never had the blockers, so setting them up takes long
+    bare_since: float = 0.0  # when its pages began to open without the blockers; 0 when they didn't
+    tries: int = 0  # how often what failed was tried again
+    retrying: bool = False  # and is about to be once more
     again: BrowserTab | None = None  # the tab to load again once its site is blocked, or no longer
 
 
 @dataclass(frozen=True)
 class _Closed:
-    """A Normal tab that was closed, and where it was."""
+    """A Normal tab that was closed, where it was, and the group it was in."""
 
     place: int
     address: str
     title: str
+    set: TabSet | None
+
+
+_NO_SET = TabSet(0)
 
 
 class _FullWindow(QWindow):
@@ -136,9 +162,13 @@ class BrowserController(QObject):
     optionsRequested = Signal()
     # Tab left the page, or a key asks for the address bar.
     addressRequested = Signal()
+    # Ctrl+H, wherever the keyboard is: show the history, or close it.
+    historyRequested = Signal()
     keyPressed = Signal(str)
     # The site a tab was opened to sign in to is signed in, and the tab has closed.
     signInFinished = Signal()
+    # The site (its key) lets nobody sign in here: another browser's window has to do.
+    signInRefused = Signal(str)
 
     def __init__(self, context: AppContext, analyze: AnalyzeController, sign_ins: SignInsController,
                  blockers: BlockersController, parent: QObject | None = None, make_browser: MakeBrowser = Browser,
@@ -159,6 +189,7 @@ class BrowserController(QObject):
         self._sparing = self._timer(_SPARE_MS, self._keep_spare)
         self._keys = itertools.count(1)
         self._groups: dict[bool, TabGroup[BrowserTab]] = {False: TabGroup(), True: TabGroup()}
+        self._sets: dict[int, TabSet] = {}
         self._private = False
         self._closed: list[_Closed] = []
         self._running: dict[bool, _Running] = {}
@@ -171,18 +202,27 @@ class BrowserController(QObject):
         self._choices = DictListModel(VIDEO_ROLES, "place", self)
         self._listed: list[PageVideo] = []
         self._host: QWindow | None = None
+        self._cover = 0
         self._full: _FullWindow | None = None
         self._full_tab: BrowserTab | None = None
         self._root: QWindow | None = None
         self.backdrop = QColor("white")
         self.dark = False
         self._tidying = self._timer(_TIDY_MS, self._tidy)
+        self._renewed: dict[str, float] = {}  # when each site's session was last read again
+        self._following = QTimer(self)
+        self._following.setInterval(_FOLLOW_MS)
+        self._following.timeout.connect(self._follow_sessions)
+        self._following.start()
         self._saving = self._timer(_SAVE_MS, self._save)
         for folder in self._profiles.leftovers():
             self.runner.start(drop, folder)
         self._saved = context.store.open_tabs()
         for row in self._saved:
             tab = self._new_tab(False, row["address"], row["title"])
+            if row["set_key"]:
+                tab.set = row["set_key"]
+                self._sets[tab.set] = TabSet(tab.set, row["set_name"], row["set_color"], bool(row["set_folded"]))
             self._groups[False].add(tab)
             if row["front"]:
                 self._groups[False].show(tab)
@@ -214,6 +254,24 @@ class BrowserController(QObject):
                           self._host.screenChanged):
                 moved.connect(self._place)
         return self._host
+
+    def _get_cover(self) -> int:
+        return self._cover
+
+    def _set_cover(self, width: int) -> None:
+        if width != self._cover:
+            self._cover = width
+            self._cut_page()
+
+    # How much of the page's right side the app draws over.
+    pageCover = Property(int, _get_cover, _set_cover)
+
+    def _cut_page(self) -> None:
+        """Cut what the app draws over out of the page's window, which would hide it; the page keeps its size."""
+        host = self._page_window()
+        shown = QRegion(0, 0, max(host.width() - self._cover, 1), host.height()) if self._cover else QRegion()
+        if host.mask() != shown:
+            host.setMask(shown)
 
     @Property(bool, notify=changed)
     def private(self) -> bool:
@@ -249,7 +307,7 @@ class BrowserController(QObject):
 
     @Property(bool, notify=changed)
     def canGoBack(self) -> bool:
-        return not self._front.blank
+        return not self._front.blank or self._front.can_back
 
     @Property(bool, notify=changed)
     def canGoForward(self) -> bool:
@@ -296,7 +354,7 @@ class BrowserController(QObject):
 
     @Property(str, notify=messageChanged)
     def messageAction(self) -> str:
-        """The button the message offers: "reload", "open", "use_sign_in", "signed_in", or ""."""
+        """The button the message offers: "reload", "open", "signed_in", or ""."""
         return self._front.action
 
     @Property(QObject, constant=True)
@@ -377,6 +435,11 @@ class BrowserController(QObject):
         self._front.forward()
 
     @Slot()
+    def home(self) -> None:
+        """Show the speed dial in the tab in front; Back returns to the page."""
+        self._front.home()
+
+    @Slot()
     def reload(self) -> None:
         """Load the page again, or stop loading it."""
         if not self._front.blank:
@@ -397,6 +460,8 @@ class BrowserController(QObject):
         self._leave_fullscreen_window()
         self._private = tab.private
         self._group.show(tab)
+        if self._is_folded(tab):
+            self._sets[tab.set] = replace(self._sets[tab.set], folded=False)
         tab.show()
         self._show_front()
 
@@ -411,7 +476,19 @@ class BrowserController(QObject):
         self._tidying.start()
 
     def _list_tabs(self) -> None:
-        self._tabs.sync([_tab_row(tab) for tab in self._group.tabs])
+        self._group.gather(lambda tab: tab.set)
+        used = {tab.set for tab in self._every_tab}
+        self._sets = {key: known for key, known in self._sets.items() if key in used}
+        rows: list[dict[str, Any]] = []
+        for tab in self._group.tabs:
+            known = self._sets.get(tab.set)
+            if known is not None and (not rows or rows[-1]["set"] != tab.set):
+                rows.append({"key": -known.key, "name": known.name, "address": "", "loading": False, "sounding": False,
+                             "set": known.key, "color": known.color, "folded": known.folded,
+                             "size": len(self._tabs_in(known.key))})
+            rows.append({**_tab_row(tab), "set": tab.set, "color": known.color if known else 0,
+                         "folded": self._is_folded(tab), "size": 0})
+        self._tabs.sync(rows)
         self.tabsChanged.emit()
         self._saving.start()
 
@@ -437,8 +514,8 @@ class BrowserController(QObject):
 
     @Slot(int)
     def stepTab(self, step: int) -> None:
-        """Put the next tab in front (1), or the one before (-1), around the ends."""
-        tabs = self._group.tabs
+        """Put the next tab in front (1), or the one before (-1), around the ends and past the folded groups."""
+        tabs = [tab for tab in self._group.tabs if not self._is_folded(tab)]
         self.showTab(tabs[(tabs.index(self._front) + step) % len(tabs)].key)
 
     def _tab(self, key: int) -> BrowserTab | None:
@@ -454,7 +531,8 @@ class BrowserController(QObject):
             self._leave_fullscreen_window()
         front = self._front
         if not tab.private and not tab.blank and tab.sign_in is None:
-            self._closed = [*self._closed, _Closed(self._group.tabs.index(tab), tab.address, tab.title)][-MAX_CLOSED:]
+            self._closed = [*self._closed, _Closed(
+                self._group.tabs.index(tab), tab.address, tab.title, self._sets.get(tab.set))][-MAX_CLOSED:]
         self._group.remove(tab, tab.opener)
         if not self._group.tabs:
             self._private = False
@@ -474,8 +552,142 @@ class BrowserController(QObject):
             if tab.key != key:
                 self.closeTab(tab.key)
 
+    # ── Groups of tabs ────────────────────────────────────────────────────
+
+    @Property(list, notify=tabsChanged)
+    def tabSets(self) -> list[dict[str, Any]]:
+        """The groups of the mode in front, in their order: key, name, color, and how many tabs."""
+        keys = dict.fromkeys(tab.set for tab in self._group.tabs if tab.set in self._sets)
+        return [{"key": key, "name": self._sets[key].name, "color": self._sets[key].color,
+                 "tabs": len(self._tabs_in(key))} for key in keys]
+
+    @Property(int, notify=tabsChanged)
+    def tabsShown(self) -> int:
+        """How many tabs the strip shows, without those of folded groups."""
+        return sum(not self._is_folded(tab) for tab in self._group.tabs)
+
+    def _tabs_in(self, key: int) -> list[BrowserTab]:
+        return [tab for tab in self._group.tabs if tab.set == key]
+
+    def _is_folded(self, tab: BrowserTab) -> bool:
+        return tab.set in self._sets and self._sets[tab.set].folded
+
+    def _new_set(self) -> int:
+        """A group without tabs yet, in a color of its own."""
+        key = max((*self._sets, *(closed.set.key for closed in self._closed if closed.set)), default=0) + 1
+        self._sets[key] = TabSet(key, color=next_color(self._sets.values()))
+        return key
+
+    def _outside(self, key: int) -> BrowserTab | None:
+        """The tab nearest to a group that isn't in it nor folded away, the ones after it first."""
+        tabs = self._group.tabs
+        end = tabs.index(self._tabs_in(key)[-1])
+        return next((tab for tab in (*tabs[end:], *reversed(tabs[:end])) if tab.set != key and not self._is_folded(tab)), None)
+
+    @Slot("QVariantList", bool)
+    def openPages(self, pages: list[dict[str, str]], together: bool) -> None:
+        """Open pages (each with its address and title) in tabs of their own, `together` as a new group. The first
+        comes to the front, in the place of an empty tab."""
+        if not pages:
+            return
+        front = self._front
+        key = self._new_set() if together else front.set if front.blank else 0
+        tabs = [self._new_tab(self._private, page["address"], page["title"]) for page in pages]
+        beside = front
+        for tab in tabs:
+            tab.set = key
+            self._group.add(tab, beside=beside)
+            beside = tab
+        self._bring_up(tabs[0])
+        if front.blank:
+            self._group.remove(front)
+            self._list_tabs()
+            self._end_tab(front)
+
+    @Slot(int, int)
+    def putInSet(self, tab_key: int, key: int) -> None:
+        """Move a tab to the end of a group, or with 0, make a group of it."""
+        tab = self._tab(tab_key)
+        if tab is None or key and key not in self._sets or tab.set == key != 0:
+            return
+        if key:
+            self._group.move([tab], self._tabs_in(key)[-1])
+        else:
+            self._step_out(tab)
+        tab.set = key or self._new_set()
+        self._list_tabs()
+
+    @Slot(int)
+    def takeOut(self, tab_key: int) -> None:
+        """Take a tab out of its group."""
+        tab = self._tab(tab_key)
+        if tab is not None and tab.set:
+            self._step_out(tab)
+            self._list_tabs()
+
+    def _step_out(self, tab: BrowserTab) -> None:
+        """Out of its group, to right after it."""
+        others = [other for other in self._tabs_in(tab.set) if other is not tab] if tab.set else []
+        if others:
+            self._group.move([tab], others[-1])
+        tab.set = 0
+
+    @Slot(int, str)
+    def nameSet(self, key: int, name: str) -> None:
+        self._change_set(key, name=name.strip())
+
+    @Slot(int, int)
+    def colorSet(self, key: int, color: int) -> None:
+        if 0 <= color < SET_COLORS:
+            self._change_set(key, color=color)
+
+    def _change_set(self, key: int, **values: Any) -> None:
+        if key in self._sets:
+            self._sets[key] = replace(self._sets[key], **values)
+            self._list_tabs()
+
+    @Slot(int)
+    def foldSet(self, key: int) -> None:
+        """Fold a group's tabs away, or show them again. The one in front makes way for a tab outside."""
+        if key not in self._sets:
+            return
+        folded = not self._sets[key].folded
+        if folded and self._front.set == key:
+            self._bring_up(self._outside(key) or self._add_tab(self._private))
+        self._change_set(key, folded=folded)
+
+    @Slot(int)
+    def newTabIn(self, key: int) -> None:
+        """A new tab at the end of a group."""
+        tabs = self._tabs_in(key)
+        if key in self._sets and tabs:
+            self._bring_up(self._add_tab(self._private, opener=tabs[-1]))
+            self.addressRequested.emit()
+
+    @Slot(int)
+    def ungroup(self, key: int) -> None:
+        """Let go of a group; its tabs stay."""
+        for tab in self._tabs_in(key):
+            tab.set = 0
+        self._list_tabs()
+
+    @Slot(int)
+    def closeSet(self, key: int) -> None:
+        """Close a group's tabs."""
+        tabs = self._tabs_in(key)
+        if key not in self._sets or not tabs:
+            return
+        outside = self._outside(key)
+        if self._front in tabs and outside is not None:
+            self._bring_up(outside)
+        # The one in front last, so that none of the others comes to the front and opens.
+        for tab in sorted(tabs, key=lambda tab: tab is self._front):
+            self.closeTab(tab.key)
+
     def _end_tab(self, tab: BrowserTab) -> None:
-        """A tab has left its mode: end its page, and Incognito with the last one."""
+        """A tab has left its mode: end its page and what it asked for, and Incognito with the last one."""
+        if self._analyze.owner is tab:
+            self._analyze.clear()
         tab.sleep()
         tab.deleteLater()
         if tab.private and not self._groups[True].tabs:
@@ -511,7 +723,21 @@ class BrowserController(QObject):
             return "allowed"
         if running is None or running.blocks:
             return "on"
-        return "failed" if running.blocks is False and not self._blockers.busy else "waiting"
+        over = running.blocks is False and not self._blockers.busy and not running.retrying
+        return "failed" if over else "waiting"
+
+    @Property(bool, notify=changed)
+    def preparing(self) -> bool:
+        """True while the page in front waits for the blockers' first start, which takes long enough to say so."""
+        running = self._running.get(self._private)
+        return self._front.held and running is not None and running.first and bool(running.held)
+
+    @Slot()
+    def openUnblocked(self) -> None:
+        """Don't wait for the blockers any longer."""
+        running = self._running.get(self._private)
+        if running is not None:
+            self._let_go(running)
 
     @Slot(bool)
     def allowSite(self, allowed: bool) -> None:
@@ -538,6 +764,7 @@ class BrowserController(QObject):
         for private, running in self._running.items():
             if running.setup is not None:
                 running.blocks = running.blocks or None  # what failed is tried again
+                running.tries = 0
                 running.setup.apply(self._blockers.wanted(private))
         self.changed.emit()
 
@@ -546,16 +773,52 @@ class BrowserController(QObject):
         if self._running.get(running.private) is not running:
             return
         running.blocks = outcome.working
-        if outcome.working or self._blockers.ready:  # else its first pages wait for the download
-            self._let_go(running)
         if outcome.working:
+            running.first = False
+            self._let_go(running)
+            self._protect(running)
             self._sparing.start()
+        elif self._blockers.ready and not outcome.refused:  # else it goes on with the download, or the last version
+            self._retry_blocking(running)
         again, running.again = running.again, None
         if again is not None and again.view is not None and again.ready:
             again.view.reload()
         self.changed.emit()
+        self._tidying.start()  # a browser started only for this ends
         if outcome.refused:
             self._blockers.refused(outcome.refused)
+            if running.blocks is False:  # there is no version before to go back to
+                self._let_go(running)
+
+    def _retry_blocking(self, running: _Running) -> None:
+        """Set up what failed once more, after a while that grows; the first pages stop waiting after the last try."""
+        if running.tries >= len(_BLOCKING_TRIES_MS):
+            self._let_go(running)
+            return
+
+        def again() -> None:
+            running.retrying = False
+            if self._running.get(running.private) is running and running.blocks is False and running.setup is not None:
+                running.blocks = None
+                running.setup.apply(self._blockers.wanted(running.private))
+
+        running.retrying = True
+        QTimer.singleShot(_BLOCKING_TRIES_MS[running.tries], self, again)
+        running.tries += 1
+
+    def _protect(self, running: _Running) -> None:
+        """The blockers work: load the pages again that opened without them, or offer to once they are in use."""
+        since, running.bare_since = running.bare_since, 0.0
+        if not since or not self._blockers.on:
+            return
+        fresh = time.monotonic() - since < _FRESH_S
+        for tab in self._groups[running.private].tabs:
+            if tab.view is None or not tab.ready or tab is running.again:
+                continue
+            if fresh:
+                tab.view.reload()
+            else:
+                tab.say("Ad blocking is ready. Reload the page to use it.", "reload")
 
     def _keep_spare(self) -> None:
         running = next(iter(self._running.values()), None)
@@ -566,21 +829,28 @@ class BrowserController(QObject):
         running = self._running.get(tab.private)
         if running is None or running.held is None:
             run()
-        else:
-            running.held.append(run)
+            return
+        running.held.append(run)
+        QTimer.singleShot(_FIRST_BLOCKING_WAIT_MS if running.first else _BLOCKING_WAIT_MS, self,
+                          lambda: self._let_go(running))
 
     def _let_go(self, running: _Running) -> None:
         """The first pages open."""
         held, running.held = running.held, None
-        for run in held or ():
+        if held is None:
+            return
+        if running.setup is not None and not running.blocks:
+            running.bare_since = time.monotonic()
+        for run in held:
             run()
+        self.changed.emit()
 
     # ── Signing in ────────────────────────────────────────────────────────
 
-    @Slot(str, result=bool)
-    def canSignIn(self, site_key: str) -> bool:
+    @Slot(result=bool)
+    def canSignIn(self) -> bool:
         """True when signing in to a site for its downloads can happen here."""
-        return site_key != _APART and bool(runtime_version())
+        return bool(runtime_version())
 
     @Slot(str)
     def signIn(self, site_key: str) -> None:
@@ -594,6 +864,11 @@ class BrowserController(QObject):
         self._bring_up(tab)
 
     def settled(self, tab: BrowserTab) -> None:
+        if tab.sign_in is not None and _REFUSED_PAGE in tab.address:
+            refused = tab.sign_in.key
+            self.closeTab(tab.key)
+            self.signInRefused.emit(refused)
+            return
         site = self._site_of(tab)
         if site is None:
             return
@@ -604,16 +879,16 @@ class BrowserController(QObject):
         self._read_session(tab, site, lambda web: self._compare(tab, site, web))
 
     def _compare(self, tab: BrowserTab, site: Site, web: list[Cookie]) -> None:
-        """A page's site has been asked for its session: use it, or ask whether to, where that is new."""
+        """A page's site has been asked for its session: its downloads use it too."""
         session = self._sign_ins.web_session(site, web)
-        if session is WebSession.SAME:
+        if session is WebSession.SAME and tab.sign_in is not None and site not in self._sign_ins.followed_sites():
+            self._use_session(tab, site, web)  # in place of another browser's session
+        elif session is WebSession.SAME:
             self._sign_ins.follow_web_session(site, web)
             if tab.sign_in is not None:
                 tab.say("Sign in again, or with another account.")
-        elif session is WebSession.CHANGED or (session is WebSession.NEW and tab.sign_in is not None):
+        elif session is not WebSession.NONE:
             self._use_session(tab, site, web)
-        elif session is WebSession.NEW and not self._sign_ins.kept_apart(site):
-            tab.say(f"Use this {site.label} sign-in for downloads too?", "use_sign_in")
 
     def use_sign_in(self, tab: BrowserTab) -> None:
         site = self._site_of(tab)
@@ -621,7 +896,7 @@ class BrowserController(QObject):
             self._read_session(tab, site, lambda web: self._use_session(tab, site, web))
 
     def _use_session(self, tab: BrowserTab, site: Site, web: list[Cookie]) -> None:
-        if not self._sign_ins.use_web_session(site, web):
+        if not self._sign_ins.use_web_session(site, web, quiet=tab.sign_in is None):
             self.notice.emit(f"Not signed in to {site.label} yet.")
         elif tab.sign_in is not None:
             front = tab is self._front
@@ -638,7 +913,47 @@ class BrowserController(QObject):
         if tab.sign_in is not None:
             return tab.sign_in if site.key == tab.sign_in.key else None
         known = site_by_key(site.key) is not None
-        return site if known and site.signs_in and site.key != _APART else None
+        return site if known and site.signs_in else None
+
+    def _awake(self) -> WebView | None:
+        """An open page of Normal's; None while all its tabs sleep."""
+        return next((tab.view for tab in self._groups[False].tabs if tab.view is not None and tab.ready), None)
+
+    def _follow_sessions(self) -> None:
+        """Pages renew their site's cookies while they are open: hand them on to the downloads' sign-ins."""
+        view, sites = self._awake(), self._sign_ins.followed_sites()
+        if view is None or not sites:
+            return
+
+        def told(cookies: list[PageCookie]) -> None:
+            for site in sites:
+                self._hand_on(site, cookies)
+
+        view.cookies("", told)
+
+    def _hand_on(self, site: Site, cookies: list[PageCookie]) -> None:
+        web = for_site(map(_kept_cookie, cookies), site)
+        session = self._sign_ins.web_session(site, web)
+        if session is WebSession.SAME:
+            self._sign_ins.follow_web_session(site, web)
+        elif session is not WebSession.NONE:
+            self._sign_ins.use_web_session(site, web, quiet=True)
+
+    @Slot(str)
+    def renewSession(self, site_key: str) -> None:
+        """A download was turned away for want of a sign-in: it goes on by itself where the Browser has one it
+        didn't use yet, or a newer one."""
+        site, view, now = self._sign_ins.site(site_key), self._awake(), time.monotonic()
+        if view is None or not shows_account(site) or now - self._renewed.get(site_key, -_RENEW_SECONDS) < _RENEW_SECONDS:
+            return
+        self._renewed[site_key] = now
+
+        def told(cookies: list[PageCookie]) -> None:
+            web = for_site(map(_kept_cookie, cookies), site)
+            if self._sign_ins.is_newer(site, web):
+                self._sign_ins.use_web_session(site, web, quiet=True)
+
+        view.cookies("", told)
 
     def _read_session(self, tab: BrowserTab, site: Site, then: Callable[[list[Cookie]], None]) -> None:
         """then(the site's cookies in Normal), while the tab still shows the page."""
@@ -660,7 +975,7 @@ class BrowserController(QObject):
         def meant(cookie: PageCookie) -> bool:
             return belongs_to(_kept_cookie(cookie), domains)
 
-        awake = next((tab.view for tab in self._groups[False].tabs if tab.view is not None and tab.ready), None)
+        awake = self._awake()
         if awake is not None:
             awake.forget_cookies(meant, lambda: None)
             return
@@ -692,6 +1007,9 @@ class BrowserController(QObject):
         last = self._closed.pop()
         normal = self._groups[False]
         tab = self._new_tab(False, last.address, last.title)
+        if last.set is not None:
+            tab.set = last.set.key
+            self._sets.setdefault(tab.set, last.set)
         if last.place:
             normal.add(tab, beside=normal.tabs[min(last.place, len(normal.tabs)) - 1])
         else:
@@ -719,7 +1037,18 @@ class BrowserController(QObject):
     def wake(self) -> None:
         """The Browser page is on the screen: the page in front opens if it sleeps."""
         self._front.show()
+        self._prepare_blocking()
         self._tidying.start()
+
+    def _prepare_blocking(self) -> None:
+        """Set the blockers up in a profile that never had them before a page needs them, while the speed dial shows."""
+        if (not self._blockers.on or self._running or any(not old.private for old in self._closing)
+                or not runtime_version() or has_blockers(self._profiles.normal)):
+            return
+        try:
+            self._start_browser(False, _browser_network())
+        except WebViewError as error:  # the first page tells
+            write_log(f"The Browser couldn't be started for the ad blockers: {error}", "critical")
 
     def _tidy(self) -> None:
         """Put the pages out of sight the longest to sleep, but for those that play."""
@@ -729,27 +1058,48 @@ class BrowserController(QObject):
             if not tab.sounding:
                 tab.sleep()
         for private in list(self._running):
-            if not any(tab.view is not None for tab in self._groups[private].tabs):
+            if not self._sets_up(private) and not any(tab.view is not None for tab in self._groups[private].tabs):
                 self._end_browser(private)
+
+    def _sets_up(self, private: bool) -> bool:
+        """Whether Normal's browser is getting the blockers for the first time."""
+        running = self._running[private]
+        return not private and running.first and (running.blocks is None or running.retrying or self._blockers.busy)
 
     def _save(self) -> None:
         """Keep Normal's tabs for the next start."""
         normal = self._groups[False]
-        now = [{"address": tab.address, "title": tab.title, "front": int(tab is normal.front)}
-               for tab in normal.tabs if tab.address]
+        now = []
+        for tab in normal.tabs:
+            if tab.address:
+                known = self._sets.get(tab.set, _NO_SET)
+                now.append({"address": tab.address, "title": tab.title, "front": int(tab is normal.front),
+                            "set_key": known.key, "set_name": known.name, "set_color": known.color,
+                            "set_folded": int(known.folded)})
         if now != self._saved:
-            self._context.store.save_tabs((row["address"], row["title"], bool(row["front"])) for row in now)
+            self._context.store.save_tabs(now)
             self._saved = now
+
+    def forget_closed(self) -> None:
+        """Forget the closed tabs that could be opened again, as they tell what was visited."""
+        self._closed.clear()
+        self.tabsChanged.emit()
 
     @Slot()
     def clearData(self) -> None:
         """Forget Normal's history, sign-ins, and site data. Its tabs stay, and load anew."""
         self._context.store.clear_visits()
-        self._closed.clear()
-        self.tabsChanged.emit()
+        self.forget_closed()
+        for tab in self._groups[False].tabs:
+            if tab.blank:
+                tab.forget()
+        self.changed.emit()
         awake = [tab.view for tab in self._groups[False].tabs if tab.view is not None and tab.ready]
         if awake:
-            def cleared() -> None:
+            def cleared(gone: bool) -> None:
+                if not gone:
+                    self.notice.emit(_NOT_CLEARED)
+                    return
                 running = self._running.get(False)
                 if running is not None and running.setup is not None:
                     running.setup.forget_settings()
@@ -761,8 +1111,7 @@ class BrowserController(QObject):
             awake[0].clear_data(cleared)
             return
         self.runner.start(drop, self._profiles.normal,
-                          on_done=lambda gone: self.notice.emit("Browsing data cleared." if gone else
-                                                                "The browsing data couldn't be cleared. Try again."))
+                          on_done=lambda gone: self.notice.emit("Browsing data cleared." if gone else _NOT_CLEARED))
 
     # ── The browsers ──────────────────────────────────────────────────────
 
@@ -796,9 +1145,9 @@ class BrowserController(QObject):
         if blocks:
             running.setup = self._make_setup(running.browser, int(self._page_window().winId()), running.profile,
                                              lambda outcome: self._blocked(running, outcome), self)
+            running.first = self._blockers.on and not has_blockers(running.profile)
             running.setup.apply(self._blockers.wanted(private))
             self._blockers.needed()
-            QTimer.singleShot(_BLOCKING_WAIT_MS, self, lambda: self._let_go(running))
         else:
             self._let_go(running)
         return running
@@ -926,16 +1275,25 @@ class BrowserController(QObject):
     def left_page(self) -> None:
         self.addressRequested.emit()
 
-    def offer_video(self, tab: BrowserTab, video: PageVideo) -> None:
-        self._analyze.show_page_video(video.info, tab.address, tab.private)
-        self.optionsRequested.emit()
+    def offer_video(self, tab: BrowserTab, video: PageVideo, page: str) -> None:
+        self._analyze.show_page_video(video.info, page, tab.private, tab)
+        self._show_options()
 
     def offer_link(self, tab: BrowserTab, address: str) -> None:
         if tab.private:
-            self._analyze.read_private(address)
+            self._analyze.read_private(address, tab)
         else:
-            self._analyze.analyze(address)
+            self._analyze.analyze(address, owner=tab)
+        self._show_options()
+
+    def _show_options(self) -> None:
+        self.foundChanged.emit()
         self.optionsRequested.emit()
+
+    def page_left(self, tab: BrowserTab) -> None:
+        """Why the last page's link couldn't be read says nothing about the next one."""
+        if self._analyze.owner is tab and self._analyze.error:
+            self._analyze.clear()
 
     def visited(self, address: str, title: str, again: bool) -> None:
         store = self._context.store
@@ -947,7 +1305,7 @@ class BrowserController(QObject):
             return False
         control, shift, alt = (ctypes.windll.user32.GetKeyState(held) & 0x8000 != 0
                                for held in (_VK_CONTROL, _VK_SHIFT, _VK_ALT))
-        name = "" if alt else _KEYS.get((control, shift, key), "")
+        name = _KEYS.get((control, shift, key), "") if not alt else "home" if key == _VK_HOME else ""
         if name:
             # Not within the browser's event: what the key does can close this very page.
             QTimer.singleShot(0, self, lambda: self.press(name))
@@ -957,7 +1315,7 @@ class BrowserController(QObject):
     def press(self, name: str) -> None:
         """Do what one of the app's keys does (_KEYS); the page then in front gets the keyboard."""
         tabs: dict[str, Callable[[], None]] = {
-            "reopenTab": self.reopenTab, "closeTab": lambda: self.closeTab(self._front.key),
+            "home": self.home, "reopenTab": self.reopenTab, "closeTab": lambda: self.closeTab(self._front.key),
             "nextTab": lambda: self.stepTab(1), "previousTab": lambda: self.stepTab(-1)}
         if name in tabs:
             tabs[name]()
@@ -966,6 +1324,8 @@ class BrowserController(QObject):
             self.newTab()
         elif name == "address":
             self.addressRequested.emit()
+        elif name == "history":
+            self.historyRequested.emit()
         else:
             self.keyPressed.emit(name)
 
@@ -1050,6 +1410,7 @@ class BrowserController(QObject):
 
     def _place(self, *_moved: Any) -> None:
         """Fill the page's window with the tab in front, in Windows' own pixels."""
+        self._cut_page()
         for tab in self._every_tab:
             if tab.view is None or not tab.ready:
                 continue
@@ -1102,6 +1463,16 @@ class BrowserController(QObject):
 
     # ── The page in front ─────────────────────────────────────────────────
 
+    @Property(bool, notify=foundChanged)
+    def optionsHere(self) -> bool:
+        """True when the tab in front asked for what Download options show, or for the link that couldn't be read."""
+        return self._analyze.owner is self._front
+
+    @Property(str, notify=changed)
+    def pageHolds(self) -> str:
+        """What Download takes from the page as a whole, such as "playlist"; "" where its videos have their buttons."""
+        return whole_page(self._front.address, self._front.sounding)
+
     @Slot()
     def findVideos(self) -> None:
         """Download: offer the video that plays, a choice of the page's videos, or what its link holds."""
@@ -1134,12 +1505,8 @@ class BrowserController(QObject):
 
     @Slot()
     def dismiss(self) -> None:
-        """Close the message; to a question, that is a no."""
-        tab = self._front
-        site = self._site_of(tab) if tab.action == "use_sign_in" else None
-        if site is not None:
-            self._sign_ins.keep_apart(site)
-        tab.dismiss()
+        """Close the message."""
+        self._front.dismiss()
 
     @Slot()
     def act(self) -> None:
@@ -1157,6 +1524,7 @@ class BrowserController(QObject):
         """Quit: end the pages, and delete an Incognito profile as soon as its browser lets go of it."""
         self._waiting = False
         self._tidying.stop()
+        self._following.stop()
         self._sparing.stop()
         self._saving.stop()
         self._save()

@@ -2,7 +2,7 @@
   "name": "gfgroyal-media-downloader-companion",
   "description": "Send videos, playlists, and channels to gfgRoyal Media Downloader, and sign sites in to the app.",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT",
   "author": "Shah Faisal",
   "repository": {

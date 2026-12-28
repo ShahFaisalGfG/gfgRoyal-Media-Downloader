@@ -99,6 +99,39 @@
   },
   {
    "info": {
+    "id": "harbour-1",
+    "title": "Harbour walk (1)",
+    "extractor": "html5",
+    "formats": []
+   },
+   "options": {},
+   "result": {
+    "kind": "video",
+    "title": "Harbour walk",
+    "extractor": "html5",
+    "webpage_url": "",
+    "uploader": "",
+    "thumbnail": "",
+    "duration": 0.0,
+    "live_status": "",
+    "release_timestamp": 0.0,
+    "heights": [],
+    "subtitle_langs": [],
+    "auto_subtitle_langs": [],
+    "language": "",
+    "audio_tracks": [],
+    "artist": "",
+    "track": "",
+    "album": "",
+    "entries": [],
+    "chapters": [],
+    "selectable": true,
+    "size_estimate": 0,
+    "height_sizes": {}
+   }
+  },
+  {
+   "info": {
     "_type": "playlist",
     "title": "Ch",
     "entries": [

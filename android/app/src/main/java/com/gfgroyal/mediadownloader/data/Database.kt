@@ -77,7 +77,16 @@ data class Job(
     val isPrivate: Boolean get() = origin == JobOrigin.PRIVATE
 
     /** Its files go into a gfgLock vault. */
-    val intoVault: Boolean get() = DownloadOptions.fromJson(optionsJson).vault.isNotEmpty()
+    val intoVault: Boolean get() = vault.isNotEmpty()
+
+    /** The id of the gfgLock vault its files go into, "" for none. */
+    val vault: String get() = DownloadOptions.fromJson(optionsJson).vault
+
+    /**
+     * Something of it is kept encrypted beside the database: a page video's details until it is done, and the name of
+     * a download for a vault as long as it is listed.
+     */
+    val keepsDetails: Boolean get() = if (fromPage) state != JobState.DONE && state != JobState.CANCELLED else intoVault
 
     /** Everything it had is in the vault, so there is nothing left to say about it here. */
     val sealed: Boolean get() = state == JobState.DONE && saved > 0 && message.isEmpty() && intoVault
@@ -159,6 +168,10 @@ data class LibraryItem(
     /** Subtitles, lyrics, or a cover saved beside the file: one per line, its address, a tab, and its name (older entries have no name). */
     val sidecars: String = "",
     @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis(),
+    /** Where the file was saved, as a path; empty until it is worked out. */
+    @ColumnInfo(defaultValue = "") val path: String = "",
+    /** The file isn't there any more, so it is in the Library's Trash until it is back. */
+    @ColumnInfo(defaultValue = "0") val missing: Boolean = false,
 )
 
 /** One file saved beside a library item: its address and its name ("" in entries saved before names were kept). */
@@ -182,8 +195,18 @@ val LibraryItem.sidecarFiles: List<Sidecar>
 
 @Dao
 interface LibraryDao {
+    /** Every file the app saved, those that are missing too. */
     @Query("SELECT * FROM library ORDER BY id DESC")
     fun all(): Flow<List<LibraryItem>>
+
+    @Query("SELECT * FROM library")
+    suspend fun known(): List<LibraryItem>
+
+    @Query("UPDATE library SET path = :path, missing = :missing WHERE id = :id")
+    suspend fun place(id: Long, path: String, missing: Boolean)
+
+    @Query("UPDATE library SET uri = :uri WHERE id = :id")
+    suspend fun readdress(id: Long, uri: String)
 
     @Insert
     suspend fun insert(item: LibraryItem): Long
@@ -194,8 +217,8 @@ interface LibraryDao {
     @Query("SELECT * FROM library WHERE id = :id")
     suspend fun get(id: Long): LibraryItem?
 
-    /** Every saved file, newest first, for the players' next and previous. */
-    @Query("SELECT * FROM library ORDER BY id DESC")
+    /** Every saved file that is there, newest first, for the players' next and previous. */
+    @Query("SELECT * FROM library WHERE missing = 0 ORDER BY id DESC")
     suspend fun everything(): List<LibraryItem>
 
     @Query("DELETE FROM library WHERE id = :id")
@@ -226,6 +249,13 @@ abstract class VisitDao {
     /** Every page remembered, the most visited first. */
     @Query("SELECT * FROM web_visits ORDER BY visits DESC, updated DESC, rowid DESC")
     abstract suspend fun all(): List<WebVisit>
+
+    /** Every page remembered, the last opened first. */
+    @Query("SELECT * FROM web_visits ORDER BY updated DESC, rowid DESC")
+    abstract fun latest(): Flow<List<WebVisit>>
+
+    @Query("DELETE FROM web_visits WHERE address IN (:addresses)")
+    abstract suspend fun forget(addresses: List<String>)
 
     /** Give a remembered page the title it has now; one that was cleared stays cleared. */
     @Query("UPDATE web_visits SET title = :title WHERE address = :address")
@@ -307,8 +337,9 @@ interface DialDao {
     suspend fun delete(id: Long)
 }
 
-@Database(entities = [Job::class, LibraryItem::class, WebVisit::class, OpenTab::class, SpeedDial::class], version = 4,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)])
+@Database(entities = [Job::class, LibraryItem::class, WebVisit::class, OpenTab::class, SpeedDial::class], version = 5,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4),
+        AutoMigration(from = 4, to = 5)])
 abstract class AppDatabase : RoomDatabase() {
     abstract fun jobs(): JobDao
     abstract fun library(): LibraryDao

@@ -122,6 +122,8 @@ def parse_info(info: dict[str, Any], options: DownloadOptions | None = None) -> 
         result.entries = [entry for entry in (entry_from(data, position) for position, data in enumerate(entries, start=1))
                           if entry is not None]
         return result
+    if info.get("extractor") == "html5" and str(info.get("id")).endswith("-1"):
+        result.title = result.title.removesuffix(" (1)")  # a page's only video (command.ONLY_VIDEO)
     formats = [fmt for fmt in info.get("formats") or [] if isinstance(fmt, dict)]
     heights = set()
     for fmt in formats:

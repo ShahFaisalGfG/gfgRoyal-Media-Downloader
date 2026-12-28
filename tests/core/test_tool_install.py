@@ -126,6 +126,37 @@ def test_download_restarts_when_range_is_ignored(tmp_path: Path) -> None:
     assert target.read_bytes() == data
 
 
+def test_a_finished_download_is_used_again(tmp_path: Path) -> None:
+    """An install that failed after its download doesn't fetch it a second time; a damaged one is."""
+    data = b"z" * 300_000
+    server = Server({"pkg.zip": data})
+    target = tmp_path / "pkg.zip"
+    target.write_bytes(data)
+    download(BASE + "pkg.zip", target, sha(data), opener=server)
+    assert server.requests == []
+    target.write_bytes(b"damaged")
+    download(BASE + "pkg.zip", target, sha(data), opener=server)
+    assert target.read_bytes() == data and len(server.requests) == 1
+
+
+def test_a_file_in_use_is_waited_for(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """spotDL once failed because another program was reading manifest.json at that moment."""
+    monkeypatch.setattr(tool_install, "MOVE_PAUSE_S", 0)
+    replace, refusals = os.replace, [PermissionError(13, "in use")] * 3
+
+    def held(source, target) -> None:
+        if refusals:
+            raise refusals.pop()
+        replace(source, target)
+
+    monkeypatch.setattr(tool_install.os, "replace", held)
+    tool_install.write_manifest(tmp_path, {"deno": {}})
+    assert read_manifest(tmp_path) == {"deno": {}} and refusals == []
+    refusals += [PermissionError(13, "in use")] * tool_install.MOVE_TRIES
+    with pytest.raises(PermissionError):
+        tool_install.write_manifest(tmp_path, {})
+
+
 def test_checksum_mismatch_deletes_the_file(tmp_path: Path) -> None:
     target = tmp_path / "pkg.zip"
     with pytest.raises(ToolVerifyError, match="checksum"):
@@ -381,3 +412,14 @@ def test_tools_are_never_taken_from_the_current_folder(tmp_path: Path, monkeypat
     monkeypatch.setenv("PATH", ";" + str(tmp_path / "empty") + ";.")  # an empty and a relative entry
     monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
     assert path_tools() == {}
+
+
+def test_a_download_given_up_long_ago_is_deleted_and_a_recent_one_stays(tmp_path: Path) -> None:
+    downloads = tmp_path / ".downloads"
+    downloads.mkdir()
+    old, recent = downloads / "old.zip.part", downloads / "recent.zip.part"
+    for part in (old, recent):
+        part.write_bytes(b"half")
+    os.utime(old, (1, 1))
+    remove_unused(tmp_path)
+    assert not old.exists() and recent.exists()

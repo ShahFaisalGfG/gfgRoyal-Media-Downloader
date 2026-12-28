@@ -1,14 +1,16 @@
 """Videos found among the requests of a page on the Browser page (no site is contacted)."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from gfgmd.core.analyze import parse_info
 from gfgmd.core.options import DownloadOptions
-from gfgmd.core.page_media import (DASH, FILE, HLS, Cookie, Page, PageRequests, Player, SessionFetcher, current_player,
-                                   is_protected, media_kind, nameless, read_page, read_players)
+from gfgmd.core.page_media import (DASH, FILE, HLS, Cookie, Page, PageMedia, PageRequests, PageVideo, Player,
+                                   SessionFetcher, current_player, is_protected, linked_video, media_kind, nameless,
+                                   read_named, read_page, read_players)
 
 SITE = "https://site.test"
 PAGE = f"{SITE}/watch/7"
@@ -139,6 +141,28 @@ def test_a_player_is_matched_by_address_then_length_then_as_the_only_video():
     assert several.shown_by(Player("blob:1", 90)) is None and several.shown_by(Player("blob:1")) is None
     only = read_page(page(), asked(f"{SITE}/main/master.m3u8"), FakeFetcher(texts))
     assert only.shown_by(Player("blob:1")) is only.videos[0] and only.shown_by(Player("blob:1", 90)) is None
+
+
+def test_while_an_advert_plays_the_video_after_it_is_meant():
+    advert, film = f"{SITE}/advert/master.m3u8", f"{SITE}/main/master.m3u8"
+    both = read_page(page(), asked(advert, film), FakeFetcher({**stream("advert", 8), **stream("main", 64)}))
+    shown = Player("blob:1", 8, playing=True, running=True)
+    for player in (replace(shown, advert=True), Player(advert, 0, playing=True, advert=True), shown):
+        meant = both.meant_by(player, [player], known=False)
+        assert meant is not None and meant.duration == 64, player
+    resting = Player("blob:2", 64)  # the film's own player waits under the advert's
+    assert both.meant_by(replace(shown, advert=True), [shown, resting], known=False) is not None
+
+    # A short video beside the page's own, in a feed, or on a site whose feeds load ahead is itself.
+    for player, others, known in ((shown, [resting], False), (replace(shown, link=f"{SITE}/p/1"), [], False), (shown, [], True)):
+        meant = both.meant_by(player, [player, *others], known)
+        assert meant is not None and meant.duration == 8
+    alone = read_page(page(), asked(advert), FakeFetcher(stream("advert", 8)))
+    assert alone.meant_by(replace(shown, advert=True), [shown], known=False) is None
+
+    file = read_page(page(playing(8)), asked(advert, f"{SITE}/film.mp4"), FakeFetcher(stream("advert", 8), {f"{SITE}/film.mp4": 90_000_000}))
+    meant = file.meant_by(replace(shown, advert=True), [shown], known=False)
+    assert meant is not None and meant.kind == FILE
 
 
 # ── Reading a page ───────────────────────────────────────────────────────────
@@ -308,3 +332,27 @@ def test_a_link_read_in_incognito_keeps_no_page():
                      "description": PAGE, "uploader_url": PAGE, "formats": [{"url": f"{SITE}/film.mp4"}]})
     assert PAGE not in json.dumps(info) and info["id"] != "watch-7"
     assert info["title"] == "A film" and info["formats"] == [{"url": f"{SITE}/film.mp4"}]
+
+
+def test_the_lists_a_page_names_are_read_as_its_player_would():
+    """Another server's list is asked for with the page's site as its origin; anything else a page says is dropped."""
+    told = json.dumps({"seconds": 54, "named": ["https://site.test/a.m3u8", "https://cdn.test/b.mpd", "https://cdn.test/c.mp4", 5]})
+    lists, seconds = read_named(["nonsense", "[]", told], "https://site.test/watch/8")
+    assert seconds == 54 and [(item.address, item.kind, item.referer, item.origin) for item in lists] == [
+        ("https://site.test/a.m3u8", "hls", "https://site.test/", ""),
+        ("https://cdn.test/b.mpd", "dash", "https://site.test/", "https://site.test")]
+
+
+@pytest.mark.parametrize(("lengths", "seconds", "player", "asked", "chosen"), [
+    ((30, 600), 600, 0, (), 600),  # the page says how long its video is
+    ((30, 600), 0, 600, (), 600),  # or its player does
+    ((30, 600), 300, 0, (), None),  # none is that long
+    ((30, 600), 0, 0, (30,), 600),  # an advert's list is asked for first
+    ((400, 600), 0, 0, (600,), 600), ((400, 600), 0, 0, (), None),  # two could be it
+    ((30,), 0, 0, (30,), None),  # an advert's, or a trailer's
+])
+def test_the_video_of_a_page_opened_only_to_read_it(lengths, seconds, player, asked, chosen):
+    videos = [PageVideo({}, "hls", length, 1080, address=str(length)) for length in lengths]
+    videos.append(PageVideo({}, "file", 600, 480, address="file"))
+    video = linked_video(PageMedia(videos), [Player(duration=player)], seconds, frozenset(map(str, asked)))
+    assert (video.duration if video else None) == chosen

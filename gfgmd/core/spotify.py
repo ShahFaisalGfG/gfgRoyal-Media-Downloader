@@ -56,8 +56,6 @@ MAX_GAP = 15.0
 _PAGE_BYTES = 4_000_000
 _COVER_BYTES = 5_000_000
 _TIMEOUT = 20.0
-# The embed page is served to browsers.
-_BROWSER = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 _NEXT_DATA = re.compile(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', re.S)
 # Spotify's picture hosts: the old one, and the image CDN its pages name now.
 _COVER_HOSTS = ("i.scdn.co", ".spotifycdn.com")
@@ -151,7 +149,7 @@ def link_parts(url: str) -> tuple[str, str]:
 
 def fetch_page(url: str) -> str:
     """GET Spotify's embed page as text (HTTPS only, through the app's proxy). Raises OSError."""
-    request = urllib.request.Request(url, headers={"User-Agent": _BROWSER, "Accept-Language": "en"})
+    request = urllib.request.Request(url, headers={"User-Agent": web.USER_AGENT, "Accept-Language": "en"})
     with web.open_url(request, _TIMEOUT) as response:
         body = response.read(_PAGE_BYTES + 1)
     if len(body) > _PAGE_BYTES:
@@ -164,7 +162,7 @@ def fetch_cover(url: str) -> bytes:
     host = urllib.parse.urlsplit(url).hostname or ""
     if not any(host == known or (known.startswith(".") and host.endswith(known)) for known in _COVER_HOSTS):
         raise OSError(f"covers come only from Spotify's picture hosts, not {host}")
-    with web.open_url(urllib.request.Request(url, headers={"User-Agent": _BROWSER}), _TIMEOUT) as response:
+    with web.open_url(urllib.request.Request(url, headers={"User-Agent": web.USER_AGENT}), _TIMEOUT) as response:
         body = response.read(_COVER_BYTES + 1)
     if len(body) > _COVER_BYTES or not body.startswith((b"\xff\xd8\xff", b"\x89PNG")):
         raise OSError("the cover isn't a JPEG or PNG picture")

@@ -8,7 +8,7 @@ A Chromium extension (Chrome, Edge, Opera, Brave, Vivaldi) for [gfgRoyal Media D
   gives the permission back right after; it keeps no cookie access and stores nothing.
 
 It talks to the app through the native-messaging host `com.gfgroyal.mediadownloader`
-(`gfgRoyal-Media-Downloader-host.exe`), which the app's installers register for this extension's ID,
+(`gfgRoyal-Media-Downloader-host.exe`), which the app registers for this extension's ID when you choose **Install**,
 `gipopofnfbdhmmkpeaffnjfkkdbnjepp`. The `key` in `wxt.config.ts` fixes that ID; it is the public half of a key pair
 and not a secret. The host checks the sender and every message, then hands links or cookies to the running app
 (starting it in the tray when needed).
@@ -32,5 +32,5 @@ one design.
 
 ## Load it unpacked
 
-Build it (or unzip the release's zip), open `chrome://extensions` (`edge://extensions` in Edge), turn on Developer
-mode, choose **Load unpacked**, and select the folder. With the app installed, the popup says it is connected.
+In the app, open **Preferences > Network**, choose **Install** under **Browser extension**, and follow its steps. To try a
+build of your own, load `.output/chrome-mv3` unpacked instead; once the app has connected the browser, the popup says so.

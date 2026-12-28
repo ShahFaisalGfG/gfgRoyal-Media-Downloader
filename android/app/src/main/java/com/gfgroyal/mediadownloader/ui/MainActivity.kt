@@ -39,13 +39,10 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -66,6 +63,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.gfgroyal.kit.FloatingNavBar
+import com.gfgroyal.kit.GfgIcons
 import com.gfgroyal.kit.GfgMotion
 import com.gfgroyal.kit.GfgSnackbarHost
 import com.gfgroyal.kit.GfgTheme
@@ -130,8 +128,8 @@ class MainActivity : ComponentActivity() {
         // Android 8 gives a new window's focus to its first control: the search box, whose keyboard covers the tabs.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) findViewById<View>(android.R.id.content).isFocusableInTouchMode = true
         setContent {
-            MediaDownloaderTheme { AppScreen(model, browser, ::clipboardText, openPlayer, ::setPlayer, browse, onBrowsed = { browse = "" },
-                signIn, onSignInOpened = { signIn = null }, onSignedIn = ::leaveSignIn) }
+            MediaDownloaderTheme { TypingArea { AppScreen(model, browser, ::clipboardText, openPlayer, ::setPlayer, browse, onBrowsed = { browse = "" },
+                signIn, onSignInOpened = { signIn = null }, onSignedIn = ::leaveSignIn) } }
         }
     }
 
@@ -190,7 +188,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (!isChangingConfigurations) browser.lockIncognito()
+        if (isChangingConfigurations) return
+        browser.lockIncognito()
+        model.hideVaults()
     }
 
     /** The notification shows a running download's progress and its Pause and Cancel buttons. */
@@ -210,10 +210,10 @@ class MainActivity : ComponentActivity() {
 }
 
 private val TABS = listOf(
-    NavItem("Downloads", DownloadIcon),
-    NavItem("Browser", Icons.Outlined.Language),
-    NavItem("Library", Icons.Outlined.LibraryMusic),
-    NavItem("Settings", Icons.Outlined.Settings),
+    NavItem("Downloads", GfgIcons.Download),
+    NavItem("Browser", GlobeIcon),
+    NavItem("Library", SongsIcon),
+    NavItem("Settings", GfgIcons.Settings),
 )
 private const val DOWNLOADS = 0
 private const val BROWSER = 1
@@ -276,12 +276,14 @@ private fun AppScreen(
     val page by browser.state.collectAsStateWithLifecycle()
     val webTabs by browser.tabs.collectAsStateWithLifecycle()
     var lyricsOpen by rememberSaveable { mutableStateOf(false) }
+    var historyOpen by rememberSaveable { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     // Only while this screen is the one showing: the share sheet says its own.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(model, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { model.messages.collect { snackbar.showSnackbar(it) } }
     }
+    LaunchedEffect(model, lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { model.watchFiles() } }
     val linkState by model.linkState.collectAsStateWithLifecycle()
     val audio by model.audioState.collectAsStateWithLifecycle()
     val downloads = rememberLazyListState()
@@ -303,7 +305,7 @@ private fun AppScreen(
     LaunchedEffect(tab, page.blank) { browsed = tab == BROWSER && (browsed || !page.blank) }
     val inBrowser = onPage || (tab == BROWSER && browsed && !webTabs.covered)
     // What covers the screen hides it from a screen reader too.
-    val covered = webTabs.listed || (playing && (playerOpen || lyricsOpen))
+    val covered = webTabs.listed || historyOpen || (playing && (playerOpen || lyricsOpen))
     Box(if (covered) Modifier.clearAndSetSemantics { } else Modifier) { LargeTitleScaffold(
         collapsed = collapsed,
         bottomBar = {
@@ -315,8 +317,17 @@ private fun AppScreen(
                 }
                 AnimatedContent(inBrowser, transitionSpec = { fadeIn(GfgMotion.fade()) togetherWith fadeOut(GfgMotion.fade()) }, label = "bar") { browsing ->
                     HidingBar(bars, if (browsing) BROWSER_BAR_SPACE else NAV_BAR_SPACE) {
-                        if (browsing) BrowserBar(page, webTabs, browser, TABS - TABS[BROWSER], onPlace = { show(TABS.indexOf(it)) })
-                        else FloatingNavBar(TABS, pager.targetPage, onSelect = ::show)
+                        if (browsing) BrowserBar(page, webTabs, browser, TABS - TABS[BROWSER], onHistory = { historyOpen = true }, onPlace = { show(TABS.indexOf(it)) })
+                        else FloatingNavBar(TABS, pager.targetPage, onSelect = { chosen ->
+                            // The tab already shown goes back to its top.
+                            if (chosen != tab) show(chosen) else scope.launch {
+                                when (chosen) {
+                                    DOWNLOADS -> downloads.animateScrollToItem(0)
+                                    LIBRARY -> library.animateScrollToItem(0)
+                                    SETTINGS -> settings.animateScrollTo(0)
+                                }
+                            }
+                        })
                     }
                 }
             }
@@ -331,7 +342,7 @@ private fun AppScreen(
             fun away() = BROWSER - pager.currentPage - pager.currentPageOffsetFraction
             val near by remember(pager) { derivedStateOf { abs(away()) < 1f } }
             if (!page.blank && near) {
-                Box(Modifier.offset { IntOffset((away() * pager.layoutInfo.pageSize).roundToInt(), 0) }) { BrowserScreen(page, webTabs, browser, bars, onPage, inBrowser, below, ::showDns) }
+                Box(Modifier.offset { IntOffset((away() * pager.layoutInfo.pageSize).roundToInt(), 0) }) { BrowserScreen(page, webTabs, browser, bars, onPage, inBrowser, below, ::showDns) { historyOpen = true } }
             }
         },
     ) { padding ->
@@ -339,9 +350,9 @@ private fun AppScreen(
             when (shown) {
                 DOWNLOADS -> DownloadsScreen(model, clipboard, onShowLibrary = { show(LIBRARY) }, onBrowse = ::openInBrowser, onSignIn = ::signInTo, listState = downloads,
                     contentPadding = padding)
-                BROWSER -> if (page.blank) BrowserScreen(page, webTabs, browser, bars, tab == BROWSER, inBrowser, below, ::showDns)
+                BROWSER -> if (page.blank) BrowserScreen(page, webTabs, browser, bars, tab == BROWSER, inBrowser, below, ::showDns) { historyOpen = true }
                 LIBRARY -> LibraryScreen(model, library, padding)
-                else -> SettingsScreen(model, browser, ::signInTo, seekDns && pager.settledPage == SETTINGS, { seekDns = false }, settings, padding)
+                else -> SettingsScreen(model, browser, ::signInTo, seekDns && pager.settledPage == SETTINGS, { seekDns = false }, { historyOpen = true }, settings, padding)
             }
         }
     } }
@@ -349,8 +360,13 @@ private fun AppScreen(
         LinkSheet(model, linkState, onBrowse = if (tab == BROWSER) null else ::openInBrowser, onSignIn = { model.leaveForSignIn(); signInTo(it) },
             onOthers = browser::listVideos)
     }
+    val shownVaults by model.shownVaults.collectAsState()
+    if (shownVaults.isNotEmpty()) HiddenFromRecents(screenshots = false)
     StoragePermission(model)
     AnimatedVisibility(webTabs.listed, enter = fadeIn(GfgMotion.fade()), exit = fadeOut(GfgMotion.fade())) { TabsScreen(webTabs, browser) }
+    AnimatedVisibility(historyOpen, enter = fadeIn(GfgMotion.fade()), exit = fadeOut(GfgMotion.fade())) {
+        HistoryScreen(browser, onOpened = { historyOpen = false; show(BROWSER) }, onClose = { historyOpen = false })
+    }
     // The full player grows up from the mini player; the lyrics open over it.
     AnimatedVisibility(
         playerOpen && playing,

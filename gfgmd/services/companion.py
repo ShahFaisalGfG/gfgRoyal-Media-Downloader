@@ -1,9 +1,9 @@
 # companion.py - the native-messaging host the companion browser extension talks to (stdlib only)
 #
-# Chromium starts gfgRoyal-Media-Downloader-host.exe when the extension sends a message, passing
+# Chromium starts gfgRoyal-Media-Downloader-host when the extension sends a message, passing
 # the extension's origin as the first argument. Each message (4-byte length + JSON, Chrome's native
 # messaging format) is checked (sender, type, size, fields) and handed to the running app over its
-# single-instance pipe; when the app isn't running, the host starts it in the tray and waits for it.
+# single-instance channel; when the app isn't running, the host starts it in the tray and waits for it.
 #
 # Messages: {"type": "ping"}, {"type": "download", "urls": [...]}, and
 # {"type": "signin", "site": key, "cookies": [chrome.cookies.Cookie, ...]}.
@@ -11,9 +11,9 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import struct
-import subprocess
 import sys
 import time
 from typing import Any, BinaryIO
@@ -22,14 +22,17 @@ from gfgmd.config.defaults import AppInfo
 from gfgmd.core.auth import Cookie
 from gfgmd.core.sites import SITES
 from gfgmd.core.sources import check_url
+from gfgmd.system import PROGRAM_ENDING, app_program, start_program
 from gfgmd.utils.launch import LaunchRequest, send
 
 HOST_NAME = "com.gfgroyal.mediadownloader"
 # Extensions allowed to use the host: the ID fixed by the manifest key in companion/wxt.config.ts.
-# A store listing with its own ID is added here (and to the installers' MyExtId) when it is published.
+# A store listing with its own ID is added here when it is published.
 ALLOWED_ORIGINS = (
     "chrome-extension://gipopofnfbdhmmkpeaffnjfkkdbnjepp/",
 )
+# Written beside a host that isn't in the app's own folder: the path of the app to start.
+APP_RECORD = "app.txt"
 MAX_MESSAGE_BYTES = 4 * 1024 * 1024
 MAX_URLS = 200
 MAX_COOKIES = 3000
@@ -82,7 +85,7 @@ def cookies_from_extension(text: str) -> list[Cookie]:
         if len(name) > 256 or len(value) > 8192 or len(domain) > 253:
             continue
         expires = item.get("expirationDate")
-        lasting = isinstance(expires, (int, float)) and not item.get("session")
+        lasting = isinstance(expires, (int, float)) and math.isfinite(expires) and not item.get("session")
         host_only = bool(item.get("hostOnly"))
         cookies.append(Cookie(
             domain=domain if host_only or domain.startswith(".") else "." + domain,
@@ -127,8 +130,17 @@ def _hostname(text: str) -> bool:
 
 
 def _app_exe() -> str:
-    """The app beside this host (both ship in the same folder)."""
-    return os.path.join(os.path.dirname(os.path.abspath(sys.executable)), f"{AppInfo.FILE_NAME}.exe")
+    """The app this host belongs to: the AppImage it runs from, the one beside it, or the one named in
+    APP_RECORD beside a portable copy's host."""
+    program = app_program()
+    if program != os.path.abspath(sys.executable):
+        return program
+    folder = os.path.dirname(program)
+    try:
+        with open(os.path.join(folder, APP_RECORD), encoding="utf-8") as record:
+            return record.read().strip()
+    except (OSError, UnicodeDecodeError):
+        return os.path.join(folder, AppInfo.FILE_NAME + PROGRAM_ENDING)
 
 
 def deliver(request: LaunchRequest) -> bool:
@@ -139,7 +151,7 @@ def deliver(request: LaunchRequest) -> bool:
     if not os.path.isfile(exe):
         return False
     try:
-        subprocess.Popen([exe, "--background"], close_fds=True)  # noqa: S603 - our own exe, fixed arguments
+        start_program([exe, "--background"])
     except OSError:
         return False
     deadline = time.monotonic() + _START_WAIT_S

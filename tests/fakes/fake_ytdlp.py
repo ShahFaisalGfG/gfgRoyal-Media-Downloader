@@ -164,7 +164,7 @@ class Fake:
             with self.archive.open("a", encoding="utf-8") as handle:
                 handle.write(f"youtube {video_id}\n")
         line = json.dumps({"id": video_id, "title": title, "filepath": str(target), "height": height,
-                           "extractor_key": "Youtube", "playlist_index": data.get("playlist_index"),
+                           "webpage_url": f"https://www.youtube.com/watch?v={video_id}", "extractor_key": "Youtube", "playlist_index": data.get("playlist_index"),
                            "chapters": data.get("chapters")})
         if self.journal is not None:
             self.journal.parent.mkdir(parents=True, exist_ok=True)
@@ -425,8 +425,9 @@ def main() -> int:
             time.sleep(0.4)
             video_id, title = LANES[place - 1]
             fake.video(video_id, title, {"n_entries": len(LANES), "playlist_index": place})
-        with (state / "lane-runs.jsonl").open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps({"start": started, "end": time.time(), "places": places}) + "\n")
+        # One log per process: runs that end together would overwrite each other's lines in a shared one.
+        (state / f"lane-run-{os.getpid()}.json").write_text(
+            json.dumps({"start": started, "end": time.time(), "places": places}), encoding="utf-8")
         return 0
     if scenario == "clip":
         # Videos read one by one by their own links, as a list that names its videos by link only

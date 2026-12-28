@@ -45,6 +45,9 @@ _AT_ONCE = 6
 # Two lengths this close are one video's: a list counts whole pieces, a player what it decoded.
 _SAME_SECONDS = 1.5
 _SAME_SHARE = 0.01
+# How long an advert that doesn't say it is one lasts at most, and how many times that the video after it at least.
+_SHORT_CLIP = 90.0
+_MUCH_LONGER = 5
 
 _LIST_TYPES = {"application/vnd.apple.mpegurl": HLS, "application/x-mpegurl": HLS, "audio/mpegurl": HLS,
                "audio/x-mpegurl": HLS, "application/dash+xml": DASH}
@@ -101,6 +104,7 @@ class Player:
     shown: int = 0  # how much of the screen it takes
     link: str = ""  # the page of the post it is in or, for a preview, the one it leads to
     preview: bool = False
+    advert: bool = False  # it plays in front of the page's video
 
 
 def current_player(players: Iterable[Player]) -> Player | None:
@@ -155,6 +159,26 @@ class PageMedia:
         longer = any(other.playing or other.duration > first.duration if other.duration else other.size >= first.size
                      for other in others)
         return first if first.playing and not longer else None
+
+    def meant_by(self, player: Player, players: Iterable[Player], known: bool) -> PageVideo | None:
+        """The video to offer for a player, one of the page's `players`: the one it shows or, while an advert plays,
+        the longest other one (or the only one of unknown length), None when that isn't there yet.
+
+        On a site the app doesn't know, a short clip whose page has asked for one much longer video that no player
+        shows is taken for an advert too (`known` sites load the next video of a feed that way).
+        """
+        others = [video for video in self.videos if video.duration and video.address != player.source
+                  and not _same_length(video.duration, player.duration)]
+        if player.advert:
+            untold = [video for video in self.videos if not video.duration and video.address != player.source]
+            return max((video for video in others if video.duration > player.duration),
+                       default=untold[0] if len(untold) == 1 else None, key=lambda video: video.duration)
+        if not (known or player.link) and 0 < player.duration <= _SHORT_CLIP:
+            waiting = [video for video in others if video.duration > _MUCH_LONGER * player.duration
+                       and not any(_same_length(other.duration, video.duration) for other in players)]
+            if len(waiting) == 1:
+                return waiting[0]
+        return self.shown_by(player)
 
     def shown_by(self, player: Player) -> PageVideo | None:
         """The video a player shows: the one at its address or of its length, or the only one when no length is told."""
@@ -259,7 +283,7 @@ def _read_player(told: dict[str, Any]) -> Player:
     return Player(_text(told.get("source")), _count(told.get("duration")), int(_count(told.get("width"))),
                   int(_count(told.get("height"))), told.get("playing") is True, told.get("running") is True,
                   int(_count(told.get("shown"))), link if link.startswith(("https://", "http://")) else "",
-                  told.get("preview") is True)
+                  told.get("preview") is True, told.get("advert") is True)
 
 
 def read_press(text: str) -> Player | None:
@@ -270,6 +294,43 @@ def read_press(text: str) -> Player | None:
         return None
     pressed = told.get("press") if isinstance(told, dict) else None
     return _read_player(pressed) if isinstance(pressed, dict) else None
+
+
+def read_named(answers: Iterable[str], page: str) -> tuple[list[Request], float]:
+    """The lists that page.js found named in a page opened only to read it, and how long the page says its video is."""
+    requests: dict[str, Request] = {}
+    seconds = 0.0
+    parts = urlsplit(page)
+    site = f"{parts.scheme}://{parts.netloc}"
+    for answer in answers:
+        try:
+            told = json.loads(answer)
+        except ValueError:
+            continue
+        if not isinstance(told, dict):
+            continue
+        seconds = seconds or _count(told.get("seconds"))
+        listed = told.get("named")
+        for address in map(_text, listed[:_MAX_READ] if isinstance(listed, list) else ()):
+            kind, extension = media_kind(address)
+            if kind and kind != FILE:
+                other = urlsplit(address).netloc != parts.netloc
+                requests[address] = Request(address, kind, extension, f"{site}/", site if other else "")
+    return list(requests.values()), seconds
+
+
+def linked_video(media: PageMedia, players: Iterable[Player], seconds: float, asked: frozenset[str]) -> PageVideo | None:
+    """The page's own video on a page opened only to read it, where nothing plays: the list of the length the page
+    (`seconds`) or its player tells. When neither does, the only one it `asked` for, or names, that is too long for an
+    advert or a trailer. None leaves the page to yt-dlp."""
+    lists = [video for video in media.videos if video.kind != FILE and video.duration]
+    length = seconds or max((player.duration for player in players), default=0.0)
+    if length:
+        return max((video for video in lists if _same_length(video.duration, length)), default=None,
+                   key=lambda video: (video.address in asked, video.height))
+    long = [video for video in lists if video.duration > _SHORT_CLIP]
+    meant = [video for video in long if video.address in asked] or long
+    return meant[0] if len(meant) == 1 else None
 
 
 # ── Reading with the page's session ──────────────────────────────────────────

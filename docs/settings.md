@@ -38,6 +38,7 @@ A setting missing from `settings.json`, or one with a value the app doesn't acce
 | Action, when downloads finish | `schedule.when_done` | `nothing` | Do nothing, quit the app (`quit`), sleep (`sleep`), hibernate (`hibernate`), or shut down (`shutdown`); the starting choice each time the app opens, which **When done** in the bottom bar changes for now |
 | Clear the list when the app closes | `downloads.clear_finished_on_exit` | On | Finished downloads leave the list when you quit; their files stay in the Library, and failed and unfinished downloads stay |
 | Keep the PC awake while downloading | `downloads.keep_awake` | On | Windows doesn't sleep or hibernate on its own while downloads run or wait to try again |
+| Remove originals (Vaults) | `vaults.remove_originals` | On | Files added to a vault in the Vaults tab move there: the originals go to the Recycle Bin once the vault has them |
 | Sponsor parts (SponsorBlock, YouTube) | `formats.sponsorblock` | `off` | Off, mark sponsor parts as chapters (`mark`), or cut them out (`remove`), for video and audio alike |
 | SponsorBlock categories | `formats.sponsorblock_categories` | `sponsor`, `selfpromo`, `interaction` | Which parts count: Sponsor, Self promotion, Interaction reminder, Intro (`intro`), Outro (`outro`), Preview or recap (`preview`), Filler (`filler`), and Non-music section (`music_offtopic`) |
 
@@ -83,7 +84,7 @@ These are the Smart Mode defaults for audio, and Download options start from the
 |---|---|---|---|
 | Downloads at once | `downloads.concurrent` | `0` (Automatic) | How many downloads run at the same time, 1 to 8; Automatic runs three, with at most two or three per site |
 | Parts at once | `downloads.fragments` | `0` (Automatic) | How many pieces of one video download at the same time: 1, 2, 4, 6, 8, 12, or 16; Automatic is 8, and **Test** under Best settings for this PC finds the fastest |
-| Attempts | `downloads.max_attempts` | `0` | Attempts after a temporary problem, waiting longer each time, up to five minutes; `0` keeps trying until the download finishes or you stop it |
+| Attempts | `downloads.max_attempts` | `0` | Attempts after a temporary problem, waiting longer each time, up to five minutes; `0` keeps trying until the download finishes or you stop it, except when the site answers with the same error ten times in a row |
 | Keep the PC responsive | `downloads.keep_responsive` | On | The download tools leave one processor thread free, and only one download at a time joins, converts, or writes into its files; applies to downloads that start after the change |
 
 ## Network
@@ -133,9 +134,11 @@ These values have no control in Preferences; the app saves them as you use it.
 | Key | Default | What it holds |
 |---|---|---|
 | `downloads.retry_delay` | `10` | Seconds before the first retry after a temporary problem; the wait doubles up to five minutes |
-| `downloads.vault`, `downloads.vault_name`, `downloads.vault_pin` | Empty | The gfgLock vault new downloads are sealed into (its id), its name, and its key's fingerprint, pinned when **Use for downloads** chose it; empty keeps downloads in the folders above |
+| `downloads.vault`, `downloads.vault_name`, `downloads.vault_pin` | Empty | The gfgLock vault new downloads are sealed into (its id), its name, and its key's fingerprint, pinned when **Save new downloads here** was turned on for it; empty keeps downloads in the folders above |
 | `player.volume`, `player.muted`, `player.speed` | `0.8`, `false`, `1.0` | The players' volume, mute, and speed |
 | `player.repeat`, `player.shuffle` | `off`, `false` | The music player's repeat (`off`, `all`, or `one`) and shuffle |
 | `player.video_width`, `player.video_height` | `960`, `540` | The video player window's size |
+| `vaults.list_grid`, `vaults.files_grid` | `false` | Whether the vaults, and an open vault's files, show as a grid |
+| `vaults.sort`, `vaults.show_hidden` | `name`, `false` | The order of an open vault's files (`name`, `date`, or `size`), and whether hidden ones show |
 | `tray.told_running` | `false` | Whether the app has said, on the first close to the tray, that it is still running there |
 | `install.connections` | Empty | The installer's connection choices as they were last applied, such as `OnlineLyrics=0;ToolUpdates=1;UpdateChecks=1` |

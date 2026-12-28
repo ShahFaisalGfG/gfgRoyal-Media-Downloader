@@ -167,6 +167,51 @@ class PageMediaTest {
     }
 
     @Test
+    fun whileAnAdvertPlaysTheVideoAfterItIsMeant() {
+        fun video(name: String, seconds: Double) = PageVideo(JsonObject(emptyMap()), StreamKind.HLS, seconds, address = "https://a.test/$name")
+        val (advert, film) = video("advert.m3u8", 12.0) to video("film.m3u8", 600.0)
+        val media = PageMedia(listOf(advert, film))
+        val shown = PagePlayer("blob:https://a.test/1", 12.0, playing = true, running = true)
+        val resting = PagePlayer("blob:https://a.test/2", 600.0)
+        assertEquals("said by the player", film, media.meantBy(shown.copy(advert = true), listOf(shown, resting), known = true))
+        assertEquals("a file of its own", film, media.meantBy(PagePlayer(advert.address, advert = true), emptyList(), known = false))
+        assertEquals("a longer video waits", film, media.meantBy(shown, listOf(shown), known = false))
+        assertEquals("the film has its own player", advert, media.meantBy(shown, listOf(shown, resting), known = false))
+        assertEquals("a feed loads ahead", advert, media.meantBy(shown, listOf(shown), known = true))
+        assertEquals("a post's video", advert, media.meantBy(shown.copy(link = "https://a.test/p/1"), listOf(shown), known = false))
+        assertNull("the film isn't there yet", PageMedia(listOf(advert)).meantBy(shown.copy(advert = true), listOf(shown), known = false))
+        val untold = video("film.mp4", 0.0)
+        assertEquals("of unknown length", untold, PageMedia(listOf(advert, untold)).meantBy(shown.copy(advert = true), listOf(shown), known = false))
+    }
+
+    @Test
+    fun theListsAPageNamesAreReadAsItsPlayerWould() {
+        val told = """{"seconds": 54, "named": ["https://site.test/a.m3u8", "https://cdn.test/b.mpd", "https://cdn.test/c.mp4", 5]}"""
+        val (lists, seconds) = readNamed(listOf("nonsense", "[]", told), "https://site.test/watch/8")
+        assertEquals(54.0, seconds, 0.0)
+        assertEquals(listOf(
+            PageRequest("https://site.test/a.m3u8", StreamKind.HLS, "", "https://site.test/"),
+            PageRequest("https://cdn.test/b.mpd", StreamKind.DASH, "", "https://site.test/", "https://site.test"),
+        ), lists)
+    }
+
+    @Test
+    fun theVideoOfAPageOpenedOnlyToReadIt() {
+        fun chosen(lengths: List<Int>, seconds: Int = 0, player: Int = 0, asked: Set<Int> = emptySet()): Double? {
+            val videos = lengths.map { PageVideo(JsonObject(emptyMap()), StreamKind.HLS, it.toDouble(), 1080, address = "$it") } +
+                PageVideo(JsonObject(emptyMap()), StreamKind.FILE, 600.0, 480, address = "file")
+            return linkedVideo(PageMedia(videos), listOf(PagePlayer(duration = player.toDouble())), seconds.toDouble(), asked.map { "$it" }.toSet())?.duration
+        }
+        assertEquals(600.0, chosen(listOf(30, 600), seconds = 600)) // the page says how long its video is
+        assertEquals(600.0, chosen(listOf(30, 600), player = 600)) // or its player does
+        assertNull(chosen(listOf(30, 600), seconds = 300))
+        assertEquals(600.0, chosen(listOf(30, 600), asked = setOf(30))) // an advert's list is asked for first
+        assertEquals(600.0, chosen(listOf(400, 600), asked = setOf(600)))
+        assertNull(chosen(listOf(400, 600))) // two could be it
+        assertNull(chosen(listOf(30), asked = setOf(30))) // an advert's, or a trailer's
+    }
+
+    @Test
     fun whatAPageTellsByItself() {
         assertEquals(true, readWord("""{"playing": true}""").playing)
         val press = readWord("""{"press": {"source": "blob:x", "duration": 9.5, "link": "https://a.test/post/1", "shown": 40}}""")

@@ -33,21 +33,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.AspectRatio
-import androidx.compose.material.icons.outlined.Audiotrack
-import androidx.compose.material.icons.outlined.ClosedCaption
-import androidx.compose.material.icons.outlined.Fullscreen
-import androidx.compose.material.icons.outlined.FullscreenExit
-import androidx.compose.material.icons.outlined.HighQuality
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PictureInPictureAlt
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.SkipNext
-import androidx.compose.material.icons.outlined.SkipPrevious
-import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -90,11 +85,14 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import com.gfgroyal.kit.AuroraBackground
+import com.gfgroyal.kit.GfgIcons
 import com.gfgroyal.kit.GfgTheme
 import com.gfgroyal.mediadownloader.core.pictureHeight
 import com.gfgroyal.mediadownloader.core.volumePercent
 import com.gfgroyal.mediadownloader.core.volumeStep
+import com.gfgroyal.mediadownloader.ui.CaptionsIcon
 import com.gfgroyal.mediadownloader.ui.MenuItem
+import com.gfgroyal.mediadownloader.ui.QualityIcon
 import com.gfgroyal.mediadownloader.ui.SeekSlider
 import com.gfgroyal.mediadownloader.ui.clockOf
 import kotlinx.coroutines.delay
@@ -275,7 +273,7 @@ private fun Picture(activity: VideoPlayerActivity, player: ExoPlayer, full: Bool
         AnimatedVisibility(shown, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
             if (locked) {
                 Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-                    Round(Icons.Outlined.Lock, "Unlock the controls", Modifier.align(Alignment.CenterStart)) { activity.lock(false); poke() }
+                    Round(GfgIcons.Lock, "Unlock the controls", Modifier.align(Alignment.CenterStart)) { activity.lock(false); poke() }
                 }
             } else {
                 CompositionLocalProvider(LocalSmallControls provides small) {
@@ -310,20 +308,20 @@ private fun Controls(
     val edge = if (small) 4.dp else 8.dp
     Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)).then(if (full) Modifier.safeDrawingPadding() else Modifier)) {
         Row(Modifier.fillMaxWidth().align(Alignment.TopStart).padding(edge), verticalAlignment = Alignment.CenterVertically) {
-            Round(Icons.AutoMirrored.Outlined.ArrowBack, if (canLeave) "Leave full screen" else "Close the video") {
+            Round(Icons.AutoMirrored.Rounded.ArrowBack, if (canLeave) "Leave full screen" else "Close the video") {
                 if (canLeave) activity.leaveFullScreen() else activity.finish()
             }
             // Over the queue the title is under the picture.
             Text(if (full) activity.current?.title.orEmpty() else "", color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
-            MenuButton(Icons.Outlined.Speed, "Speed, now ${activity.speed}×", onMenu) { close ->
+            MenuButton(Icons.Rounded.Speed, "Speed, now ${activity.speed}×", onMenu) { close ->
                 SPEEDS.forEach { value ->
                     MenuItem(if (value == activity.speed) "✓  ${value}×" else "${value}×", close) { activity.changeSpeed(value) }
                 }
             }
             // Subtitles, audio, and video tracks are always at hand; a video with one track says so.
             val subtitles = activity.choices(C.TRACK_TYPE_TEXT)
-            MenuButton(Icons.Outlined.ClosedCaption, "Subtitles", onMenu) { close ->
+            MenuButton(CaptionsIcon, "Subtitles", onMenu) { close ->
                 if (subtitles.isEmpty()) {
                     MenuItem("No subtitles in this video", close) {}
                 } else {
@@ -331,17 +329,17 @@ private fun Controls(
                     subtitles.forEach { choice -> MenuItem((if (choice.selected) "\u2713  " else "") + choice.label, close) { activity.choose(C.TRACK_TYPE_TEXT, choice) } }
                 }
             }
-            TrackMenu(activity, C.TRACK_TYPE_AUDIO, Icons.Outlined.Audiotrack, "Audio track", "One audio track", onMenu)
-            TrackMenu(activity, C.TRACK_TYPE_VIDEO, Icons.Outlined.HighQuality, "Video track", "One video track", onMenu)
-            Round(Icons.Outlined.PictureInPictureAlt, "Picture in picture") { activity.enterPip() }
+            TrackMenu(activity, C.TRACK_TYPE_AUDIO, GfgIcons.Music, "Audio track", "One audio track", onMenu)
+            TrackMenu(activity, C.TRACK_TYPE_VIDEO, QualityIcon, "Video track", "One video track", onMenu)
+            Round(Icons.Rounded.PictureInPictureAlt, "Picture in picture") { activity.enterPip() }
         }
         Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(28.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (activity.hasPrevious()) Round(Icons.Outlined.SkipPrevious, "Previous video") { activity.previous(); poke() }
+            if (activity.hasPrevious()) Round(Icons.Rounded.SkipPrevious, "Previous video") { activity.previous(); poke() }
             FilledIconButton(onClick = { if (player.isPlaying) player.pause() else activity.play(); poke() }, modifier = Modifier.size(if (small) 56.dp else 76.dp)) {
-                Icon(if (activity.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, contentDescription = if (activity.playing) "Pause" else "Play",
+                Icon(if (activity.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = if (activity.playing) "Pause" else "Play",
                     modifier = Modifier.size(if (small) 32.dp else 40.dp))
             }
-            if (activity.hasNext()) Round(Icons.Outlined.SkipNext, "Next video") { activity.next(); poke() }
+            if (activity.hasNext()) Round(Icons.Rounded.SkipNext, "Next video") { activity.next(); poke() }
         }
         var dragging by remember { mutableStateOf(false) }
         var dragged by remember { mutableFloatStateOf(0f) }
@@ -360,11 +358,11 @@ private fun Controls(
             )
             Text(clockOf(activity.durationMs), color = Color.White, style = MaterialTheme.typography.labelMedium)
             if (full) {
-                Round(Icons.Outlined.AspectRatio, if (fill) "Fit the picture" else "Fill the screen", onClick = onFill)
-                Round(Icons.Outlined.LockOpen, "Lock the controls") { activity.lock(true); poke() }
-                if (canLeave) Round(Icons.Outlined.FullscreenExit, "Leave full screen") { activity.leaveFullScreen(); poke() }
+                Round(Icons.Rounded.AspectRatio, if (fill) "Fit the picture" else "Fill the screen", onClick = onFill)
+                Round(GfgIcons.LockOpen, "Lock the controls") { activity.lock(true); poke() }
+                if (canLeave) Round(Icons.Rounded.FullscreenExit, "Leave full screen") { activity.leaveFullScreen(); poke() }
             } else {
-                Round(Icons.Outlined.Fullscreen, "Full screen") { activity.enterFullScreen(); poke() }
+                Round(Icons.Rounded.Fullscreen, "Full screen") { activity.enterFullScreen(); poke() }
             }
         }
     }

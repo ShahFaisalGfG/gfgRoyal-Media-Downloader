@@ -2,6 +2,7 @@
 
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,10 +21,11 @@ class FakeManager:
 
     def __init__(self, missing: tuple[str, ...] = (), failure: BaseException | None = None,
                  check_failure: BaseException | None = None, extras: tuple[str, ...] = (),
-                 extras_fail: tuple[str, ...] = ()) -> None:
+                 extras_fail: tuple[str, ...] = (), unreached: tuple[str, ...] = ()) -> None:
         self._missing = list(missing)
         self._extras = list(extras)
         self.extras_fail = extras_fail
+        self.unreached = list(unreached)
         self.asked: list[list[str]] = []
         self.failure = failure
         self.check_failure = check_failure
@@ -103,7 +105,7 @@ def test_a_failed_install_says_what_to_do_not_what_broke(qapp, make, failure, te
     assert str(failure) not in text
 
 
-def test_cancelling_an_install_needs_no_toast(qapp, make):
+def test_an_install_the_closing_app_stops_needs_no_toast(qapp, make):
     controller, notices = make(FakeManager(missing=("deno",), failure=ToolInstallCancelled("Download cancelled")))
     controller.installMissing()
     settle(qapp, controller)
@@ -179,40 +181,100 @@ def test_a_missing_extra_alone_is_installed_on_its_own(qapp, make):
     assert manager.asked == [["gallery-dl"]] and controller.extrasNote == ""
 
 
-def _size(*tools: str) -> str:
-    return f"about {sum(package.approx_mb for package in packages() if package.tool in tools):,} MB"
-
-
-def test_downloads_offers_the_missing_extras_once_the_app_is_ready(qapp, make, monkeypatch):
-    """An app set up before gallery-dl and spotDL existed offers them on Downloads, sized for just them."""
+@pytest.fixture
+def automatic(make, monkeypatch):
+    """A controller that downloads what is missing on its own, as in the running app."""
     monkeypatch.setattr(tools_ctrl.sys, "platform", "win32")
-    manager = FakeManager(extras=("gallery-dl", "spotdl"))
-    controller, _notices = make(manager)
-    assert controller.ready and controller.offerExtras
-    assert controller.downloadSize == _size("gallery-dl", "spotdl")
-    assert controller.extrasTitle == "Get the picture and Spotify tools"
-    assert controller.extrasOffer == (
-        "Saving pictures from posts needs gallery-dl, and reading long Spotify playlists needs spotDL "
-        f"({_size('gallery-dl', 'spotdl')}). They come from their official sources, are checked for safety, "
-        "and stay up to date on their own. Other downloads work without them.")
-    controller.installMissing()
+    monkeypatch.setattr(tools_ctrl.QNetworkInformation, "loadDefaultBackend", lambda: False)
+
+    def build(manager: FakeManager) -> tuple[ToolsController, list[str]]:
+        controller, notices = make(manager)
+        controller.start()
+        return controller, notices
+
+    return build
+
+
+def test_missing_tools_download_without_being_asked(qapp, automatic):
+    manager = FakeManager(missing=("yt-dlp", "deno"), extras=("spotdl",))
+    controller, notices = automatic(manager)
+    assert controller.busy and not hasattr(controller, "cancel")
     settle(qapp, controller)
-    assert manager.asked == [["gallery-dl", "spotdl"]] and not controller.offerExtras
+    assert manager.asked == [["yt-dlp", "deno", "spotdl"]] and controller.ready and notices == []
+    controller._get_missing()
+    assert not controller.busy  # nothing is missing any more
 
 
-def test_not_now_a_first_run_and_other_tool_sources_dont_offer_the_extras(qapp, make, monkeypatch):
+def test_offline_the_tools_are_offered_and_download_once_the_pc_is_back_online(qapp, automatic):
+    manager = FakeManager(missing=("deno",), failure=ToolDownloadError("Couldn't reach github.com"))
+    controller, notices = automatic(manager)
+    settle(qapp, controller)
+    assert controller.stage == tools_ctrl.INSTALL_OFFLINE and controller._retry.isActive() and notices == []
+    # Later tries show nothing until something arrives.
+    manager.failure = None
+    online = tools_ctrl.QNetworkInformation.Reachability
+    controller._connection_changed(online.Disconnected)
+    assert len(manager.asked) == 1
+    controller._connection_changed(online.Online)
+    assert not controller._retry.isActive()
+    settle(qapp, controller)
+    assert len(manager.asked) == 2 and controller.ready
+
+
+def test_a_quiet_try_leaves_the_offer_and_its_button_as_they_are(qapp, make, monkeypatch):
     monkeypatch.setattr(tools_ctrl.sys, "platform", "win32")
-    later, _ = make(FakeManager(extras=("spotdl",)))
-    assert later.offerExtras and later.extrasTitle == "Get the Spotify tool"
-    assert later.extrasOffer.startswith(f"Reading long Spotify playlists needs spotDL ({_size('spotdl')}). It comes")
-    later.extrasLater()
-    assert not later.offerExtras and later.extrasNote  # Preferences > Tools still names it
-    first_run, _ = make(FakeManager(missing=("yt-dlp", "deno"), extras=("spotdl",)))
-    assert not first_run.offerExtras  # the first-run card gets them with the rest
-    assert first_run.downloadSize == _size("yt-dlp", "deno", "spotdl")
+    controller, _ = make(FakeManager(missing=("deno",)))
+    held = threading.Event()
+    monkeypatch.setattr(controller._manager, "install", lambda names, progress, cancel: held.wait(10) and names)
+    controller._stage = tools_ctrl.INSTALL_OFFLINE
+    controller._install(["deno"], asked=False, quiet=True)
+    assert not controller.busy and controller.actionEnabled and controller.stage == tools_ctrl.INSTALL_OFFLINE
+    controller.installMissing()  # Download tools shows the try under way
+    assert controller.busy
+    held.set()
+    settle(qapp, controller)
+
+
+def test_a_blocked_tool_says_why_and_is_tried_again_but_other_sources_are_left_alone(qapp, automatic, monkeypatch):
+    blocked, _ = automatic(FakeManager(missing=("deno",), failure=ToolStartError("didn't run", "Deno")))
+    settle(qapp, blocked)
+    assert blocked._retry.isActive() and not blocked.busy and "antivirus" in blocked.stage
     monkeypatch.setattr(tools_ctrl, "load_settings", lambda: {"tools": {"source": "path"}})
-    on_path, _ = make(FakeManager(extras=("gallery-dl",)))
-    assert not on_path.offerExtras  # Download tools would save copies the app doesn't use
+    own = FakeManager(missing=("deno",))
+    automatic(own)
+    assert own.asked == []  # the user keeps the programs somewhere else
+
+
+@pytest.mark.parametrize("unreached, longest", [(("gallery-dl",), tools_ctrl.LONGEST_RETRY_MS), ((), tools_ctrl.DAILY_MS)])
+def test_a_failed_extra_is_tried_again_and_never_offered(qapp, automatic, unreached, longest):
+    """Whatever went wrong, the app gets it by itself: Downloads shows progress and asks nothing, and each
+    wait is twice as long as the last up to a limit."""
+    manager = FakeManager(extras=("gallery-dl",), extras_fail=("gallery-dl",), unreached=unreached)
+    controller, notices = automatic(manager)
+    assert controller.busy and controller.gettingExtras
+    settle(qapp, controller)
+    assert controller.ready and controller._retry.isActive() and not controller.gettingExtras and notices == []
+    first = controller._retry.interval()
+    controller._get_missing(quiet=True)
+    settle(qapp, controller)
+    assert controller._retry.interval() == 2 * first
+    controller._retry_ms = longest
+    controller._get_missing(quiet=True)
+    settle(qapp, controller)
+    assert controller._retry_ms == longest
+    manager.extras_fail, manager.unreached = (), []
+    controller._get_missing(quiet=True)
+    settle(qapp, controller)
+    assert not controller._retry.isActive() and controller._retry_ms == tools_ctrl.RETRY_MS and controller.extrasNote == ""
+
+
+def test_the_download_size_counts_what_is_missing(qapp, make):
+    def size(*tools: str) -> str:
+        return f"about {sum(package.approx_mb for package in packages() if package.tool in tools):,} MB"
+
+    assert make(FakeManager(extras=("gallery-dl", "spotdl")))[0].downloadSize == size("gallery-dl", "spotdl")
+    first_run, _ = make(FakeManager(missing=("yt-dlp", "deno"), extras=("spotdl",)))
+    assert first_run.downloadSize == size("yt-dlp", "deno", "spotdl") and not first_run.gettingExtras
 
 
 def test_ffprobe_is_shown_as_part_of_ffmpeg():
@@ -247,6 +309,7 @@ def test_a_failed_extra_doesnt_stop_the_required_tools(tmp_path, monkeypatch):
     manager = ToolManager(SimpleNamespace(settings=lambda: {}, tools_root=tmp_path))  # type: ignore[arg-type]
     failing = {"gallery-dl"}
     assert manager.install(["yt-dlp", "gallery-dl", "spotdl"], lambda *args: None, threading.Event()) == ["yt-dlp", "spotdl"]
+    assert manager.unreached == ["gallery-dl"]
     failing = {"deno"}
     with pytest.raises(ToolDownloadError):
         manager.install(["deno", "gallery-dl"], lambda *args: None, threading.Event())
@@ -344,3 +407,27 @@ def test_tool_versions_read_plainly() -> None:
     assert plain_version("n7.1-20-g4f1f2d7c09-20241001") == "7.1"
     assert plain_version("N-117690-gb2f3fa6d76-20241001") == "from 1 Oct 2024"
     assert plain_version("2026.10.26") == "2026.10.26" and plain_version("") == ""
+
+
+def test_downloads_that_fail_together_all_go_on_with_the_one_update(tmp_path, monkeypatch) -> None:
+    updating, go_on, installs = threading.Event(), threading.Event(), []
+    monkeypatch.setattr(tool_manager, "managed_tools", lambda root: {"yt-dlp": "a"})
+    monkeypatch.setattr(tool_manager, "update_available", lambda package, root: True)
+    manager = ToolManager(SimpleNamespace(settings=lambda: {}, tools_root=tmp_path),  # type: ignore[arg-type]
+                          metered=lambda: False)
+
+    def install(names, _progress, _cancel):
+        installs.append(names)
+        updating.set()
+        go_on.wait(10)
+        return names
+    monkeypatch.setattr(manager, "install", install)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(manager.update_ytdlp)
+        assert updating.wait(10)
+        second = pool.submit(manager.update_ytdlp)
+        time.sleep(0.1)
+        go_on.set()
+        assert first.result(10) and second.result(10)
+    assert installs == [["yt-dlp"]]
+    assert not manager.update_ytdlp()  # one that fails later looks again only after an hour

@@ -3,16 +3,13 @@
 
 from __future__ import annotations
 
-import ctypes
 import secrets
 import shutil
-import sys
 import time
 from pathlib import Path
 
 from gfgmd.utils.logging import write_log
 
-_SYNCHRONIZE = 0x00100000
 _TRIES, _WAIT_S = 20, 0.25
 
 
@@ -56,15 +53,3 @@ def drop(folder: Path, tries: int = _TRIES) -> bool:
             time.sleep(_WAIT_S)
     write_log("A closed browser session's folder is still in use; the app deletes it at its next start.", "critical")
     return False
-
-
-def wait_for_exit(process: int, seconds: float) -> None:
-    """Wait for a browser's process to end, when the app quits with its message loop already over."""
-    if sys.platform != "win32" or not process:
-        return
-    kernel = ctypes.windll.kernel32
-    kernel.OpenProcess.restype = ctypes.c_void_p
-    handle = kernel.OpenProcess(_SYNCHRONIZE, False, process)
-    if handle:
-        kernel.WaitForSingleObject(ctypes.c_void_p(handle), int(seconds * 1000))
-        kernel.CloseHandle(ctypes.c_void_p(handle))

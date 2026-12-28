@@ -47,6 +47,7 @@ import kotlin.math.roundToInt
 import com.gfgroyal.mediadownloader.data.LibraryItem
 import com.gfgroyal.mediadownloader.data.sidecarFiles
 import com.gfgroyal.mediadownloader.data.videoQueue
+import com.gfgroyal.mediadownloader.ui.FilePictures
 import com.gfgroyal.mediadownloader.ui.theme.MediaDownloaderTheme
 import com.gfgroyal.mediadownloader.ui.turnTo
 import kotlinx.coroutines.delay
@@ -398,6 +399,7 @@ class VideoPlayerActivity : ComponentActivity() {
         savePosition()
         session?.release()
         player.release()
+        if (isFinishing) FilePictures.forget()
         super.onDestroy()
     }
 

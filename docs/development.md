@@ -29,9 +29,9 @@ Running from source keeps settings next to the code and the library and tools in
 | `python scripts/make_icons.py` | Redraw the app's and the extension's icons |
 | `python scripts/make_icon_fonts.py` | Cut Fluent System Icons down to the outlined and filled icons the gfgRoyal apps show for a chosen tab or option (needs `pip install fonttools`) |
 | `python scripts/render_screenshots.py` | Every screen, rendered offscreen into `build/renders` (`--theme`, `--size`, `--only`); `--readme` refreshes the README's `screenshots/` |
-| `./scripts/build.ps1` | Both installers and the portable exe (needs Inno Setup 6) |
+| `./scripts/build.ps1` | Both installers and the portable exe (needs Node.js 22 and Inno Setup 6) |
 
-The companion extension is in `companion/` (Node.js 22): `npm install`, `npm run build`, `npm run typecheck`, `npm run lint`, `npm test`, and `npm run test:e2e`.
+The companion extension is in `companion/` (Node.js 22): `npm install`, `npm run build`, `npm run typecheck`, `npm run lint`, `npm test`, and `npm run test:e2e`. The builds carry it in the app; from source, build it once and **Install** in Preferences hands `companion/.output/chrome-mv3` to the browser.
 
 Versions follow [Semantic Versioning](https://semver.org/); the version lives in `pyproject.toml`, and a `v<version>` tag builds and publishes a release with its notes from `release_notes/`. Every exe the build makes carries the app's name as its product name and the version from `pyproject.toml`.
 

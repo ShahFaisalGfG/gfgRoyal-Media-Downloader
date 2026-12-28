@@ -47,6 +47,12 @@ def test_parse_video_heights_subtitles_and_size() -> None:
     assert estimate_size(info["formats"], DownloadOptions(kind="audio")) == 500
 
 
+def test_a_pages_only_video_has_the_pages_title() -> None:
+    video = {"id": "harbour-1", "title": "Harbour walk (1)", "formats": []}
+    assert parse_info({**video, "extractor": "html5"}).title == "Harbour walk"
+    assert parse_info({**video, "extractor": "generic"}).title == "Harbour walk (1)"
+
+
 @pytest.mark.parametrize(("indices", "spec"), [([1, 2, 3, 5], "1:3,5"), ([7], "7"), ([], ""), ([3, 1, 2, 2, 9, 10], "1:3,9:10")])
 def test_items_spec(indices: list[int], spec: str) -> None:
     assert items_spec(indices) == spec

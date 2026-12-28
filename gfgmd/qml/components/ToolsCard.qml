@@ -3,17 +3,14 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// First run (or after a tool goes missing): get yt-dlp, FFmpeg, and Deno, with gallery-dl and spotDL,
-// in one click, or use copies already on PATH. Shown above the queue until every required program is
-// found. After that it offers gallery-dl and spotDL while either is missing (an update from a version
-// without them, or a first-run download that failed), until Not now; downloads work without them.
+// First run (or after a tool goes missing): yt-dlp, FFmpeg, and Deno, with gallery-dl and spotDL, download
+// on their own, and this card above the queue shows how far they are. Only when they can't (no connection)
+// does it offer them: Download tools, or copies already on this PC. While only gallery-dl or spotDL is
+// missing, which most downloads work without, the card shows their progress and nothing else.
 Rectangle {
     id: card
 
     signal chooseLocations()
-
-    // Only the extras are missing: the app is ready, so the card offers them and can be put off.
-    readonly property bool extrasOnly: toolsController.ready
 
     // An InfoBar, as Windows 11 draws an offer: a quiet card with its icon on an accent circle.
     implicitHeight: column.implicitHeight + 2 * Theme.spaceLg
@@ -34,8 +31,7 @@ Rectangle {
             Text {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
-                text: toolsController.busy ? "Getting the download tools..."
-                    : card.extrasOnly ? toolsController.extrasTitle : "Get the download tools"
+                text: toolsController.busy ? "Getting the download tools..." : "Get the download tools"
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontBody
                 font.weight: Font.DemiBold
@@ -45,8 +41,7 @@ Rectangle {
         Text {
             textFormat: Text.PlainText
             Layout.fillWidth: true
-            text: card.extrasOnly ? toolsController.extrasOffer
-                : (toolsController.partlyMissing ? "Some are missing or damaged. " : "")
+            text: (toolsController.partlyMissing ? "Some are missing or damaged. " : "")
                   + "Free programs from their official sources, " + toolsController.downloadSize + "."
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontBody
@@ -73,40 +68,26 @@ Rectangle {
             elide: Text.ElideRight
         }
         RowLayout {
+            visible: !toolsController.busy
             spacing: Theme.spaceSm
             AppButton {
-                visible: toolsController.canInstall && !toolsController.busy
+                visible: toolsController.canInstall
                 kind: "primary"
                 text: "Download tools"
                 iconName: "download"
                 onClicked: toolsController.installMissing()
             }
             AppButton {
-                visible: toolsController.busy
-                kind: "danger"
-                text: "Cancel"
-                iconName: "cancel"
-                onClicked: toolsController.cancel()
-            }
-            AppButton {
-                visible: !card.extrasOnly && toolsController.foundOnPath && !toolsController.busy
+                visible: toolsController.foundOnPath
                 text: "Use the installed tools"
                 iconName: "check"
                 onClicked: prefsController.saveSettings({"tools.source": "path"})
             }
             AppButton {
-                visible: !card.extrasOnly && !toolsController.busy
                 kind: "ghost"
                 text: "Choose locations"
                 iconName: "folder"
                 onClicked: card.chooseLocations()
-            }
-            AppButton {
-                visible: card.extrasOnly && !toolsController.busy
-                kind: "ghost"
-                text: "Not now"
-                toolTipText: "Later, in Preferences > Tools"
-                onClicked: toolsController.extrasLater()
             }
         }
     }

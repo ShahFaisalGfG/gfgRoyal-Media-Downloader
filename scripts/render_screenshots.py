@@ -37,14 +37,17 @@ from PySide6.QtQuick import QQuickWindow  # noqa: E402
 from PySide6.QtQuickControls2 import QQuickStyle  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from gfgmd.core.blockers import Update  # noqa: E402
+from gfgmd.services.gfglock import Overview  # noqa: E402
 from gfgmd.utils import paths  # noqa: E402
+from gfgmd.utils.paths import file_url  # noqa: E402
 
 SETTLE_S = 0.4
 # Preferences' sections, as file-name parts, in the window's order.
 PREFERENCES = ("general", "downloads", "video", "audio", "speed", "network", "subscriptions", "tools", "updates")
 # Every state rendered, in order; each is saved as <state><suffix>.png.
 STATES = ("downloads_empty", "downloads", "search", "options", "options_playlist", "browser", "library",
-          "subscriptions", "signins", "vault", "about", *(f"preferences_{name}" for name in PREFERENCES))
+          "subscriptions", "signins", "vaults", "vault_files", "about", *(f"preferences_{name}" for name in PREFERENCES))
 README = ROOT / "README.md"
 README_SHOTS = ROOT / "screenshots"
 README_SIZE = (1100, 720)
@@ -92,6 +95,11 @@ def _settle(seconds: float = SETTLE_S) -> None:
         time.sleep(0.01)
 
 
+def _no_blockers(_root: Path, _cancel: Any = None) -> Update:
+    """In place of downloading the ad blockers, which a drawn window has no use for."""
+    return Update()
+
+
 class Renderer:
     """Builds the app's controllers and window the way app.py does, on temporary folders."""
 
@@ -106,16 +114,19 @@ class Renderer:
         from gfgmd.controllers.app_ctrl import AppController
         from gfgmd.controllers.blockers_ctrl import BlockersController
         from gfgmd.controllers.browser_ctrl import BrowserController
+        from gfgmd.controllers.extension_ctrl import ExtensionController
         from gfgmd.controllers.library_ctrl import LibraryController
         from gfgmd.controllers.player_ctrl import PlayerController
         from gfgmd.controllers.prefs_ctrl import PrefsController
         from gfgmd.controllers.search_ctrl import SearchController
         from gfgmd.controllers.signins_ctrl import SignInsController
+        from gfgmd.controllers.history_ctrl import HistoryController
         from gfgmd.controllers.speed_dial_ctrl import SpeedDialController
         from gfgmd.controllers.subscriptions_ctrl import SubscriptionsController
         from gfgmd.controllers.tools_ctrl import ToolsController
         from gfgmd.controllers.update_ctrl import UpdateController
         from gfgmd.controllers.vault_ctrl import VaultController
+        from gfgmd.controllers.vault_files_ctrl import VaultFilesController
         from gfgmd.services.context import AppContext
         from gfgmd.services.notifier import Notifier
         from gfgmd.services.thumbnails import ThumbnailCache, cache_file
@@ -141,20 +152,24 @@ class Renderer:
         self.library = LibraryController(self.context)
         self.subscriptions = SubscriptionsController(self.context, self.queue, Notifier(lambda: None, lambda _path: None))
         self.sign_ins = SignInsController(self.context)
-        self.blockers = BlockersController(self.context, lambda: True)
+        self.blockers = BlockersController(self.context, lambda: True, updater=_no_blockers)
         self.browser = BrowserController(self.context, self.analyze, self.sign_ins, self.blockers)
         self.tools = ToolsController(manager)
+        self.extension = ExtensionController()
         self.vault = VaultController()
         self.vault.refresh = lambda: None  # type: ignore[method-assign]  # never asks this PC's gfgLock
+        self.vault_files = VaultFilesController(self.context, self.vault)
         controllers: dict[str, QObject] = {
             "appController": self.app_ctrl, "prefsController": self.prefs, "queueController": self.queue,
             "analyzeController": self.analyze, "browserController": self.browser,
+            "historyController": HistoryController(self.context),
             "speedDialController": SpeedDialController(self.context, fetch=lambda _address, _target: False),
-            "searchController": self.search, "libraryController": self.library,
+            "searchController": self.search, "libraryController": self.library, "extensionController": self.extension,
             "subscriptionsController": self.subscriptions, "signInsController": self.sign_ins,
             "blockersController": self.blockers, "toolsController": self.tools, "updateController": UpdateController(app_module._update_config()),
             "thumbnails": ThumbnailCache(Path(self.context.thumbnails_dir)),
             "playerController": PlayerController(self.context), "vaultController": self.vault,
+            "vaultFiles": self.vault_files,
             "notifier": Notifier(lambda: None, lambda _path: None), "windowChrome": WindowChrome(),
         }
         self._controllers = controllers  # QML's context properties hold only weak references
@@ -296,7 +311,7 @@ class Renderer:
         self.run_js("downloads.optionsOpen = true")
 
     def fill_accounts(self) -> None:
-        """Two subscriptions, two sign-ins, and two vaults."""
+        """Two subscriptions, two sign-ins, and three vaults."""
         store = self.context.store
         for title, count in (("Slow Trails", 2), ("Field Kitchen", 0)):
             sub = store.add_subscription(f"https://www.youtube.com/@{title.replace(' ', '')}", title, "youtube",
@@ -307,9 +322,39 @@ class Renderer:
         for controller in (self.subscriptions, self.sign_ins):
             controller._sync()
         self.vault._state = "ready"
-        self.vault._vaults = [{"vault_id": "1", "name": "Personal", "open": True, "found": True, "takes_locked_files": True},
-                              {"vault_id": "2", "name": "Downloads", "open": False, "found": True, "takes_locked_files": True}]
-        self.vault.changed.emit()
+        self.vault._read_at = time.monotonic()
+        vault_dir = self._vault_folder()
+        self.vault._overview = Overview([
+            {"vault_id": "1", "name": "Trips", "folder": "C:\\Vaults\\Trips", "open": True, "found": True,
+             "takes_locked_files": True, "mode": "folder", "path": str(vault_dir), "files": 8, "size": 912 * MB,
+             "minutes": 60, "seconds_left": 3600},
+            {"vault_id": "2", "name": "Downloads", "folder": "C:\\Vaults\\Downloads", "open": False, "found": True,
+             "takes_locked_files": True, "waiting_files": 3},
+            {"vault_id": "3", "name": "Documents", "folder": "C:\\Vaults\\Documents", "open": False, "found": True,
+             "takes_locked_files": False}])
+        self.vault._tell()
+
+    def _vault_folder(self) -> Path:
+        """What the open vault holds: folders, videos, a song, a picture, and a document."""
+        folder = self.folder / "Vault"
+        for name in ("Alps", "Coast"):
+            (folder / name).mkdir(parents=True, exist_ok=True)
+        for name, size in (("Sunrise above the lake.mp4", 184), ("Night drive.mp4", 312), ("Waves.mp3", 6), ("Packing list.pdf", 1)):
+            with open(folder / name, "wb") as file:
+                file.truncate(size * MB)
+        _draw_art("coast", folder / "Harbour.jpg")
+        return folder
+
+    def open_vault(self) -> None:
+        """The open vault's files, with a picture for each video."""
+        self.vault_files.open("1")
+        _settle()
+        for name, art in (("Sunrise above the lake.mp4", "lake"), ("Night drive.mp4", "night")):
+            path = str(self.folder / "Vault" / name)
+            self.vault_files._pictures[path] = ""
+            _draw_art(art, self.folder / f"{art}.jpg")
+            self.vault_files._picture_found(path, file_url(str(self.folder / f"{art}.jpg")))
+        _settle()
 
     # ── The window ────────────────────────────────────────────────────────
 
@@ -341,7 +386,7 @@ class Renderer:
         """The Preferences window, opened."""
         self.run_js("mainWin.openPreferences()")
         for window in QApplication.topLevelWindows():
-            if isinstance(window, QQuickWindow) and window.title().endswith("Preferences"):
+            if isinstance(window, QQuickWindow) and window.title().endswith("Preferences") and window.isVisible():
                 return window
         raise RuntimeError("Preferences didn't open")
 
@@ -349,14 +394,15 @@ class Renderer:
         """Let go of the window, the controllers, and the library's file."""
         self.window.close()
         self.engine.deleteLater()
-        for name in ("browserController", "speedDialController", "libraryController", "searchController", "analyzeController", "thumbnails"):
-            shutdown = getattr(self._controllers[name], "shutdown", None)
-            if shutdown is not None:
+        for controller in self._controllers.values():
+            shutdown = getattr(controller, "shutdown", None)
+            if shutdown is not None and controller is not self.queue:
                 shutdown()
         self.queue._running.clear()
         self.queue.shutdown()
         self._controllers.clear()
-        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        # Only the engine: other objects waiting to be deleted, as other tests leave, are not this one's to delete.
+        QCoreApplication.sendPostedEvents(self.engine, QEvent.Type.DeferredDelete)
         _settle()
         self.context.close()
 
@@ -401,9 +447,13 @@ def _render_states(renderer: Renderer, wanted: list[str], path: Callable[[str], 
 
     renderer.fill_library()
     renderer.fill_accounts()
-    for page, state in enumerate(("browser", "library", "subscriptions", "signins", "vault"), start=1):
+    for page, state in enumerate(("browser", "library", "subscriptions", "signins", "vaults"), start=1):
         renderer.run_js(f"mainWin.page = {page}")
         shot(state)
+    if "vault_files" in wanted:
+        renderer.open_vault()
+        shot("vault_files")
+        renderer.vault_files.close()
     renderer.run_js("mainWin.page = 0")
     if "about" in wanted:
         renderer.run_js("aboutDialog.open()")

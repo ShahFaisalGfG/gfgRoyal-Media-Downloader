@@ -70,6 +70,8 @@ def format_netscape(cookies: Iterable[Cookie]) -> str:
     """A Netscape cookies.txt that yt-dlp reads."""
     lines = [HEADER, "# Written by gfgRoyal Media Downloader for one download; deleted afterwards.", ""]
     for cookie in cookies:
+        if any(not character.isprintable() for character in cookie.domain + cookie.path + cookie.name + cookie.value):
+            continue  # a tab or a new line in it would write cookies of its own
         prefix = _HTTP_ONLY if cookie.http_only else ""
         lines.append("\t".join((
             prefix + cookie.domain,

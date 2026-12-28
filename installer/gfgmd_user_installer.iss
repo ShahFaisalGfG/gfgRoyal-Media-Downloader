@@ -6,7 +6,6 @@
 
 #define PathRoot "HKCU"
 #define PathKey "Environment"
-#define HostScope "User"
 #include "common.iss"
 
 [Setup]

@@ -5,14 +5,23 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import com.gfgroyal.mediadownloader.core.DownloadOptions
 import com.gfgroyal.mediadownloader.core.Snapshot
+import com.gfgroyal.mediadownloader.core.Source
+import com.gfgroyal.mediadownloader.core.canonicalUrl
 import com.gfgroyal.mediadownloader.core.pageSource
+import com.gfgroyal.mediadownloader.core.resolveSite
+import com.gfgroyal.mediadownloader.core.sameFile
+import com.gfgroyal.mediadownloader.core.savedAs
 import com.gfgroyal.mediadownloader.core.sourceFromUrl
 import com.gfgroyal.mediadownloader.core.text
+import com.gfgroyal.mediadownloader.core.urlSplit
 import com.gfgroyal.mediadownloader.data.AppDatabase
 import com.gfgroyal.mediadownloader.data.Job
 import com.gfgroyal.mediadownloader.data.JobOrigin
 import com.gfgroyal.mediadownloader.data.JobState
+import com.gfgroyal.mediadownloader.data.KeptCovers
 import com.gfgroyal.mediadownloader.data.LibraryItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,27 +30,33 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
+import java.io.File
 
 /**
  * The download queue: links wait here (in the database, so they survive the app and the phone being
  * restarted) and DownloadService runs them one at a time. The running download's progress is kept in
  * memory ([live]) for the screens and the notification; the database gets it every few seconds.
  */
-class DownloadQueue(private val context: Context, db: AppDatabase) {
+class DownloadQueue(private val context: Context, db: AppDatabase, private val kept: PageVideos) {
     private val jobs = db.jobs()
     private val library = db.library()
     private val running = MutableStateFlow<Map<Long, Snapshot>>(emptyMap())
     val live: StateFlow<Map<Long, Snapshot>> = running.asStateFlow()
 
     /**
-     * The details of the videos found in the Browser that aren't downloaded yet. They hold the page's cookies
-     * and addresses that run out, so they are kept in memory only: after a restart such a download asks for
-     * its page again, and a private one is gone.
+     * The details of the videos found in the Browser that aren't downloaded yet; [kept] has them for the next start.
+     * Their addresses run out after a while, and then such a download asks for its page again. A download for a vault
+     * that came from a link has its name here ([JobName]).
      */
     private val pageVideos = MutableStateFlow<Map<Long, JsonObject>>(emptyMap())
-    /** The titles of the private downloads, for the app's own screens: their rows in the database have none. */
-    val privateTitles: Flow<Map<Long, String>> = pageVideos.map { videos -> videos.mapValues { it.value["title"].text() } }
+    /** The names of the private downloads and of those for a vault, for the app's own screens: their rows in the database have none. */
+    val hiddenNames: Flow<Map<Long, JobName>> = pageVideos.map { videos -> videos.mapValues { JobName.of(it.value) } }
+    private val intoVaults = MutableStateFlow<Map<String, Set<Long>>>(emptyMap())
+    /** The downloads each vault has taken while others for it are still listed. */
+    val savedToVaults: StateFlow<Map<String, Set<Long>>> = intoVaults.asStateFlow()
     private val adding = Mutex()
     private var recovered = false
 
@@ -65,8 +80,21 @@ class DownloadQueue(private val context: Context, db: AppDatabase) {
         val vault = options.vault.isNotEmpty()
         val id = jobs.insert(Job(url = url.trim(), title = if (vault) VAULT_TITLE else title, thumbnail = if (vault) "" else thumbnail, kind = options.kind,
             optionsJson = options.validate().toJson(), sourceKind = source.kind))
+        if (vault) keepDetails(id, JobName(title, thumbnail).toDetails())
         startService()
         return id
+    }
+
+    /** Called by the runner: the site named a download for a vault, whose row doesn't. */
+    suspend fun learnName(id: Long, snap: Snapshot) {
+        val known = pageVideos.value[id]?.let(JobName::of) ?: JobName()
+        val name = known.with(snap)
+        if (name != known) keepDetails(id, name.toDetails())
+    }
+
+    private suspend fun keepDetails(id: Long, details: JsonObject) {
+        pageVideos.update { it + (id to details) }
+        withContext(Dispatchers.IO) { kept.keep(id, details) }
     }
 
     /**
@@ -80,33 +108,33 @@ class DownloadQueue(private val context: Context, db: AppDatabase) {
         val source = pageSource(info["id"].text(), page, private)
         val unnamed = private || chosen.vault.isNotEmpty()
         adding.withLock {
-            val known = if (private) null else jobs.ofPageVideo(source.sourceId).firstOrNull { sameChoices(it, chosen) }
+            val known = if (private) null else jobs.ofPageVideo(source.sourceId).firstOrNull { chosen.sameChoices(DownloadOptions.fromJson(it.optionsJson)) }
             if (known != null && known.state != JobState.FAILED && (known.state == JobState.RUNNING || known.id in pageVideos.value)) return false
             val id = known?.id ?: jobs.insert(Job(
                 url = if (private) "" else page, title = if (private) PRIVATE_TITLE else if (unnamed) VAULT_TITLE else info["title"].text(),
                 thumbnail = if (unnamed) "" else info["thumbnail"].text(), kind = chosen.kind, optionsJson = chosen.toJson(),
                 sourceKind = source.kind, origin = if (private) JobOrigin.PRIVATE else JobOrigin.PAGE,
                 sourceId = if (private) "" else source.sourceId))
-            pageVideos.update { it + (id to info) }
+            keepDetails(id, info)
             if (known != null) queueAgain(known)
         }
         startService()
         return true
     }
 
-    private fun sameChoices(job: Job, options: DownloadOptions): Boolean {
-        val listed = DownloadOptions.fromJson(job.optionsJson)
-        return listed.kind == options.kind && listed.profile == options.profile &&
-            listed.sectionStart == options.sectionStart && listed.sectionEnd == options.sectionEnd
-    }
-
     /** Called by the runner: the details a video found in the Browser downloads from; null once they are gone. */
-    suspend fun pageVideo(id: Long): JsonObject? = adding.withLock { pageVideos.value[id] }
-
-    /** Forget a page's video: it is saved, or taken off the list. */
-    fun forgetPageVideo(id: Long) {
-        pageVideos.update { it - id }
+    suspend fun pageVideo(id: Long): JsonObject? = adding.withLock {
+        pageVideos.value[id] ?: withContext(Dispatchers.IO) { kept.read(id) }?.also { info -> pageVideos.update { it + (id to info) } }
     }
+
+    /** Forget a page video's details, or a vault download's name: it is saved, or taken off the list. */
+    fun forgetDetails(id: Long) {
+        pageVideos.update { it - id }
+        kept.forget(id)
+    }
+
+    /** The pictures of saved files, for the Trash. */
+    val covers = KeptCovers(File(context.cacheDir, "covers"))
 
     /** Save the sound of a video in the Library as a song beside the others, with the audio choices in [options]. */
     suspend fun extractAudio(video: LibraryItem, options: DownloadOptions): Long {
@@ -133,15 +161,6 @@ class DownloadQueue(private val context: Context, db: AppDatabase) {
     private suspend fun queueAgain(job: Job) =
         jobs.update(job.copy(state = JobState.QUEUED, stage = "Waiting", message = "", action = "", attempts = 0))
 
-    /** Download a link again past its archive ("Download again"): the same options, recording this run only. */
-    suspend fun again(id: Long) {
-        val job = jobs.get(id)?.takeIf { it.sourceKind != JobRunner.EXTRACT } ?: return
-        val options = DownloadOptions.fromJson(job.optionsJson).copy(ignoreArchive = true)
-        jobs.update(job.copy(optionsJson = options.toJson(), state = JobState.QUEUED, stage = "Waiting", message = "",
-            action = "", attempts = 0, saved = 0, archived = 0, progress = 0.0))
-        startService()
-    }
-
     suspend fun cancel(id: Long) {
         val control = current
         if (control != null && control.jobId == id) {
@@ -151,8 +170,9 @@ class DownloadQueue(private val context: Context, db: AppDatabase) {
         val job = jobs.get(id) ?: return
         if (job.state in listOf(JobState.QUEUED, JobState.PAUSED, JobState.FAILED)) {
             JobDirs(context, id).delete()
-            forgetPageVideo(id)
-            jobs.update(job.copy(state = JobState.CANCELLED, stage = "Cancelled", finishedAt = System.currentTimeMillis()))
+            val cancelled = job.copy(state = JobState.CANCELLED, stage = "Cancelled", finishedAt = System.currentTimeMillis())
+            if (!cancelled.keepsDetails) forgetDetails(id)
+            jobs.update(cancelled)
         }
     }
 
@@ -160,11 +180,100 @@ class DownloadQueue(private val context: Context, db: AppDatabase) {
     suspend fun remove(id: Long) {
         if (current?.jobId == id) return
         JobDirs(context, id).delete()
-        forgetPageVideo(id)
+        forgetDetails(id)
         jobs.delete(id)
+        settleVaults()
     }
 
-    suspend fun clearFinished() = jobs.clearFinished()
+    /** Called by the service: all of [job] is in its vault, so it leaves the list and is only counted. */
+    suspend fun sealed(job: Job) {
+        intoVaults.update { it + (job.vault to it[job.vault].orEmpty() + job.id) }
+        remove(job.id)
+    }
+
+    /** A vault with nothing more on the way counts anew the next time. */
+    private suspend fun settleVaults() {
+        if (intoVaults.value.isEmpty()) return
+        val left = jobs.everything().filterNot { it.sealed }.map { it.vault }.toSet()
+        intoVaults.update { counts -> counts.filterKeys { it in left } }
+    }
+
+    private suspend fun forVault(vault: String): List<Job> = jobs.everything().filter { it.vault == vault }
+
+    /** Pause everything on its way into [vault]. */
+    suspend fun pauseVault(vault: String) {
+        val those = forVault(vault)
+        // The waiting ones first, or the next of them would start in the running one's place.
+        those.filter { it.state == JobState.QUEUED }.forEach { jobs.setState(it.id, JobState.PAUSED, "Paused") }
+        current?.takeIf { running -> those.any { it.id == running.jobId } }?.stop(StopReason.PAUSE)
+    }
+
+    /** Go on with what is paused or failed for [vault], but for a video only its page can bring back. */
+    suspend fun resumeVault(vault: String) =
+        forVault(vault).filterNot { it.fromPage && it.action == NEEDS_PAGE }.forEach { resume(it.id) }
+
+    /** Take everything for [vault] off the list, whatever it is doing. What the vault has stays in it. */
+    suspend fun removeVault(vault: String) {
+        for (id in forVault(vault).map { it.id }.sortedBy { it == current?.jobId }) {
+            current?.takeIf { it.jobId == id }?.stop(StopReason.CANCEL)
+            withTimeoutOrNull(STOP_MILLIS) { while (current?.jobId == id) delay(STOP_LOOK_MILLIS) }
+            remove(id)
+        }
+    }
+
+    /** List a file just saved. What it replaces goes: a file from before at the same place, and its deleted ones in the Trash. */
+    suspend fun listFile(item: LibraryItem) {
+        val replaced = library.known().filter {
+            item.path.isNotEmpty() && it.path == item.path || it.missing && it.sourceUrl.isNotEmpty() && it.sourceUrl == item.sourceUrl && it.kind == item.kind
+        }
+        library.insert(item)
+        forgetFiles(replaced)
+    }
+
+    /** Take [items] off the Library, or out of its Trash; the files themselves stay as they are. */
+    suspend fun unlist(items: List<LibraryItem>) = items.forEach {
+        library.delete(it.id)
+        withContext(Dispatchers.IO) { covers.forget(it.id) }
+    }
+
+    /** Forget saved files, and each finished download that has no other. */
+    suspend fun forgetFiles(items: List<LibraryItem>) {
+        unlist(items)
+        val left = library.known().map { it.jobId }.toSet()
+        items.map { it.jobId }.distinct().filter { it !in left && jobs.get(it)?.state == JobState.DONE }.forEach { remove(it) }
+    }
+
+    /** A file saved before; [same] when the choices asked about would give it again, and otherwise [text] says what it is. */
+    data class SavedCopy(val file: LibraryItem, val same: Boolean) {
+        val text: String get() = if (same) "Already downloaded" else "Already downloaded ${savedAs(file.kind, file.displayName)}"
+    }
+
+    /**
+     * The file that the one video or song at [url] was saved as before and that is still there, null for none. A video
+     * [fromPage] of the Browser is known by its ID only, as its page may hold others. [offered] are the link's qualities.
+     */
+    suspend fun savedCopy(url: String, source: Source, options: DownloadOptions, offered: List<Int> = emptyList(), fromPage: Boolean = false): SavedCopy? {
+        if (source.isCollection && source.kind != "generic") return null
+        val made = jobs.everything().associateBy { it.id }
+        val links = if (fromPage) emptySet() else setOf(url, canonicalUrl(source, url))
+        val found = library.everything().filter { file ->
+            file.kind != "image" && (file.sourceUrl in links || made[file.jobId]?.let { !it.fromPage && it.itemCount <= 1 && it.url in links } == true ||
+                file.mediaId.isNotEmpty() && file.mediaId == source.sourceId && resolveSite(urlSplit(file.sourceUrl).hostname).key == source.site)
+        }
+        // A page with several videos isn't one of them.
+        if (source.isCollection && found.map { it.mediaId }.distinct().size > 1) return null
+        return found.map { file ->
+            val madeWith = made[file.jobId]?.let { runCatching { DownloadOptions.fromJson(it.optionsJson) }.getOrNull() }
+            SavedCopy(file, sameFile(file.kind, file.displayName, options, madeWith, offered))
+        }.let { copies -> copies.firstOrNull { it.same } ?: copies.firstOrNull() }
+    }
+
+    suspend fun clearFinished() {
+        val over = jobs.everything().filter { it.state == JobState.DONE || it.state == JobState.CANCELLED }
+        jobs.clearFinished()
+        over.forEach { forgetDetails(it.id) }
+        settleVaults()
+    }
 
     suspend fun pauseAll() {
         jobs.pauseQueued()
@@ -177,13 +286,18 @@ class DownloadQueue(private val context: Context, db: AppDatabase) {
     }
 
     /**
-     * Downloads left running when the app was stopped go back to the queue; the service resumes them. Private
-     * ones don't outlive the app: one it was still working on when it stopped goes with its unfinished files.
+     * Downloads left running when the app was stopped, by a crash or otherwise, go back to the queue; the service
+     * resumes them. A private one goes only when nothing is left that it could go on from.
      */
-    suspend fun recover() {
+    suspend fun recover() = withContext(Dispatchers.IO) {
         if (!recovered) {
             recovered = true
-            jobs.privateLeft().filter { it !in pageVideos.value }.forEach { remove(it) }
+            // Under the lock, a video that is just being added isn't taken for one left over.
+            val left = adding.withLock { jobs.everything().filter { it.keepsDetails }.map { it.id }.toSet().also { left -> kept.all().filter { it !in left }.forEach(::forgetDetails) } }
+            left.forEach { pageVideo(it) }
+            adding.withLock {
+                jobs.privateLeft().filter { it !in pageVideos.value && VaultWaiting(JobDirs(context, it).work).isEmpty }.forEach { remove(it) }
+            }
             forgetVaultNames()
         }
         if (current == null) jobs.requeueInterrupted()
@@ -198,7 +312,10 @@ class DownloadQueue(private val context: Context, db: AppDatabase) {
         library.forgetSealed()
         for (job in jobs.everything()) when {
             job.sealed -> remove(job.id)
-            job.intoVault && !job.isPrivate && job.title != VAULT_TITLE -> jobs.update(job.copy(title = VAULT_TITLE, thumbnail = ""))
+            job.intoVault && !job.isPrivate && job.title != VAULT_TITLE -> {
+                if (!job.fromPage) keepDetails(job.id, JobName(job.title, job.thumbnail).toDetails())
+                jobs.update(job.copy(title = VAULT_TITLE, thumbnail = ""))
+            }
         }
     }
 
@@ -210,7 +327,12 @@ class DownloadQueue(private val context: Context, db: AppDatabase) {
         /** What a download from Incognito is called wherever its name would be kept. */
         const val PRIVATE_TITLE = "Private download"
 
-        /** What a download for a gfgLock vault is called everywhere: its name and picture are only in the vault. */
+        /** What a download for a gfgLock vault is called, but for the vault's own card in Downloads once it is opened. */
         const val VAULT_TITLE = "Vault download"
+
+        /** The action of a failed page video that only its page can bring back. */
+        const val NEEDS_PAGE = "open_browser"
+        private const val STOP_MILLIS = 15_000L
+        private const val STOP_LOOK_MILLIS = 100L
     }
 }

@@ -8,7 +8,7 @@
     Step 2 - Inno Setup  : the system and per-user installers in build\installer\
     Step 3 - Portable    : the single-file exe in build\, then its --self-test
 .NOTES
-    Requirements: PowerShell 7.2+, the venv from requirements.txt, and Inno Setup 6
+    Requirements: PowerShell 7.2+, the venv from requirements.txt, Node.js 22, and Inno Setup 6
 #>
 
 Set-StrictMode -Version Latest
@@ -23,6 +23,7 @@ Enable-Venv
 Assert-BuildTools -Installer
 $Meta = Get-AppMeta
 
+New-Extension
 $null = New-AppBundle -Name $Meta.FileName -Mode onedir -DistPath "dist"
 New-ConsoleExes -BundleDir (Join-Path "dist" $Meta.FileName)
 
@@ -34,7 +35,8 @@ $Installers = foreach ($Kind in "System", "User") {
 }
 
 $PortableStart = Get-Date
-$PortableExe = New-AppBundle -Name "$($Meta.FileName)_$($Meta.Version)_portable" -Mode onefile -DistPath "build"
+$PortableExe = New-AppBundle -Name "$($Meta.FileName)_$($Meta.Version)_portable" -Mode onefile -DistPath "build" `
+    -HostExe (Join-Path "dist" $Meta.FileName "$($Meta.FileName)-host.exe")
 $PortableElapsed = (Get-Date) - $PortableStart
 
 Write-Host ""

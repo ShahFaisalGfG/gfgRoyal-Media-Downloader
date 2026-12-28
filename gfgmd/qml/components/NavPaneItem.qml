@@ -4,7 +4,7 @@ import QtQuick.Layouts
 
 // One item of the navigation pane (NavPane.qml), as Windows 11 draws them: an icon and a label on a
 // rounded row that fills under the pointer and while chosen. NavPane draws the accent mark beside
-// the chosen page. Collapsed (`compact`), only the icon shows and the label becomes a tooltip.
+// the chosen page. Collapsed (`compact`), only the icon shows.
 // `iconComponent` replaces the icon (Smart Mode's bulb, a busy page's turning arrow); `checked`
 // tints a toggle such as Smart Mode with `checkedTint`.
 AbstractButton {
@@ -15,16 +15,15 @@ AbstractButton {
     property bool chosen: false
     property bool compact: false
     property color checkedTint: Theme.accentSoft
-    property string toolTipText: ""
+    // Said by screen readers after the name.
+    property string description: ""
 
     implicitHeight: 36
     implicitWidth: item.compact ? 40 : 200
     hoverEnabled: true
     focusPolicy: Qt.TabFocus
     Accessible.name: item.text
-    ToolTip.visible: (item.hovered || item.visualFocus) && (item.compact || item.toolTipText.length > 0)
-    ToolTip.text: item.toolTipText.length > 0 ? item.toolTipText : item.text
-    ToolTip.delay: 500
+    Accessible.description: item.description
 
     background: Rectangle {
         radius: Theme.radius

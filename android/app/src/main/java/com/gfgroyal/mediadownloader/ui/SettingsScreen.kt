@@ -19,31 +19,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
-import androidx.compose.material.icons.outlined.AccountCircle
-import androidx.compose.material.icons.outlined.Audiotrack
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.ClosedCaption
-import androidx.compose.material.icons.outlined.CloudDownload
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Dns
-import androidx.compose.material.icons.outlined.Fingerprint
-import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.HighQuality
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.Lyrics
-import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material.icons.outlined.NewReleases
-import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Sell
-import androidx.compose.material.icons.outlined.Translate
-import androidx.compose.material.icons.outlined.Update
+import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Update
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +46,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.gfgroyal.kit.GfgIcons
 import com.gfgroyal.kit.GfgSwitch
 import com.gfgroyal.kit.GfgTextField
 import com.gfgroyal.kit.GlassDialog
@@ -103,6 +85,7 @@ fun SettingsScreen(
     /** Show the DNS setting, which a page that couldn't open leads to; only once this screen is in place, as scrolling stops the tabs' own move. */
     seekDns: Boolean,
     onDnsShown: () -> Unit,
+    onHistory: () -> Unit,
     scrollState: ScrollState,
     contentPadding: PaddingValues,
 ) {
@@ -132,73 +115,73 @@ fun SettingsScreen(
         }
 
         SettingsSection("Video") {
-            Pick(Icons.Outlined.HighQuality, "Highest quality", FormatDefaults.HEIGHT_OPTIONS.map { it.second to it.first }, prefs.maxHeight) { value ->
+            Pick(QualityIcon, "Highest quality", FormatDefaults.HEIGHT_OPTIONS.map { it.second to it.first }, prefs.maxHeight) { value ->
                 model.updatePrefs { it.copy(maxHeight = value) }
             }
-            Pick(Icons.Outlined.Movie, "File type", FormatDefaults.CONTAINER_OPTIONS.map { it.second to it.first }, prefs.container, divider = true) { value ->
+            Pick(GfgIcons.Video, "File type", FormatDefaults.CONTAINER_OPTIONS.map { it.second to it.first }, prefs.container, divider = true) { value ->
                 model.updatePrefs { it.copy(container = value) }
             }
-            Pick(Icons.Outlined.ClosedCaption, "Subtitles", FormatDefaults.SUBTITLE_OPTIONS.map { it.second to it.first }, prefs.subtitles, divider = true) { value ->
+            Pick(CaptionsIcon, "Subtitles", FormatDefaults.SUBTITLE_OPTIONS.map { it.second to it.first }, prefs.subtitles, divider = true) { value ->
                 model.updatePrefs { it.copy(subtitles = value) }
             }
         }
 
         SettingsSection("Audio") {
-            Pick(Icons.Outlined.MusicNote, "Format", FormatDefaults.AUDIO_OPTIONS.map { it.second to it.first }, prefs.audioFormat) { value ->
+            Pick(GfgIcons.Music, "Format", FormatDefaults.AUDIO_OPTIONS.map { it.second to it.first }, prefs.audioFormat) { value ->
                 model.updatePrefs { it.copy(audioFormat = value) }
             }
-            Pick(Icons.Outlined.GraphicEq, "Quality", FormatDefaults.AUDIO_QUALITY_OPTIONS.map { it.second to it.first }, prefs.audioQuality, divider = true) { value ->
+            Pick(Icons.Rounded.GraphicEq, "Quality", FormatDefaults.AUDIO_QUALITY_OPTIONS.map { it.second to it.first }, prefs.audioQuality, divider = true) { value ->
                 model.updatePrefs { it.copy(audioQuality = value) }
             }
-            Toggle(Icons.Outlined.Lyrics, "Save lyrics", checked = prefs.lyrics) { on -> model.updatePrefs { it.copy(lyrics = on) } }
+            Toggle(LyricsIcon, "Save lyrics", checked = prefs.lyrics) { on -> model.updatePrefs { it.copy(lyrics = on) } }
             if (prefs.lyrics) {
-                Toggle(Icons.Outlined.Public, "Find lyrics online", "From LRCLIB", prefs.lyricsOnline) { on -> model.updatePrefs { it.copy(lyricsOnline = on) } }
+                Toggle(GlobeIcon, "Find lyrics online", "From LRCLIB", prefs.lyricsOnline) { on -> model.updatePrefs { it.copy(lyricsOnline = on) } }
             }
         }
 
         SettingsSection("Video player") {
-            Pick(Icons.Outlined.ClosedCaption, "Subtitles", listOf("on" to "On", "off" to "Off"),
+            Pick(CaptionsIcon, "Subtitles", listOf("on" to "On", "off" to "Off"),
                 prefs.playerSubtitles) { value -> model.updatePrefs { it.copy(playerSubtitles = value) } }
-            Pick(Icons.Outlined.Translate, "Subtitle language", listOf(LANGUAGE_PHONE to "Phone language", LANGUAGE_ORIGINAL to "First available") +
+            Pick(TranslateIcon, "Subtitle language", listOf(LANGUAGE_PHONE to "Phone language", LANGUAGE_ORIGINAL to "First available") +
                 PLAYER_LANGUAGES, prefs.playerSubtitleLanguage, divider = true) { value -> model.updatePrefs { it.copy(playerSubtitleLanguage = value) } }
-            Pick(Icons.Outlined.Audiotrack, "Audio language", listOf(LANGUAGE_ORIGINAL to "Original", LANGUAGE_PHONE to "Phone language") +
+            Pick(GfgIcons.Music, "Audio language", listOf(LANGUAGE_ORIGINAL to "Original", LANGUAGE_PHONE to "Phone language") +
                 PLAYER_LANGUAGES, prefs.playerAudioLanguage, divider = true) { value -> model.updatePrefs { it.copy(playerAudioLanguage = value) } }
-            Toggle(Icons.AutoMirrored.Outlined.PlaylistPlay, "Play the next video", checked = prefs.playerNext) { on ->
+            Toggle(Icons.AutoMirrored.Rounded.PlaylistPlay, "Play the next video", checked = prefs.playerNext) { on ->
                 model.updatePrefs { it.copy(playerNext = on) }
             }
         }
 
         SettingsSection("Covers and tags") {
-            Toggle(Icons.Outlined.Image, "Cover art", checked = prefs.embedThumbnail,
+            Toggle(GfgIcons.Image, "Cover art", checked = prefs.embedThumbnail,
                 divider = false) { on -> model.updatePrefs { it.copy(embedThumbnail = on) } }
-            Toggle(Icons.Outlined.Sell, "Title and artist tags", checked = prefs.embedMetadata) { on -> model.updatePrefs { it.copy(embedMetadata = on) } }
+            Toggle(TagIcon, "Title and artist tags", checked = prefs.embedMetadata) { on -> model.updatePrefs { it.copy(embedMetadata = on) } }
         }
 
         SignInsSection(model, onSignIn, browser::signOut)
-        BrowserSection(model, browser::clearData, seekDns, onDnsShown)
+        BrowserSection(model, browser::clearData, onHistory, seekDns, onDnsShown)
         VaultSection(model)
 
         SettingsSection("Download tools") {
-            SettingsRow("yt-dlp", subtitle = tools.version.ifEmpty { null }, icon = Icons.Outlined.CloudDownload) {
+            SettingsRow("yt-dlp", subtitle = tools.version.ifEmpty { null }, icon = CloudIcon) {
                 PillButton(if (tools.updating) "Updating" else "Update", model::updateTools, kind = PillKind.Tonal, enabled = !tools.updating)
             }
-            Toggle(Icons.Outlined.Update, "Update automatically", checked = prefs.toolsAutoUpdate) { on ->
+            Toggle(Icons.Rounded.Update, "Update automatically", checked = prefs.toolsAutoUpdate) { on ->
                 model.updatePrefs { it.copy(toolsAutoUpdate = on) }
             }
-            Pick(Icons.Outlined.NewReleases, "Release", listOf("stable" to "Stable", "nightly" to "Nightly"),
+            Pick(NewIcon, "Release", listOf("stable" to "Stable", "nightly" to "Nightly"),
                 prefs.toolsChannel, divider = true) { value -> model.updatePrefs { it.copy(toolsChannel = value, toolsTag = "") } }
         }
 
         if (BuildConfig.DEBUG) {
             SettingsSection("Testing") {
-                Toggle(Icons.Outlined.AutoAwesome, "Force simple effects", checked = prefs.forceSimpleEffects, divider = false) { on ->
+                Toggle(SparklesIcon, "Force simple effects", checked = prefs.forceSimpleEffects, divider = false) { on ->
                     model.updatePrefs { it.copy(forceSimpleEffects = on) }
                 }
             }
         }
 
         TintedCard(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-            SettingsRow("About", icon = Icons.Outlined.Info, onClick = { about = true },
+            SettingsRow("About", icon = GfgIcons.Info, onClick = { about = true },
                 subtitle = if (update is AppUpdateState.Available) "Update available" else null)
         }
     }
@@ -206,7 +189,7 @@ fun SettingsScreen(
 
 /** The Browser's search engine, the DNS server (which downloads use too), and what Normal mode has kept. */
 @Composable
-private fun BrowserSection(model: MainViewModel, onClear: () -> Unit, seekDns: Boolean, onDnsShown: () -> Unit) {
+private fun BrowserSection(model: MainViewModel, onClear: () -> Unit, onHistory: () -> Unit, seekDns: Boolean, onDnsShown: () -> Unit) {
     val prefs by model.prefs.collectAsStateWithLifecycle()
     val testing by model.testingDns.collectAsStateWithLifecycle()
     var asking by remember { mutableStateOf(false) }
@@ -219,21 +202,23 @@ private fun BrowserSection(model: MainViewModel, onClear: () -> Unit, seekDns: B
         onDnsShown()
     }
     Box(Modifier.bringIntoViewRequester(section)) { SettingsSection("Browser") {
-        Pick(Icons.Outlined.Search, "Search engine", SEARCH_OPTIONS, prefs.search) { value ->
+        Pick(Icons.Rounded.Search, "Search engine", SEARCH_OPTIONS, prefs.search) { value ->
             if (value == CUSTOM) searchAddress = true else model.updatePrefs { it.copy(search = value) }
         }
-        Pick(Icons.Outlined.Dns, "Browser and download DNS", DNS_OPTIONS, prefs.dns, divider = true, trailing = if (prefs.dns == DNS_AUTO) null else ({
+        Pick(ServerIcon, "Browser and download DNS", DNS_OPTIONS, prefs.dns, divider = true, trailing = if (prefs.dns == DNS_AUTO) null else ({
             PillButton(if (testing) "Testing" else "Test", model::testDns, kind = PillKind.Tonal, enabled = !testing)
         })) { value ->
             if (value == CUSTOM) dnsAddress = true else model.updatePrefs { it.copy(dns = value) }
         }
         BlockerRows(model)
+        Toggle(ZoomIcon, "Force zoom", "Pinch to zoom on every page", prefs.zoomAnyPage) { on -> model.updatePrefs { it.copy(zoomAnyPage = on) } }
         val activity = LocalActivity.current
         val lock = rememberScreenLock("Lock Incognito") { model.updatePrefs { it.copy(lockIncognito = !it.lockIncognito) } }
-        Toggle(Icons.Outlined.Fingerprint, "Lock Incognito", "With your fingerprint, face, or screen lock", prefs.lockIncognito) { on ->
+        Toggle(GfgIcons.Fingerprint, "Lock Incognito", "With your fingerprint, face, or screen lock", prefs.lockIncognito) { on ->
             if (on && activity != null && !hasScreenLock(activity)) model.say("Set a screen lock on your phone first") else lock()
         }
-        SettingsRow("Browsing data", subtitle = "History, sign-ins, and site data", icon = Icons.Outlined.Language, divider = true) {
+        SettingsRow("History", icon = Icons.Rounded.History, divider = true, onClick = onHistory)
+        SettingsRow("Browsing data", subtitle = "History, sign-ins, and site data", icon = GlobeIcon, divider = true) {
             PillButton("Clear", { asking = true }, kind = PillKind.Tonal)
         }
     } }
@@ -264,10 +249,10 @@ private fun BrowserSection(model: MainViewModel, onClear: () -> Unit, seekDns: B
 private fun BlockerRows(model: MainViewModel) {
     val prefs by model.prefs.collectAsStateWithLifecycle()
     val blocker by model.blocker.collectAsStateWithLifecycle()
-    Toggle(if (prefs.blockAds) FilledShieldIcon else ShieldIcon, "Block ads and trackers", "uBlock Origin's and Ghostery's lists", prefs.blockAds, onChange = model::blockAds)
+    Toggle(if (prefs.blockAds) FilledShieldIcon else GfgIcons.Shield, "Block ads and trackers", "uBlock Origin's and Ghostery's lists", prefs.blockAds, onChange = model::blockAds)
     val record = blocker.record
     if (prefs.blockAds) {
-        SettingsRow("Blocker updates", icon = Icons.Outlined.Refresh, divider = true, subtitle = when {
+        SettingsRow("Blocker updates", icon = Icons.Rounded.Refresh, divider = true, subtitle = when {
             record != null -> "Lists of " + DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(record.updated))
             blocker.busy -> "Getting the lists"
             blocker.failed -> "The lists couldn't be downloaded"
@@ -276,12 +261,12 @@ private fun BlockerRows(model: MainViewModel) {
             PillButton(if (blocker.busy) "Checking" else "Check", model::updateBlocker, kind = PillKind.Tonal, enabled = !blocker.busy)
         }
         prefs.allowedSites.forEach { site ->
-            SettingsRow(site, subtitle = "Ads are allowed", icon = ShieldIcon, divider = true) {
+            SettingsRow(site, subtitle = "Ads are allowed", icon = GfgIcons.Shield, divider = true) {
                 PillButton("Block", { model.blockAgain(site) }, kind = PillKind.Tonal)
             }
         }
     } else if (record != null) {
-        SettingsRow("Blocker lists", subtitle = formatBytes(blocker.size), icon = Icons.Outlined.Delete, divider = true) {
+        SettingsRow("Blocker lists", subtitle = formatBytes(blocker.size), icon = GfgIcons.Delete, divider = true) {
             PillButton("Remove", model::removeBlocker, kind = PillKind.Tonal, enabled = !blocker.busy)
         }
     }
@@ -334,7 +319,7 @@ private fun SignInRow(site: Site, expiry: Long?, divider: Boolean, onSignIn: (Si
     Box {
         SettingsRow(
             site.label,
-            icon = Icons.Outlined.AccountCircle,
+            icon = PersonIcon,
             divider = divider,
             subtitle = when {
                 expiry == null -> null
@@ -364,12 +349,12 @@ private fun VaultSection(model: MainViewModel) {
         if (prefs.vaultId.isEmpty()) {
             SettingsRow(
                 "Save into a vault",
-                icon = Icons.Outlined.Lock,
+                icon = GfgIcons.Lock,
                 subtitle = if (model.gfgLockInstalled) null else "Requires gfgLock",
                 onClick = if (model.gfgLockInstalled) ({ pair.launch(model.pairIntent()) }) else null,
             )
         } else {
-            Toggle(Icons.Outlined.Lock, "Save into ${prefs.vaultName.ifEmpty { "the vault" }}", checked = prefs.saveToVault, divider = false) { on -> model.updatePrefs { it.copy(saveToVault = on) } }
+            Toggle(GfgIcons.Lock, "Save into ${prefs.vaultName.ifEmpty { "the vault" }}", checked = prefs.saveToVault, divider = false) { on -> model.updatePrefs { it.copy(saveToVault = on) } }
             Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 model.openGfgLockIntent()?.let { intent -> PillButton("Open gfgLock", { context.startActivity(intent) }, kind = PillKind.Tonal) }
                 PillButton("Unpair", model::unpairVault, kind = PillKind.Ghost)

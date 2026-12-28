@@ -27,6 +27,7 @@ from gfgmd.services.context import AppContext
 from gfgmd.services import recycle as recycle_module
 from gfgmd.services.notifier import Notifier
 from gfgmd.services.tool_manager import ToolManager
+from gfgmd.system import TRASH
 from gfgmd.utils.settings import get_default_settings, load_settings, save_settings
 
 TOOLS = ToolSet("FAKE-YT-DLP", "ffmpeg", "ffprobe", "deno")
@@ -410,15 +411,15 @@ def test_the_link_box_knows_a_link_by_its_form(qapp):
     assert not app.validLink("hello there") and not app.validLink("ftp://example.com/x") and not app.validLink("")
 
 
-def test_controls_stop_moving_when_windows_animations_are_off(qapp):
-    """Theme.motion follows Windows' Animation effects, read again when a window regains focus."""
+def test_controls_stop_moving_when_the_systems_animations_are_off(qapp):
+    """Theme.motion follows the system's animation setting, read again when a window regains focus."""
     from gfgmd.controllers import app_ctrl
-    with patch.object(app_ctrl, "_system_animations", return_value=True):
+    with patch.object(app_ctrl.desktop, "animations_on", return_value=True):
         app = app_ctrl.AppController()
     assert app.animations
     changes = []
     app.animationsChanged.connect(lambda: changes.append(app.animations))
-    with patch.object(app_ctrl, "_system_animations", return_value=False):
+    with patch.object(app_ctrl.desktop, "animations_on", return_value=False):
         app.detectTheme()
         app.detectTheme()
     assert changes == [False] and not app.animations
@@ -445,13 +446,11 @@ def test_library_filters_and_recycle_bin(qapp, context, tmp_path):
     library = LibraryController(context)
     assert library.total == 2
     # The tabs, All first, each with its count under today's search and site.
-    assert [tab["label"] for tab in library.categories] == ["All 2", "Videos 1", "Audio 1", "Pictures 0"]
+    assert [tab["label"] for tab in library.categories] == ["All 2", "Videos 1", "Audio 1", "Pictures 0", "Vaults", "Trash 0"]
     assert library.model.get(0)["facts"][0]["text"] in ("MP4", "MP3")
     library.setFilters("lecture", "", "")
-    assert [tab["label"] for tab in library.categories] == ["All 1", "Videos 1", "Audio 0", "Pictures 0"]
-    assert library.total == 1 and library.model.get(0)["missing"] is False and library.model.get(0)["format"] == "MP4"
-    library.setFilters("", "audio", "")
-    assert library.model.get(0)["missing"] is True
+    assert [tab["label"] for tab in library.categories] == ["All 1", "Videos 1", "Audio 0", "Pictures 0", "Vaults", "Trash 0"]
+    assert library.total == 1 and library.model.get(0)["format"] == "MP4"
     with patch.object(recycle_module, "to_recycle_bin", return_value=True) as recycle:
         library.setFilters("", "", "")
         lecture = next(library.model.get(i) for i in range(library.model.count) if library.model.get(i)["title"] == "Lecture one")
@@ -460,7 +459,7 @@ def test_library_filters_and_recycle_bin(qapp, context, tmp_path):
     assert library.total == 1
 
 
-def test_library_keeps_a_file_windows_could_not_move(qapp, context, tmp_path):
+def test_library_keeps_a_file_that_could_not_be_moved(qapp, context, tmp_path):
     """The players let go first; a file still held elsewhere stays listed and the notice names it."""
     first, second = tmp_path / "first.mp4", tmp_path / "second.mp4"
     ids = []
@@ -484,7 +483,7 @@ def test_library_keeps_a_file_windows_could_not_move(qapp, context, tmp_path):
     assert released == [[str(first), str(second)]]
     assert not first.exists() and second.exists()
     assert [record["filepath"] for record in context.store.history()] == [str(second)]
-    assert notices == ["Couldn't move \"second.mp4\" to the Recycle Bin. Close it in other programs and try again."]
+    assert notices == ["Couldn't move \"second.mp4\" to the " + TRASH + ". Close it in other programs and try again."]
 
 
 def test_library_recycle_bin_removes_the_folders_it_empties(qapp, context, tmp_path):
@@ -548,6 +547,24 @@ def test_library_groups_a_playlists_files_in_order(qapp, context):
     library.setFilters("third", "", "")
     rows = [library.model.get(i) for i in range(library.model.count)]
     assert [(row["rowType"], row["title"]) for row in rows] == [("group", "Road Trip"), ("file", "Third")]
+
+
+def test_the_trash_lists_what_is_gone_and_forgets_it_on_request(qapp, context):
+    """Files that are gone, and only those, with their links once each by kind; a private one's name isn't shown."""
+    store = context.store
+    ids = [store.add_history(f"C:/x/{name}.mp3", kind=kind, title=name, url=url, thumbnail="", size=5, duration=60.0)
+           for name, kind, url in (("a", "audio", "https://fake.test/a"), ("b", "audio", "https://fake.test/a"),
+                                   ("c", "video", "https://fake.test/c"), ("d", "video", ""), ("e", "video", "https://fake.test/e"))]
+    store.set_missing(ids[:4], True)
+    library = LibraryController(context)
+    assert {tab["code"]: tab["label"] for tab in library.categories}["trash"] == "Trash 3" and library.total == 1
+    library.setFilters("", "trash", "")
+    assert sorted(library.allIds()) == ids[:3] and library.model.get(0)["facts"]
+    assert library.linksOf(ids[:4]) == {"audio": ["https://fake.test/a"], "video": ["https://fake.test/c"]}
+    told = []
+    library.trashChanged.connect(lambda: told.append(True))
+    library.removeFromTrash(ids[:2])
+    assert library.allIds() == [ids[2]] and told == [True] and store.history_record(ids[4]) is not None
 
 
 def test_library_works_out_the_groups_of_older_files(qapp, context):

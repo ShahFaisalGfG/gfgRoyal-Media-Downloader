@@ -78,6 +78,24 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest -q
 
+      # The companion browser extension: every build carries it for the app to hand to a browser, and
+      # its zip is the store package.
+      - name: Setup Node 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: companion/package-lock.json
+
+      - name: Build the companion extension
+        shell: pwsh
+        working-directory: companion
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw "npm ci failed (exit $LASTEXITCODE)" }
+          npm run zip
+          if ($LASTEXITCODE -ne 0) { throw "npm run zip failed (exit $LASTEXITCODE)" }
+
       # Bundles the app into dist\gfgRoyal-Media-Downloader\ (onedir, used by both installers and the
       # portable .7z) and runs the frozen exe with --self-test, then adds gfgmd.exe (the command-line
       # tool) and the companion's native-messaging host beside it.
@@ -147,7 +165,8 @@ jobs:
           VER: ${{ steps.meta.outputs.VER }}
         run: |
           . .\scripts\bundle.ps1
-          $null = New-AppBundle -Name "${env:FILE_NAME}_${env:VER}_portable" -Mode onefile -DistPath "build"
+          $null = New-AppBundle -Name "${env:FILE_NAME}_${env:VER}_portable" -Mode onefile -DistPath "build" `
+            -HostExe "dist\$env:FILE_NAME\$env:FILE_NAME-host.exe"
 
       - name: Upload the installers and portable exe for signing
         id: unsigned-packages
@@ -188,23 +207,6 @@ jobs:
         run: |
           . .\scripts\bundle.ps1
           New-PortableArchive -BundleDir "dist\$env:FILE_NAME" -ArchivePath "build\${env:FILE_NAME}_${env:VER}_portable.7z"
-
-      # The companion browser extension's store package, for loading unpacked or uploading.
-      - name: Setup Node 22
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: companion/package-lock.json
-
-      - name: Build the companion extension
-        shell: pwsh
-        working-directory: companion
-        run: |
-          npm ci
-          if ($LASTEXITCODE -ne 0) { throw "npm ci failed (exit $LASTEXITCODE)" }
-          npm run zip
-          if ($LASTEXITCODE -ne 0) { throw "npm run zip failed (exit $LASTEXITCODE)" }
 
       # update.json lists what the in-app updater installs (each installer and the portable exe,
       # with sizes and SHA-256 hashes) and is signed with UPDATE_SIGNING_KEY. --expect stops a

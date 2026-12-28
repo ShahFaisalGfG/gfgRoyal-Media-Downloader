@@ -43,14 +43,23 @@ class GfgLockInbox(private val context: Context) {
     /** gfgLock's app, to open a vault in. */
     fun openIntent(): Intent? = context.packageManager.getLaunchIntentForPackage(PACKAGE)
 
+    /** The vault [id] in gfgLock, which asks for its password, or with null all vaults; Back comes back to this app. */
+    fun vaultIntent(id: String?): Intent = Intent(ACTION_OPEN_VAULT).setPackage(PACKAGE).apply { if (id != null) putExtra("vault_id", id) }
+
+    /** gfgLock asks for the password of the vault [id], or the fingerprint or face that opens it, to start for a result (see [refusal]). */
+    fun confirmIntent(id: String): Intent = Intent(ACTION_CONFIRM).setPackage(PACKAGE).putExtra("vault_id", id)
+
+    /** Why gfgLock didn't ask; "" when the user backed out. */
+    fun refusal(data: Intent?): String = data?.getStringExtra("message").orEmpty()
+
     /**
-     * Hand [file] to the vault as [name] in its folder [into] ("Videos/Road Trip"); returns where it will
-     * appear in the vault. Throws VaultRefused with gfgLock's reason. Call from a background thread.
+     * Hand the file that [open] opens to the vault as [name] in its folder [into] ("Videos/Road Trip"); returns where
+     * it will appear in the vault. Throws VaultRefused with gfgLock's reason. Call from a background thread.
      */
-    fun add(vault: PairedVault, file: File, name: String, into: String): String {
+    fun add(vault: PairedVault, name: String, into: String, open: () -> ParcelFileDescriptor): String {
         repeat(TRIES) { attempt ->
             if (attempt > 0) Thread.sleep(WAKING_MILLIS * attempt)
-            val reply = hand(vault, file, name, into)
+            val reply = hand(vault, name, into, open)
             // gfgLock answers every call with "ok". No reply, or an empty one, comes from a gfgLock that Android
             // is only just starting for this call: versions up to 0.1.0 weren't ready for one that early.
             if (reply == null || !reply.containsKey("ok")) return@repeat
@@ -60,9 +69,12 @@ class GfgLockInbox(private val context: Context) {
         throw VaultRefused("gfgLock didn't answer. Open gfgLock once, then try again.")
     }
 
-    private fun hand(vault: PairedVault, file: File, name: String, into: String): Bundle? =
+    fun add(vault: PairedVault, file: File, name: String, into: String): String =
+        add(vault, name, into) { ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY) }
+
+    private fun hand(vault: PairedVault, name: String, into: String, open: () -> ParcelFileDescriptor): Bundle? =
         try {
-            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+            open().use { descriptor ->
                 context.contentResolver.call(INBOX_URI, "add", null, Bundle().apply {
                     putString("vault_id", vault.id)
                     putString("name", name)
@@ -96,5 +108,7 @@ class GfgLockInbox(private val context: Context) {
         /** ContentResolver.call with an authority string needs Android 10; the Uri form works on every version. */
         val INBOX_URI: Uri = Uri.parse("content://$AUTHORITY")
         const val ACTION_PAIR = "io.github.shahfaisalgfg.gfglock.action.PAIR_INBOX"
+        const val ACTION_CONFIRM = "io.github.shahfaisalgfg.gfglock.action.CONFIRM_VAULT"
+        const val ACTION_OPEN_VAULT = "io.github.shahfaisalgfg.gfglock.action.OPEN_VAULT"
     }
 }

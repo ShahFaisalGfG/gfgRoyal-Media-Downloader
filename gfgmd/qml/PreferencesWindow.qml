@@ -8,7 +8,7 @@ import QtQuick.Layouts
 import "components"
 
 // Preferences, saved as they are changed, in sections listed down the side (as in gfgLock). Theme is
-// previewed live and reconciled to the saved value when the window closes. show(name) opens it at a
+// previewed live and reconciled to the saved value when the window closes. showSection(name) turns to a
 // section: Tools from the first-run card, Network from a page whose DNS server doesn't answer.
 AppWindow {
     id: prefsWin
@@ -46,7 +46,8 @@ AppWindow {
         if (wrong) prefsToast.show(wrong)
         else if (text.trim().length === 0) box._sync()
     }
-    function show(name) { nav.currentIndex = prefsWin.sections.findIndex(section => section.name === name) }
+    // Not named show(): that would hide the window's own, which opens it.
+    function showSection(name) { nav.currentIndex = prefsWin.sections.findIndex(section => section.name === name) }
     // The subtitle languages saved as yt-dlp patterns ("en.*" is every kind of English), as plain codes.
     function subtitleCodes() {
         if (prefsWin.v("formats.subtitles") === "none") return []
@@ -257,9 +258,9 @@ AppWindow {
                         title: "Startup"
 
                         SettingRow {
-                            label: "Start with Windows"
+                            label: "Start with " + appController.systemName
                             hint: "Opens in the tray."
-                            AppSwitch { checked: prefsWin.v("startup.start_with_windows"); accessibleName: "Start with Windows"; onToggled: prefsWin.save("startup.start_with_windows", checked) }
+                            AppSwitch { checked: prefsWin.v("startup.start_with_windows"); accessibleName: "Start with " + appController.systemName; onToggled: prefsWin.save("startup.start_with_windows", checked) }
                         }
                         SettingRow {
                             label: "Start in the tray"
@@ -362,6 +363,16 @@ AppWindow {
                             label: "Cut parts at the exact times"
                             hint: "Slower: the part is converted again."
                             AppSwitch { checked: prefsWin.v("formats.exact_cut"); accessibleName: "Cut parts at the exact times"; onToggled: prefsWin.save("formats.exact_cut", checked) }
+                        }
+                    }
+                    Card {
+                        Layout.fillWidth: true
+                        title: "Vaults"
+
+                        SettingRow {
+                            label: "Remove originals"
+                            hint: "Files you add to a vault move there."
+                            AppSwitch { checked: prefsWin.v("vaults.remove_originals"); accessibleName: "Remove originals"; onToggled: prefsWin.save("vaults.remove_originals", checked) }
                         }
                     }
                     Card {
@@ -625,7 +636,7 @@ AppWindow {
                         }
                         SettingRow {
                             label: "Keep the PC responsive"
-                            hint: "Leaves a processor thread free for Windows."
+                            hint: "Leaves a processor thread free for " + appController.systemName + "."
                             AppSwitch {
                                 checked: prefsWin.v("downloads.keep_responsive")
                                 accessibleName: "Keep the PC responsive"
@@ -926,6 +937,21 @@ AppWindow {
                             }
                         }
                     }
+                    Card {
+                        Layout.fillWidth: true
+                        title: "Browser extension"
+
+                        SettingRow {
+                            label: "Chrome, Edge, Brave, Opera, and Vivaldi"
+                            hint: "Sends pages and sign-ins to the app."
+                            AppButton {
+                                text: "Install"
+                                iconName: "add"
+                                Accessible.name: "Install the browser extension"
+                                onClicked: extensionDialog.open()
+                            }
+                        }
+                    }
                 }
 
                 // Subscriptions
@@ -1213,6 +1239,11 @@ AppWindow {
             color: Theme.text
             wrapMode: Text.WordWrap
         }
+    }
+
+    ExtensionDialog {
+        id: extensionDialog
+        width: Math.min(prefsWin.width - 2 * Theme.spaceXl, 520)
     }
 
     FolderDialog {

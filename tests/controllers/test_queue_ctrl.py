@@ -1,6 +1,7 @@
 """The queue controller end to end with the fake yt-dlp: adding, running, finishing, and stopping."""
 
 import json
+import sqlite3
 import threading
 import time
 from dataclasses import replace
@@ -9,8 +10,10 @@ from unittest.mock import patch
 
 import pytest
 
-from gfgmd.controllers.queue_ctrl import QueueController, base_options
-from gfgmd.controllers.queue_rows import (collection_values, entry_row, job_key, running_values, unnamed_rows,
+from gfgmd import system
+from gfgmd.controllers import queue_ctrl
+from gfgmd.controllers.queue_ctrl import QueueController, base_options, moving_note
+from gfgmd.controllers.queue_rows import (collection_values, entry_row, job_key, job_row, running_values, vault_key, vault_row,
                                           videos_at_once_values)
 from gfgmd.core import extract, naming
 from gfgmd.core.naming import group_of
@@ -21,6 +24,7 @@ from gfgmd.core.options import DownloadOptions
 from gfgmd.core.progress import PHASE_DOWNLOAD, Snapshot
 from gfgmd.core.runner import run_to_completion
 from gfgmd.core.sources import Source
+from gfgmd.core.store import TRASH
 from gfgmd.core.tools import ToolSet
 from gfgmd.services import recycle as recycle_module
 from gfgmd.services.context import AppContext
@@ -201,7 +205,7 @@ def test_a_saved_entry_shows_its_files_facts_and_its_length():
     job = {"id": 1, "state": "running", "options_json": "{}", "url": "u", "site": "youtube"}
     item = {"item_id": "a", "title": "A", "url": "", "thumbnail": "", "state": "done", "message": "", "duration": 60.0}
     record = {"filepath": "C:/V/A (720p).mp4", "kind": "video", "height": 720, "duration": 1887.0, "size": 3_000_000,
-              "subtitles": 1, "lyrics": 0}
+              "subtitles": 1, "lyrics": 0, "finished": 5.0}
     row = entry_row(job, item, 1, "video", record, None)
     assert (row["statusText"], row["duration"], row["lastFile"]) == ("Saved", "31:27", "C:/V/A (720p).mp4")
     assert [fact["text"] for fact in row["facts"]] == ["MP4 720p", "31:27", "2.9 MB", ""]
@@ -388,16 +392,6 @@ def test_quit_when_done_is_handed_to_the_app(qapp, queue):
     assert asked == [True] and not power.called and queue.whenDone == "nothing"
 
 
-def test_download_again_keeps_the_files_type(qapp, queue, context):
-    """A song downloaded again stays a song in its format, an MKV stays an MKV, whatever the switch says."""
-    queue.pauseAll()
-    queue.download_again("https://fake.test/ok", "audio", "flac")
-    queue.download_again("https://fake.test/flaky", "video", "mkv")
-    song, video = (json.loads(job["options_json"]) for job in context.store.jobs())
-    assert (song["kind"], song["audio_format"], song["ignore_archive"]) == ("audio", "flac", True)
-    assert (video["kind"], video["container"]) == ("video", "mkv")
-
-
 def test_interrupted_jobs_resume_on_start(qapp, context, fake_ytdlp):
     """They start at once, not at the queue's first tick 15 seconds later."""
     job_id = context.store.add_job("https://fake.test/ok", "generic", "https://fake.test/ok", "fake.test",
@@ -557,19 +551,89 @@ def test_the_same_video_again_plays_the_file_already_downloaded(qapp, queue, con
     queue.resumeAll()
     assert wait_for(qapp, lambda: states(context) == ["done"] and context.store.history())
     first = context.store.history()[0]["filepath"]
-    queue.addLinks("https://fake.test/ok", "video")
+    assert queue.addJob("https://fake.test/ok", {"kind": "video"}, [], "", "", 0.0)
     assert wait_for(qapp, lambda: states(context) == ["done", "done"])
     again = context.store.jobs()[1]
     assert again["message"] == "Already downloaded" and again["title"] == "Clip"
     assert queue.model.get(1)["lastFile"] == first and len(context.store.history()) == 1
     # Download again ignores the archive and saves a second copy.
     assert queue.model.get(1)["canRedownload"] is True
-    queue.downloadAgain(again["id"])
-    assert wait_for(qapp, lambda: states(context) == ["done", "done"] and len(context.store.history()) == 2)
-    assert context.store.job(again["id"])["message"] == "1 video saved"
+    assert queue.addJob(again["url"], {"kind": "video", "ignore_archive": True}, [], "Clip", "", 0.0)
+    assert wait_for(qapp, lambda: states(context) == ["done"] * 3 and len(context.store.history()) == 2)
+    third = context.store.jobs()[2]
+    assert third["message"] == "1 video saved"
     # Try again goes back to the archive's rule.
-    queue.retry(again["id"])
-    assert wait_for(qapp, lambda: context.store.job(again["id"])["message"] == "Already downloaded")
+    queue.retry(third["id"])
+    assert wait_for(qapp, lambda: context.store.job(third["id"])["message"] == "Already downloaded")
+
+
+def test_a_deleted_files_download_leaves_the_list_and_comes_back_with_it(qapp, queue, context):
+    queue.addLinks("https://fake.test/ok", "video")
+    assert wait_for(qapp, lambda: states(context) == ["done"] and context.store.history())
+    record = context.store.history()[0]
+    before = queue.model.get(0)
+    context.store.set_missing([record["id"]], True)
+    queue.files_changed()
+    assert job_rows(queue) == [] and len(context.store.jobs()) == 1
+    context.store.set_missing([record["id"]], False)
+    queue.files_changed()
+    assert queue.model.get(0) == before and before["lastFile"] == record["filepath"]
+
+
+def test_a_download_goes_with_its_last_file_in_the_trash(qapp, queue, context):
+    queue.addLinks("https://fake.test/ok", "video")
+    assert wait_for(qapp, lambda: states(context) == ["done"] and context.store.history())
+    record = context.store.history()[0]
+    context.store.set_missing([record["id"]], True)
+    queue.files_changed()
+    context.store.delete_history([record["id"]])
+    queue.trash_changed()
+    assert context.store.jobs() == [] and job_rows(queue) == []
+
+
+def test_a_link_whose_file_is_there_asks_first(qapp, queue, context):
+    """The same choices ask to open the file or download it again; others only say what is there."""
+    asked, said = [], []
+    queue.repeatQuestion.connect(asked.append)
+    queue.notice.connect(said.append)
+    queue.addLinks("https://fake.test/ok", "video")
+    assert wait_for(qapp, lambda: states(context) == ["done"] and context.store.history()) and not asked
+    assert queue.addLinks("https://fake.test/ok", "video") == 1 and asked == [1]
+    assert queue.repeated["same"] and queue.repeated["path"] == context.store.history()[0]["filepath"]
+    queue.answerRepeats(False)
+    assert states(context) == ["done"] and queue.repeated == {}
+    queue.addLinks("https://fake.test/ok", "video")
+    queue.answerRepeats(True)
+    assert wait_for(qapp, lambda: len(context.store.history()) == 2 and states(context) == ["done", "done"])
+    queue.addLinks("https://fake.test/ok", "audio")
+    assert asked == [1, 1] and said[-1].startswith("Already downloaded in ") and len(context.store.jobs()) == 3
+
+
+def test_downloading_again_takes_the_old_file_out_of_the_trash(qapp, queue, context):
+    queue.addLinks("https://fake.test/ok", "video")
+    assert wait_for(qapp, lambda: states(context) == ["done"] and context.store.history())
+    first = context.store.history()[0]
+    Path(first["filepath"]).unlink()
+    context.store.set_missing([first["id"]], True)
+    queue.files_changed()
+    assert context.store.history_ids(kind=TRASH) == [first["id"]]
+    queue.addLinks("https://fake.test/ok", "video", "video")
+    assert wait_for(qapp, lambda: context.store.history() and states(context) == ["done"])
+    assert context.store.history_ids(kind=TRASH) == [] and len(job_rows(queue)) == 1
+
+
+def test_a_download_shows_its_files_own_picture_unless_it_is_kept_from_others():
+    """Without one from its site; a private or a vault download's never goes into the cache on disk."""
+    record = {"filepath": "C:/Music/a.mp3", "kind": "audio", "finished": 5.0, "duration": 0, "size": 1}
+
+    def shown(origin="user", vault="", thumbnail=""):
+        job = {"id": 1, "options_json": json.dumps({"kind": "audio", "vault": vault}), "state": "done", "message": "", "not_before": 0,
+               "items_total": 0, "origin": origin, "title": "A", "url": "", "thumbnail": thumbnail, "action": "", "output_root": "",
+               "skip_ids_json": "", "site": "x"}
+        return job_row(job, "", record["filepath"], {}, False, "audio", record)["thumbnail"]
+    assert shown() == "picture:audio:5:C:/Music/a.mp3"
+    assert shown(thumbnail="https://fake.test/a.jpg") == "https://fake.test/a.jpg"
+    assert shown(origin="private") == shown(vault="v1") == ""
 
 
 def test_a_video_whose_file_is_gone_downloads_again(qapp, queue, context):
@@ -678,7 +742,7 @@ def test_actions_on_several_downloads_at_once(qapp, queue, context):
     with patch.object(recycle_module, "to_recycle_bin", return_value=True):
         queue.applyToJobs("remove_saved", ids)
     assert context.store.jobs() == [] and context.store.history() == []
-    assert notices[-1] == "Moved 3 files to the Recycle Bin."
+    assert notices[-1] == f"Moved 3 files to the {system.TRASH}."
     queue.applyToJobs("unknown", ids)  # ignored
 
 
@@ -821,9 +885,10 @@ def test_picked_flags_say_what_the_selection_allows(qapp, queue, context):
     queue.pauseAll()
     queue.addLinks("https://fake.test/ok", "video")
     job_id = context.store.jobs()[0]["id"]
-    assert queue.pickedFlags([job_id]) == {"canPause": True, "canResume": False, "canRetry": False}
+    nothing_saved = {"canRetry": False, "hasFiles": False, "hasVideos": False}
+    assert queue.pickedFlags([job_id]) == {"canPause": True, "canResume": False, **nothing_saved}
     queue.pause(job_id)
-    assert queue.pickedFlags([job_id]) == {"canPause": False, "canResume": True, "canRetry": False}
+    assert queue.pickedFlags([job_id]) == {"canPause": False, "canResume": True, **nothing_saved}
 
 
 def test_files_are_grouped_by_their_playlist_folder(tmp_path):
@@ -1020,15 +1085,13 @@ def test_a_spotify_album_downloads_its_songs_from_youtube(qapp, queue, context, 
 
 
 def test_download_again_saves_a_picture_again(qapp, queue, context, tmp_path):
-    """Download again on a library picture saves it once more, past the pictures archive."""
-    queue.addLinks("https://imgur.com/a/album1", "video")
+    """Download again on a picture saves it once more, past the pictures archive."""
+    link = "https://imgur.com/a/album1"
+    queue.addLinks(link, "video")
     assert wait_for(qapp, lambda: states(context) == ["done"])
-    queue.download_again("https://imgur.com/a/album1", "photo", "jpg")
+    assert queue.addJob(link, {"kind": "photo", "ignore_archive": True}, [], "Album", "", 0.0)
     assert wait_for(qapp, lambda: states(context) == ["done", "done"])
-    again = context.store.jobs()[1]
-    options = json.loads(again["options_json"])
-    assert (options["kind"], options["ignore_archive"]) == ("photo", True)
-    assert again["message"] == "3 pictures saved"
+    assert context.store.jobs()[1]["message"] == "3 pictures saved"
 
 
 def job_rows(queue) -> list[dict]:
@@ -1185,6 +1248,16 @@ def test_a_running_list_hears_what_was_asked_of_its_videos(qapp, queue, context,
         del queue._running[job_id]
 
 
+def test_save_to_vault_off_keeps_one_download_in_the_folders(qapp, queue, context):
+    settings = load_settings()
+    settings["downloads"].update(vault="a1", vault_name="Personal", vault_pin="fp")
+    save_settings(settings)
+    assert queue.addLinksWith("https://fake.test/in", {"kind": "video"}) == 1
+    assert queue.addLinksWith("https://fake.test/out", {"kind": "video", "vault": "", "vault_pin": ""}) == 1
+    vaults = {job["url"]: json.loads(job["options_json"])["vault"] for job in context.store.jobs()}
+    assert vaults == {"https://fake.test/in": "a1", "https://fake.test/out": ""}
+
+
 def test_a_download_bound_for_a_vault_is_sealed_and_kept_out_of_the_library(qapp, queue, context):
     """With "Save new downloads in a vault", the saved file goes to gfgLock's sealer, not the Library."""
     settings = load_settings()
@@ -1210,16 +1283,104 @@ def test_a_download_bound_for_a_vault_is_sealed_and_kept_out_of_the_library(qapp
     job = context.store.jobs()[0]
     assert queue._job_archive(job) == str(context.job_dir(job["id"]) / VAULT_ARCHIVE)
     assert not (Path(job["output_root"]) / ".archives").exists()
-    # The list doesn't say what it is, and forgets it once gfgLock has the file.
+    # The list says only that the vault has a download, and forgets it once gfgLock has the file.
     row = queue.model.get(0)
-    assert (row["title"], row["url"], row["thumbnail"], row["lastFile"]) == ("Vault download", "", "", "")
+    assert queue.model.rowCount() == 1 and queue.jobCount == 0
+    assert (row["rowType"], row["title"], row["url"], row["thumbnail"]) == ("vault", "Personal", "", "")
+    assert "Clip" not in str(row) and "fake.test" not in str(row)
     context.store.update_job(job["id"], thumbnail="https://fake.test/clip.jpg")
     context.thumbnails_dir.mkdir(parents=True, exist_ok=True)
     picture = cache_file(context.thumbnails_dir, "https://fake.test/clip.jpg")
     picture.write_bytes(b"x")
-    queue._vaultReport.emit("Saved 1 file into the vault Personal.", job["id"], True)
+    queue._vaultReport.emit("Saved 1 file into the vault Personal.", batch, True)
     assert context.store.jobs() == [] and queue.model.rowCount() == 0
     assert not picture.exists()
+
+
+def _library_file(context, root: Path, name: str, **values) -> int:
+    path = root / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x")
+    return context.store.add_history(str(path), title=path.stem, output_root=str(root), **{"kind": "video", **values})
+
+
+def test_moving_picked_files_to_a_vault_forgets_those_that_went_in(queue, context, tmp_path):
+    """Whatever stayed behind keeps its record; a list's folder and its place in Downloads go with its last file."""
+    settings = load_settings()
+    settings["downloads"].update(vault="a1", vault_name="Personal", vault_pin="fp")
+    save_settings(settings)
+    root = tmp_path / "Videos"
+    clip = _library_file(context, root, "Clip.mp4", thumbnail="https://fake.test/clip.jpg")
+    (root / "Clip.en.srt").write_text("x")
+    (root / "Clip.mp3").write_text("a song of the same name, which wasn't picked")
+    first = _library_file(context, root, "Talks/One.mp4", group_title="Channel · Talks", group_key="t")
+    song = _library_file(context, root, "Song.mp3", kind="audio")
+    context.thumbnails_dir.mkdir(parents=True, exist_ok=True)
+    picture = cache_file(context.thumbnails_dir, "https://fake.test/clip.jpg")
+    picture.write_bytes(b"x")
+    sealed: list = []
+    queue._vault_sealer.seal = sealed.append
+    queue.moveToVault([clip, first, song], "a1", "Personal")
+    assert [f.name for batch in sealed for beside in batch.beside.values() for f in beside] == ["Clip.en.srt"]
+    assert {(b.into, tuple(f.name for f in b.files), b.pin) for b in sealed} == {
+        ("Videos", ("Clip.mp4",), "fp"), ("Videos/Channel/Talks", ("One.mp4",), "fp"),
+        ("Music", ("Song.mp3",), "fp")}
+    for batch in sealed:
+        kept = batch.into == "Music"
+        for file in batch.files:
+            file.unlink()  # the song only by accident: it isn't in the vault, so it isn't forgotten
+            if not kept:
+                batch.gone.add(file)
+        queue._vaultReport.emit("", batch, not kept)
+    assert [record["id"] for record in context.store.history()] == [song]
+    assert not picture.exists() and not (root / "Talks").exists() and root.exists()
+    (root / "Song.mp3").write_bytes(b"x")
+    queue.moveToVault([song], "b2", "Other")
+    assert sealed[-1].pin == ""  # the pinned key is the downloads' vault's
+
+
+def test_moving_a_download_to_a_vault_takes_it_off_the_list(qapp, queue, context):
+    queue.addLinks("https://fake.test/ok", "video")
+    assert wait_for(qapp, lambda: states(context) == ["done"])
+    job = context.store.jobs()[0]
+    assert queue.pickedFlags([job["id"]])["hasFiles"] and queue.pickedFlags([job["id"]])["hasVideos"]
+    sealed: list = []
+    queue._vault_sealer.seal = sealed.append
+    queue.moveJobsToVault([job["id"]], "a1", "Personal")
+    assert moving_note().is_file()
+    for file in sealed[0].files:
+        file.unlink()
+        sealed[0].gone.add(file)
+    queue._vaultReport.emit("", sealed[0], True)
+    assert context.store.jobs() == [] and context.store.history() == [] and queue.model.rowCount() == 0
+    assert not moving_note().exists()
+
+
+def test_a_move_that_ended_after_the_app_closed_is_settled_at_the_next_start(queue, context, tmp_path):
+    went, stayed = (_library_file(context, tmp_path / "Videos", name) for name in ("Went.mp4", "Stayed.mp4"))
+    queue._vault_sealer.seal = lambda _batch: None
+    queue.moveToVault([went, stayed], "a1", "Personal")
+    (tmp_path / "Videos" / "Went.mp4").unlink()
+    queue._moving = {}  # as a new start has it
+    queue._finish_moves()
+    assert [record["id"] for record in context.store.history()] == [stayed]
+    assert not moving_note().exists()
+
+
+def test_an_already_downloaded_row_stands_for_the_librarys_file(qapp, queue, context):
+    """Its menu acts on that file, and one that is there comes before a deleted one of the type asked for."""
+    queue.addLinks("https://fake.test/ok", "video")
+    assert wait_for(qapp, lambda: states(context) == ["done"])
+    record = context.store.history()[0]
+    queue.addJob("https://fake.test/ok", {"kind": "video"}, [], "", "", 0.0)
+    assert wait_for(qapp, lambda: states(context) == ["done", "done"])
+    again = next(job["id"] for job in context.store.jobs() if job["id"] != record["job_id"])
+    assert queue.savedIds([again]) == [record["id"]]
+    other = _library_file(context, Path(record["filepath"]).parent, "Clip.mkv", video_id=record["video_id"], site=record["site"],
+                          url=record["url"])
+    Path(record["filepath"]).unlink()
+    context.store.set_missing([record["id"]], True)
+    assert queue._existing_file(context.store.job(again), [record["video_id"]], there=False)["id"] == other
 
 
 def test_a_vault_download_whose_files_stayed_behind_stays_in_the_list(qapp, queue, context):
@@ -1227,7 +1388,7 @@ def test_a_vault_download_whose_files_stayed_behind_stays_in_the_list(qapp, queu
     settings = load_settings()
     settings["downloads"].update(vault="a1", vault_name="Personal", vault_pin="fp")
     save_settings(settings)
-    queue._vault_sealer.seal = lambda batch: queue._vaultReport.emit("It needs gfgLock.", batch.job_id, False)
+    queue._vault_sealer.seal = lambda batch: queue._vaultReport.emit("It needs gfgLock.", batch, False)
     queue.addLinks("https://fake.test/ok", "video")
     assert wait_for(qapp, lambda: states(context) == ["done"])
     queue._drop_sealed_left()
@@ -1238,14 +1399,111 @@ def test_a_vault_download_whose_files_stayed_behind_stays_in_the_list(qapp, queu
     assert context.store.jobs() == []
 
 
-def test_a_vault_downloads_rows_keep_a_link_only_to_open_its_page():
-    job = {"rowType": "job", "kind": "video", "number": 0, "title": "Clip", "url": "https://fake.test/v", "site": "Fake",
-           "message": "", "detail": "Fake", "action": ""}
-    entry = {**job, "rowType": "entry", "number": 3, "detail": "Not available"}
-    rows = unnamed_rows([dict(job), entry], "Vault download")
-    assert [row["title"] for row in rows] == ["Vault download", "Video 3"]
-    assert [row["url"] for row in rows] == ["", ""] and rows[0]["detail"] == "" and rows[1]["detail"] == "Not available"
-    assert unnamed_rows([{**job, "action": "open_browser"}], "Vault download")[0]["url"] == "https://fake.test/v"
+def _vault_job(context, vault: str, title: str, state: str = "paused", **fields) -> int:
+    job_id = context.store.add_job(f"https://fake.test/{title}", "video", title, "fake", {"kind": "video", "vault": vault}, "",
+                                   title=title, thumbnail=f"https://img.fake.test/{title}")
+    context.store.update_job(job_id, state=state, **fields)
+    return job_id
+
+
+def _shown(queue) -> list[tuple[str, str]]:
+    return [(row["rowType"], row["title"]) for row in queue.model.rows()]
+
+
+def test_a_locked_vaults_downloads_are_not_in_the_list(queue, context):
+    """Its row stands for them, without a word on what they are, until the vault is unlocked here."""
+    secret = _vault_job(context, "a1", "Secret", state="failed", message="Secret isn't available", action="open_browser")
+    _vault_job(context, "b2", "Other")
+    _vault_job(context, "", "Plain")
+    hidden = []
+    queue.vaultsHidden.connect(lambda: hidden.append(True))
+    queue.set_vaults({"a1": "Personal", "b2": "Work"}, set())
+    assert _shown(queue) == [("vault", "Personal"), ("vault", "Work"), ("job", "Plain")]
+    rows = str(queue.model.rows())
+    assert "Secret" not in rows and "Other" not in rows and queue.jobCount == 1
+    assert "1 needs attention" in queue.model.get(0)["detail"]
+    queue.set_vaults({"a1": "Personal", "b2": "Work"}, {"a1"})
+    assert _shown(queue) == [("vault", "Personal"), ("job", "Secret"), ("vault", "Work"), ("job", "Plain")]
+    row = queue.model.get(1)
+    assert row["inVault"] and row["thumbnail"] == "https://img.fake.test/Secret" and not row["canRedownload"]
+    assert not hidden and queue.model.get(0)["expanded"] and queue.vaultJobs("a1") == [secret]
+    queue.set_vaults({"a1": "Personal", "b2": "Work"}, set())
+    assert "Secret" not in str(queue.model.rows()) and hidden == [True]
+
+
+def test_a_download_for_a_vault_leaves_no_thumbnail_on_the_disk(queue, context):
+    """Download options cached it; other downloads keep theirs."""
+    shown = [f"https://img.fake.test/{name}.jpg" for name in ("vault", "plain")]
+    kept = [cache_file(context.thumbnails_dir, url) for url in shown]
+    for path in kept:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"picture")
+    queue.pauseAll()
+    for url, vault in zip(shown, ("a1", ""), strict=True):
+        queue._add("https://fake.test/v", Source("video", "v", "fake", ""), DownloadOptions(vault=vault, vault_pin="f" * 32 if vault else ""),
+                   thumbnail=url)
+    assert [path.exists() for path in kept] == [False, True]
+
+
+def test_a_vaults_downloads_move_among_themselves(queue, context):
+    first, plain, second = _vault_job(context, "a1", "One"), _vault_job(context, "", "Plain"), _vault_job(context, "a1", "Two")
+    queue.set_vaults({"a1": "Personal"}, {"a1"})
+    assert _shown(queue) == [("vault", "Personal"), ("job", "One"), ("job", "Two"), ("job", "Plain")]
+    assert [row["canMoveUp"] for row in queue.model.rows() if row["rowType"] == "job"] == [False, True, False]
+    queue.move(second, -1)
+    assert _shown(queue)[1:3] == [("job", "Two"), ("job", "One")]
+    queue.move(plain, 1)  # nothing outside the vault to pass
+    assert [job["id"] for job in context.store.jobs()][-1] in (plain, first)
+    assert _shown(queue)[-1] == ("job", "Plain")
+
+
+def test_a_locked_vaults_downloads_can_be_paused_resumed_and_removed(queue, context):
+    queue.pauseAll()
+    waiting, failed = _vault_job(context, "a1", "One", state="queued"), _vault_job(context, "a1", "Two", state="failed")
+    plain = _vault_job(context, "", "Plain", state="queued")
+    queue.set_vaults({"a1": "Personal"}, set())
+    queue.applyToVault("pause", "a1")
+    assert [context.store.job(job)["state"] for job in (waiting, failed, plain)] == ["paused", "failed", "queued"]
+    row = queue.model.get(queue.model.row_of(vault_key("a1")))
+    assert row["canResume"] and row["canRetry"] and not row["canPause"]
+    queue.applyToVault("resume", "a1")
+    queue.applyToVault("retry", "a1")
+    assert [context.store.job(job)["state"] for job in (waiting, failed)] == ["queued", "queued"]
+    queue.applyToVault("remove", "a1")  # only by its ids, after the question
+    assert len(queue.vaultJobs("a1")) == 2
+    queue.applyToJobs("remove", queue.vaultJobs("a1"))
+    assert _shown(queue) == [("job", "Plain")]
+
+
+def test_a_vaults_total_counts_what_is_saved_and_never_goes_back(queue, context):
+    one, two = _vault_job(context, "a1", "One"), _vault_job(context, "a1", "Two")
+    queue.set_vaults({"a1": "Personal"}, set())
+    queue._furthest.update({one: 1.0, two: 0.5})
+    queue._sync_model()
+    row = queue.model.get(0)
+    assert (row["progress"], row["itemText"]) == (0.75, "0 of 2 saved")
+    context.store.update_job(one, state="done", files_done=1)
+    queue._sealing[one] = 0
+    assert queue._drop_sealed(one)
+    queue._sync_model()
+    row = queue.model.get(0)
+    assert (row["progress"], row["itemText"], row["statusText"]) == (0.75, "1 of 2 saved", "Paused")
+    queue.remove(two, False)
+    assert queue.model.rowCount() == 0
+    _vault_job(context, "a1", "Three")
+    queue._sync_model()
+    assert queue.model.get(0)["itemText"] == ""  # a new card counts anew
+
+
+def test_a_vault_row_says_how_its_downloads_are_doing():
+    def row(*states: str, saved: int = 0, left: int = 0, speed: float = 0.0) -> dict:
+        jobs = [{"id": number, "state": state} for number, state in enumerate(states)]
+        return vault_row("a1", "Personal", jobs, saved, {0: 0.5}, left, speed, False)
+    running = row("running", "queued", saved=2, speed=2 * 1024 * 1024)
+    assert (running["statusText"], running["itemText"], running["detail"]) == ("Downloading", "2 of 4 saved", "62%  ·  2.0 MB/s")
+    assert row("queued")["statusText"] == "Waiting" and row("failed", "needs_auth")["detail"].endswith("2 need attention")
+    assert row("done")["statusText"] == "Saving to the vault" and row("done", left=1)["statusText"] == "Not finished"
+    assert row("cancelled")["statusText"] == "Cancelled" and row("cancelled")["detail"] == ""
 
 
 def test_save_as_auto_queues_each_link_as_its_own_kind_and_pictures_forces_pictures(queue, monkeypatch):
@@ -1365,3 +1623,24 @@ def test_private_downloads_do_not_outlive_the_app(qapp, queue, context, tmp_path
     again = QueueController(context, ToolManager(context), Notifier(lambda: None, lambda path: None))
     assert context.store.jobs() == [] and not partial.parent.exists() and not notes.parent.exists()
     again.shutdown()
+
+
+def test_a_download_that_ends_on_a_full_drive_is_recorded_once_there_is_room(qapp, queue, context, monkeypatch):
+    monkeypatch.setattr(queue_ctrl, "RECORD_AGAIN_MS", 100)
+    record, refused, said = context.store.add_history, [], []
+    queue.notice.connect(said.append)
+
+    def full(filepath, **fields):
+        if len(refused) < 3:
+            refused.append(filepath)
+            error = sqlite3.OperationalError("database or disk is full")
+            error.sqlite_errorcode = sqlite3.SQLITE_FULL
+            context.store.on_trouble(error)
+            raise error
+        return record(filepath, **fields)
+    monkeypatch.setattr(context.store, "add_history", full)
+    queue.addLinks("https://fake.test/ok", "video")
+    assert wait_for(qapp, lambda: states(context) == ["done"])
+    assert len(refused) == 3 and [row["filepath"] for row in context.store.history()] == [refused[0]]
+    assert queue.busy is False
+    assert said.count("The drive with the app's data is full. Free up some space.") == 1

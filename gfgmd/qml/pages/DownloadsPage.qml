@@ -19,21 +19,25 @@ Item {
     id: page
 
     signal openPreferences()
+    signal vaultsRequested()
     signal signInRequested(string siteKey)
     signal openBrowser(string url)
 
     property bool optionsOpen: false
     // Download options show (or the link is being read).
-    readonly property bool optionsShown: page.optionsOpen && (analyzeController.busy || analyzeController.hasResult)
+    readonly property bool optionsShown: page.optionsOpen && !analyzeController.inBrowser && (analyzeController.busy || analyzeController.hasResult)
     // The tallest the options and a search's results grow: most of the page when it is short, or with
     // nothing in the list below.
     readonly property real panelHeight: Math.max(240, queueView.count > 0 && page.height >= 600 ? page.height * 0.62
         : page.height - 2 * Theme.spaceXl - Theme.controlHeight - Theme.spaceLg)
     // The Video | Audio switch, and Smart Mode (Download downloads at once with the defaults).
     // "Save as": auto (picked from each link), video, audio, or photo (a post's pictures).
+    // Download again starts from its file's own type, which leaves the switch's own choice as it was.
+    property string onceKind: ""
+    readonly property bool again: page.optionsShown && page.onceKind.length > 0
     readonly property string kind: {
         prefsController.revision
-        var chosen = prefsController.value("downloads.kind")
+        var chosen = page.again ? page.onceKind : prefsController.value("downloads.kind")
         return ["auto", "video", "audio", "photo"].indexOf(chosen) >= 0 ? chosen : "auto"
     }
     readonly property bool smart: { prefsController.revision; return prefsController.value("downloads.smart_mode") !== false }
@@ -51,6 +55,26 @@ Item {
     }
     function removeJob(jobId, title) {
         page.removeJobs([jobId], title)
+    }
+
+    // ── A vault's downloads ──────────────────────────────────────────────
+
+    // Its password shows them; without gfgLock, the Vaults tab says what to do.
+    function openVault(vaultId, name) {
+        if (vaultController.state === "checking") return
+        var vault = vaultController.vaults.find(known => known.vaultId === vaultId)
+        if (vaultController.state !== "ready" || !vault) page.vaultsRequested()
+        else if (vault.problem) appController.notice(vault.problem)
+        else {
+            passwordDialog.ask(vault, "unlock")
+            vaultController.refresh()  // it may have been unlocked in gfgLock since
+        }
+    }
+    function toggleVault(row) {
+        queueController.applyToVault(row.canPause ? "pause" : row.canResume ? "resume" : "retry", row.vaultId)
+    }
+    function removeVault(row) {
+        page.removeJobs(queueController.vaultJobs(row.vaultId), row.title)
     }
 
     // ── Picking several downloads ────────────────────────────────────────
@@ -72,21 +96,43 @@ Item {
         var to = Math.max(selection.anchor < 0 ? index : selection.anchor, index)
         selection.addRange(page.jobIds(from, to))
     }
+    function toggleRow(index) {
+        var row = queueController.model.get(index)
+        if (row.rowType === "job") selection.toggle(row.jobId, index)
+    }
     // What the picked downloads allow, asked again as the queue changes.
     readonly property var picked: {
         queueController.runningCount  // re-read on every change of the queue
         return selection.count > 0 ? queueController.pickedFlags(selection.ids) : ({})
     }
+    // A picked download's menu is for all that are picked.
+    function openJobMenu(jobId, at) {
+        if (selection.count > 1 && selection.contains(jobId)) pickedMenu.openAt(at)
+        else jobMenu.openFor(jobId, at)
+    }
+    readonly property string _pickedText: selection.count === 1 ? "1 download" : selection.count + " downloads"
+    function removePicked() {
+        page.removeJobs(selection.ids, page._pickedText)
+    }
     function applyToPicked(action) {
         queueController.applyToJobs(action, selection.ids)
     }
 
-    ListSelection { id: selection }
+    ListSelection { id: selection; model: queueController.model }
 
     Connections {
         target: queueController.model
         function onRowsRemoved() { if (selection.count > 0) selection.keep(page.jobIds()) }
         function onModelReset() { if (selection.count > 0) selection.keep(page.jobIds()) }
+    }
+    // A vault locked: what still names one of its downloads closes with it.
+    Connections {
+        target: queueController
+        function onVaultsHidden() {
+            if (jobMenu.row.inVault === true) { jobMenu.close(); jobMenu.row = ({}) }
+            if (entryMenu.row.inVault === true) { entryMenu.close(); entryMenu.row = ({}) }
+            if (removeDialog.inVault) removeDialog.close()
+        }
     }
 
     function focusLink() {
@@ -115,7 +161,8 @@ Item {
     }
 
     function setKind(kind) {
-        prefsController.saveSettings({"downloads.kind": kind})
+        if (page.again) page.onceKind = kind
+        else prefsController.saveSettings({"downloads.kind": kind})
     }
 
     // Every link in the box (a paste of several keeps them all); an empty box takes the clipboard's.
@@ -133,7 +180,8 @@ Item {
     }
 
     // Download options for the links in the box: one link's details, or one set of choices for several.
-    function showOptions() {
+    function showOptions(onceKind) {
+        page.onceKind = onceKind || ""
         if (linkField.text.length === 0) page.pasteLink()
         if (linkField.links.length === 0 || linkField.searching) {
             appController.notice("Paste a link first.")
@@ -175,6 +223,12 @@ Item {
     function openLink(url) {
         linkField.setLinks(url)
         page.showOptions()
+    }
+
+    // Download again: the link's options with its file's type picked, to keep or to change.
+    function downloadAgain(url, kind) {
+        linkField.setLinks(url)
+        page.showOptions(kind === "audio" || kind === "photo" ? kind : "video")
     }
 
     // Links from outside the box with Smart Mode off (the extension, the tray, a second launch, a drop).
@@ -236,7 +290,7 @@ Item {
 
         ToolsCard {
             Layout.fillWidth: true
-            visible: !toolsController.ready || toolsController.offerExtras
+            visible: !toolsController.ready || toolsController.gettingExtras
             onChooseLocations: page.openPreferences()
         }
 
@@ -258,6 +312,7 @@ Item {
             visible: page.optionsShown
             maxHeight: page.panelHeight
             kind: page.kind
+            again: page.again
             onClosed: page.optionsOpen = false
             onQueued: linkField.clear()
             onBrowserRequested: function (url) { page.openBrowser(url) }
@@ -300,7 +355,7 @@ Item {
                 compact: true
                 text: "Remove"
                 iconName: "delete"
-                onClicked: page.removeJobs(selection.ids, selection.count === 1 ? "1 download" : selection.count + " downloads")
+                onClicked: page.removePicked()
             }
         }
 
@@ -336,7 +391,7 @@ Item {
                     selection.setAll(page.jobIds())
                     event.accepted = true
                 } else if (event.key === Qt.Key_Space && (event.modifiers & Qt.ControlModifier)) {
-                    if (current.rowType === "job") selection.toggle(current.jobId, queueView.currentIndex)
+                    page.toggleRow(queueView.currentIndex)
                     event.accepted = true
                 } else if (event.key === Qt.Key_Escape && selection.count > 0) {
                     selection.clear()
@@ -354,7 +409,8 @@ Item {
             }
             Keys.onSpacePressed: {
                 var row = queueController.model.get(queueView.currentIndex)
-                if (row.rowType === "entry") {
+                if (row.rowType === "vault") page.toggleVault(row)
+                else if (row.rowType === "entry") {
                     if (row.lastFile) page.playFrom(row.jobId, row.lastFile)
                 } else if (row.canPause) queueController.pause(row.jobId)
                 else if (row.canRetry) queueController.retry(row.jobId)
@@ -362,12 +418,19 @@ Item {
             }
             Keys.onDeletePressed: {
                 if (selection.count > 0) {
-                    page.removeJobs(selection.ids, selection.count === 1 ? "1 download" : selection.count + " downloads")
+                    page.removePicked()
                     return
                 }
                 var row = queueController.model.get(queueView.currentIndex)
                 if (row.rowType === "job") page.removeJob(row.jobId, row.title)
+                else if (row.rowType === "vault") page.removeVault(row)
             }
+            function openCurrentVault() {
+                var row = queueController.model.get(queueView.currentIndex)
+                if (row.rowType === "vault" && !row.expanded) page.openVault(row.vaultId, row.title)
+            }
+            Keys.onReturnPressed: queueView.openCurrentVault()
+            Keys.onEnterPressed: queueView.openCurrentVault()
             // The Menu key and Shift+F10 (a context-menu request on Windows) open the current row's menu.
             ContextMenu.onRequested: function (position) {
                 var index = ListMenu.rowFor(queueView, position)
@@ -378,12 +441,25 @@ Item {
             // The current row's menu, opened at the row.
             function openMenu() {
                 var row = queueController.model.get(queueView.currentIndex)
-                if (row.rowType === "job") jobMenu.openFor(row.jobId, queueView.currentItem)
+                if (row.rowType === "job") page.openJobMenu(row.jobId, queueView.currentItem)
                 else if (row.rowType === "entry") entryMenu.openFor(row, queueView.currentItem)
+                else if (row.rowType === "vault") vaultRowMenu.openFor(row, queueView.currentItem)
             }
 
             delegate: DelegateChooser {
                 role: "rowType"
+
+                DelegateChoice {
+                    roleValue: "vault"
+
+                    VaultDownloadsItem {
+                        id: vaultRow
+                        width: queueView.width - Theme.scrollLane
+                        current: ListView.isCurrentItem
+                        onOpenRequested: function (vaultId, name) { page.openVault(vaultId, name) }
+                        onMenuRequested: vaultRowMenu.openFor(queueController.model.get(vaultRow.index), null)
+                    }
+                }
 
                 DelegateChoice {
                     roleValue: "job"
@@ -395,8 +471,8 @@ Item {
                         selected: selection.contains(jobRow.jobId)
                         selecting: selection.count > 0
                         onSelectToggled: function (jobId, index) { selection.toggle(jobId, index) }
-                        onRangeRequested: function (index) { page.selectRange(index) }
-                        onMenuRequested: function (jobId) { jobMenu.openFor(jobId) }
+                        onRowClicked: function (index, modifiers) { selection.click(index, modifiers, page.toggleRow, page.selectRange) }
+                        onMenuRequested: function (jobId) { page.openJobMenu(jobId, null) }
                         onExpandToggled: function (jobId, expanded) { queueController.setExpanded(jobId, expanded) }
                         onPlayAllRequested: function (jobId) {
                             var files = queueController.savedFiles(jobId)
@@ -429,6 +505,7 @@ Item {
                             entryMenu.openFor(queueController.model.get(entryRow.index))
                         }
                         onPlayRequested: function (jobId, path) { page.playFrom(jobId, path) }
+                        onDownloadAgainRequested: function (url, kind) { page.downloadAgain(url, kind) }
                     }
                 }
             }
@@ -510,7 +587,7 @@ Item {
         AppMenuItem {
             text: "Download again"
             enabled: jobMenu.row.canRedownload === true
-            onTriggered: queueController.downloadAgain(jobMenu.jobId)
+            onTriggered: page.downloadAgain(jobMenu.row.url, jobMenu.row.kind)
         }
         AppMenuItem {
             text: "Cancel and delete unfinished files"
@@ -526,7 +603,79 @@ Item {
             enabled: jobMenu.row.jobState === "done" && (jobMenu.row.lastFile || "").length > 0
             onTriggered: extractDialog.forJob(jobMenu.jobId, jobMenu.row.title)
         }
+        VaultMenu {
+            enabled: jobMenu.row.inVault !== true && jobMenu.row.jobState === "done" && (jobMenu.row.lastFile || "").length > 0
+            onChosen: function (vaultId, name) { queueController.moveJobsToVault([jobMenu.jobId], vaultId, name) }
+            onSetUpRequested: page.vaultsRequested()
+        }
         AppMenuItem { text: "Remove"; onTriggered: page.removeJob(jobMenu.jobId, jobMenu.row.title) }
+    }
+
+    // A vault's downloads together: none of it tells what they are.
+    AppMenu {
+        id: vaultRowMenu
+        property var row: ({})
+        function openFor(row, at) {
+            vaultRowMenu.row = row
+            vaultRowMenu.openAt(at)
+        }
+        AppMenuItem {
+            text: vaultRowMenu.row.expanded ? "Lock" : "Unlock..."
+            onTriggered: vaultRowMenu.row.expanded ? vaultController.lock(vaultRowMenu.row.vaultId)
+                                                  : page.openVault(vaultRowMenu.row.vaultId, vaultRowMenu.row.title)
+        }
+        AppMenuSeparator {}
+        AppMenuItem {
+            text: "Pause all"
+            enabled: vaultRowMenu.row.canPause === true
+            onTriggered: queueController.applyToVault("pause", vaultRowMenu.row.vaultId)
+        }
+        AppMenuItem {
+            text: "Resume all"
+            enabled: vaultRowMenu.row.canResume === true
+            onTriggered: queueController.applyToVault("resume", vaultRowMenu.row.vaultId)
+        }
+        AppMenuItem {
+            text: "Try again"
+            enabled: vaultRowMenu.row.canRetry === true
+            onTriggered: queueController.applyToVault("retry", vaultRowMenu.row.vaultId)
+        }
+        AppMenuSeparator {}
+        AppMenuItem { text: "Remove all..."; danger: true; onTriggered: page.removeVault(vaultRowMenu.row) }
+    }
+
+    VaultPasswordDialog {
+        id: passwordDialog
+        maxWidth: page.width - 2 * Theme.spaceXl
+        onRecoverRequested: page.vaultsRequested()
+    }
+    Connections {
+        target: vaultController
+        enabled: passwordDialog.opened
+        function onChanged() {
+            var vault = vaultController.vaults.find(known => known.vaultId === passwordDialog.vault.vaultId)
+            if (vault && !vault.needsPassword) passwordDialog.close()
+        }
+    }
+
+    // Several downloads picked: what applies to any of them.
+    AppMenu {
+        id: pickedMenu
+        AppMenuItem { text: "Pause"; visible: page.picked.canPause === true; onTriggered: page.applyToPicked("pause") }
+        AppMenuItem { text: "Resume"; visible: page.picked.canResume === true; onTriggered: page.applyToPicked("resume") }
+        AppMenuItem { text: "Try again"; visible: page.picked.canRetry === true; onTriggered: page.applyToPicked("retry") }
+        AppMenuItem {
+            text: "Extract audio"
+            enabled: page.picked.hasVideos === true
+            onTriggered: extractDialog.forVideos(queueController.savedIds(selection.ids), page._pickedText)
+        }
+        VaultMenu {
+            enabled: page.picked.hasFiles === true
+            onChosen: function (vaultId, name) { queueController.moveJobsToVault(selection.ids, vaultId, name) }
+            onSetUpRequested: page.vaultsRequested()
+        }
+        AppMenuSeparator {}
+        AppMenuItem { text: "Remove " + page._pickedText; danger: true; onTriggered: page.removePicked() }
     }
 
     ExtractAudioDialog { id: extractDialog }
@@ -539,11 +688,13 @@ Item {
         property int inProgress: 0
         property int savedFiles: 0
         readonly property bool many: removeDialog.count > 1
+        property bool inVault: false
         function show(jobIds, name, removal) {
             removeDialog.jobIds = jobIds
             removeDialog.count = removal.count
             removeDialog.inProgress = removal.inProgress
             removeDialog.savedFiles = removal.savedFiles
+            removeDialog.inVault = queueController.model.get(queueController.model.rowOf("j" + jobIds[0])).inVault === true
             removeName.text = name
             deleteFiles.checked = false
             removeDialog.open()
@@ -602,15 +753,15 @@ Item {
             AppCheckBox {
                 id: deleteFiles
                 visible: removeDialog.savedFiles > 0
-                text: removeDialog.savedFiles === 1 ? "Also move the saved file to the Recycle Bin"
-                                                    : "Also move the saved files to the Recycle Bin"
+                text: removeDialog.savedFiles === 1 ? "Also move the saved file to the " + appController.trashName
+                                                    : "Also move the saved files to the " + appController.trashName
             }
             Text {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: deleteFiles.visible
-                text: removeDialog.savedFiles === 1 ? "You can restore it from the Recycle Bin; its captions and lyrics go with it."
-                                                    : "You can restore them from the Recycle Bin; their captions and lyrics go with them."
+                text: removeDialog.savedFiles === 1 ? "You can restore it from the " + appController.trashName + "; its captions and lyrics go with it."
+                                                    : "You can restore them from the " + appController.trashName + "; their captions and lyrics go with them."
                 font.family: Theme.fontFamilySmall
                 font.pixelSize: Theme.fontCaption
                 color: Theme.textMuted
@@ -661,6 +812,16 @@ Item {
             text: "Show in folder"
             enabled: entryMenu.file.length > 0
             onTriggered: appController.revealFile(entryMenu.file)
+        }
+        AppMenuItem {
+            text: "Download again"
+            enabled: entryMenu.row.canRedownload === true
+            onTriggered: page.downloadAgain(entryMenu.link, entryMenu.row.kind)
+        }
+        VaultMenu {
+            enabled: entryMenu.file.length > 0
+            onChosen: function (vaultId, name) { queueController.moveFileToVault(entryMenu.file, vaultId, name) }
+            onSetUpRequested: page.vaultsRequested()
         }
         AppMenuSeparator {}
         AppMenuItem { text: "Copy link"; enabled: entryMenu.link.length > 0; onTriggered: appController.copyText(entryMenu.link) }

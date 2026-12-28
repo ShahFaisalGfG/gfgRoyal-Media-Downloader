@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from gfgmd.controllers import browser_ctrl, browser_tab
+from gfgmd.controllers import browser_ctrl, browser_tab, linked_page
 from gfgmd.controllers.analyze_ctrl import AnalyzeController
 from gfgmd.controllers.blockers_ctrl import BlockersController
 from gfgmd.controllers.browser_ctrl import BrowserController
@@ -57,12 +57,14 @@ class FakeView:
     """What a tab asks of its page, which the test answers for."""
 
     made: list["FakeView"] = []
+    clears = True
 
     def __init__(self, events: WebViewEvents) -> None:
         self.events = events
         self.asked: list[str] = []
         self.opened: list[str] = []
         self.players: list[dict[str, Any]] = []
+        self.says: dict[str, Any] = {}  # what it tells besides, when it was opened only to read it
         self.jar = [Cookie("session", "ok", "site.test", "/", True)]
         self.user_agent = "Mozilla/5.0 Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0"
         self.closed = False
@@ -73,7 +75,7 @@ class FakeView:
         return True
 
     def ask_frames(self, _script: str, answer: Any) -> None:
-        answer([json.dumps({"players": self.players, "image": ""})])
+        answer([json.dumps({"players": self.players, "image": "", **self.says})])
 
     def cookies(self, _address: str, answer: Any) -> None:
         answer(self.jar)
@@ -84,7 +86,7 @@ class FakeView:
 
     def clear_data(self, done: Any) -> None:
         self.asked.append("clear_data")
-        done()
+        done(self.clears)
 
     def run(self, script: str) -> None:
         self.asked.append(script)
@@ -199,6 +201,8 @@ def blockers(qapp, context):
 @pytest.fixture
 def browser(context, analyze, sign_ins, blockers, monkeypatch):
     monkeypatch.setattr(browser_tab, "VISIT_MS", 20)
+    for name, short in (("_LOOK_MS", 10), ("_MOST_SECONDS", .5), ("_AFTER_LOADING", .1), ("_AFTER_LIST", .05)):
+        monkeypatch.setattr(linked_page, name, short)
     monkeypatch.setattr(FakeSetup, "waits", False)
     FakeView.made, FakeBrowser.made, FakeSetup.made = [], [], []
     controller = BrowserController(context, analyze, sign_ins, blockers, make_browser=FakeBrowser,  # type: ignore[arg-type]
@@ -336,6 +340,32 @@ def test_closing_the_last_tab_leaves_a_new_one_and_it_can_come_back(browser):
     assert browser.address == PAGE and names(browser) == ["Harbour", "New tab"] and not browser.canReopen
 
 
+def test_home_shows_the_speed_dial_and_back_returns_to_the_page(browser):
+    assert not browser.canGoBack
+    opened(browser)
+    browser.home()
+    assert browser.blank and browser.address == "" and names(browser) == ["New tab"]
+    assert browser.canGoBack and not browser.canGoForward
+    browser.back()
+    assert browser.address == PAGE and browser.title == "Harbour" and not browser.blank
+    # Back past the first page shows it too, with the page one step forward.
+    browser.back()
+    assert browser.blank and browser.canGoForward and not browser.canGoBack
+    browser.forward()
+    assert browser.address == PAGE
+    browser.press("home")
+    assert browser.blank
+
+
+def test_a_page_opened_from_the_speed_dial_or_cleared_data_leaves_nothing_to_go_back_to(browser):
+    opened(browser)
+    browser.home()
+    browser.clearData()
+    assert browser.blank and not browser.canGoBack
+    browser.back()
+    assert browser.blank
+
+
 def test_a_new_tab_is_used_before_another_is_made(browser):
     browser.newTab()
     assert names(browser) == ["New tab"]
@@ -452,6 +482,15 @@ def test_quitting_deletes_an_open_incognito_profile(browser):
     assert view.closed and not FakeBrowser.made[-1].profile.exists()
 
 
+def test_data_that_cant_be_cleared_says_so(browser, monkeypatch):
+    opened(browser)
+    monkeypatch.setattr(FakeView, "clears", False)
+    said: list[str] = []
+    browser.notice.connect(said.append)
+    browser.clearData()
+    assert said == ["The browsing data couldn't be cleared. Try again."]
+
+
 def test_clearing_forgets_the_history_and_the_profiles_data(qapp, browser, context):
     view = opened(browser)
     assert wait_for(qapp, lambda: context.store.visits("", 9))
@@ -546,26 +585,58 @@ def test_signing_in_happens_in_a_tab_that_closes_once_it_is_done(browser, sign_i
     assert account["method"] == "app" and [cookie.name for cookie in kept] == ["vimeo"], "no other site's cookies"
 
 
-def test_a_sign_in_made_in_an_ordinary_tab_is_shared_only_after_a_yes(browser, sign_ins, qapp):
+def test_a_sign_in_made_in_an_ordinary_tab_is_used_without_a_word(browser, sign_ins, qapp):
+    notices: list[str] = []
+    sign_ins.notice.connect(notices.append)
+    browser.notice.connect(notices.append)
     view = opened(browser, "https://vimeo.com/7", "Film")
     view.jar.append(signed_in_at(".vimeo.com", "vimeo"))
     view.show("https://vimeo.com/8", "Film")
-    assert wait_for(qapp, lambda: browser.messageAction == "use_sign_in") and "Vimeo" in browser.message
-    assert browser._context.store.account_for_site("vimeo") is None
-    browser.dismiss()
-    view.show("https://vimeo.com/9", "Film")
-    settle(browser, qapp)
-    assert browser.message == "" and sign_ins.kept_apart(sign_ins.site("vimeo"))
-    sign_ins.keep_apart(sign_ins.site("vimeo"), False)
-    view.show("https://vimeo.com/10", "Film")
-    assert wait_for(qapp, lambda: browser.messageAction == "use_sign_in")
-    browser.act()
-    assert browser._context.store.account_for_site("vimeo")["method"] == "app" and browser.address.endswith("/10")
+    kept = browser._context.store.account_for_site
+    assert wait_for(qapp, lambda: kept("vimeo") is not None) and kept("vimeo")["method"] == "app"
     view.jar[-1] = signed_in_at(".vimeo.com", "vimeo", "renewed")
     view.show("https://vimeo.com/11", "Film")
     settle(browser, qapp)
-    account = browser._context.store.account_for_site("vimeo")
-    assert browser.message == "" and browser._context.vault.load(account["id"])[0].value == "renewed"
+    assert browser._context.vault.load(kept("vimeo")["id"])[0].value == "renewed"
+    assert browser.message == "" and notices == [] and browser.address.endswith("/11")
+
+
+def test_youtubes_sign_in_is_used_too_and_follows_the_open_page(browser, sign_ins, qapp):
+    view = opened(browser, "https://www.youtube.com/watch?v=abcdefghijk", "Video")
+    view.jar = [signed_in_at(".youtube.com", "SAPISID"), signed_in_at(".youtube.com", "__Secure-1PSIDTS", "old")]
+    view.show("https://www.youtube.com/watch?v=abcdefghijl", "Video")
+    store, vault = browser._context.store, browser._context.vault
+    assert wait_for(qapp, lambda: store.account_for_site("youtube") is not None) and browser.message == ""
+    account = store.account_for_site("youtube")
+    assert account["status"] == "ok"
+
+    def stamp() -> str:
+        return next(cookie.value for cookie in vault.load(account["id"]) if cookie.name.endswith("TS"))
+
+    view.jar[-1] = signed_in_at(".youtube.com", "__Secure-1PSIDTS", "new")  # the page renews it while it plays
+    browser._follow_sessions()
+    assert wait_for(qapp, lambda: stamp() == "new")
+    # A download is turned away: it goes on by itself with what the Browser has now, and asks once in a while only.
+    signed: list[str] = []
+    sign_ins.signedIn.connect(signed.append)
+    browser.renewSession("youtube")
+    assert signed == []  # nothing newer to try with
+    browser._renewed.clear()
+    view.jar[-1] = signed_in_at(".youtube.com", "__Secure-1PSIDTS", "newest")
+    browser.renewSession("youtube")
+    view.jar[-1] = signed_in_at(".youtube.com", "__Secure-1PSIDTS", "later")
+    browser.renewSession("youtube")
+    assert signed == ["youtube"] and stamp() == "newest"
+
+
+def test_a_site_that_refuses_the_browser_gets_another_browsers_window(browser, qapp):
+    refused: list[str] = []
+    browser.signInRefused.connect(refused.append)
+    browser.signIn("youtube")
+    view = FakeView.made[-1]
+    view.events.ready()
+    view.show("https://accounts.google.com/v3/signin/rejected?continue=x", "Sign in")
+    assert wait_for(qapp, lambda: refused == ["youtube"]) and view.closed
 
 
 def test_a_site_whose_cookies_do_not_tell_waits_for_done(browser, qapp):
@@ -586,14 +657,7 @@ def test_a_site_whose_cookies_do_not_tell_waits_for_done(browser, qapp):
     assert browser._context.store.account_for_site("soundcloud") and view.closed
 
 
-def test_incognito_and_youtube_never_share_a_sign_in(browser, monkeypatch, qapp):
-    monkeypatch.setattr(browser_ctrl, "runtime_version", lambda: "150.0")
-    assert browser.canSignIn("vimeo") and not browser.canSignIn("youtube")
-    view = opened(browser, "https://www.youtube.com/watch?v=abcdefghijk", "Video")
-    view.jar = [signed_in_at(".youtube.com", "SAPISID")]
-    view.show("https://www.youtube.com/watch?v=abcdefghijl", "Video")
-    settle(browser, qapp)
-    assert browser.message == ""
+def test_incognito_never_shares_a_sign_in(browser, qapp):
     browser.setPrivate(True)
     private = opened(browser, "https://vimeo.com/7", "Film")
     private.jar = [signed_in_at(".vimeo.com", "vimeo")]
@@ -724,14 +788,56 @@ def test_a_videos_own_button_takes_that_video(qapp, browser, analyze):
 ])
 def test_a_button_without_its_video_reads_the_right_link(qapp, browser, analyze, monkeypatch, page, pressed, link):
     read = []
-    monkeypatch.setattr(analyze, "analyze", read.append)
+    monkeypatch.setattr(analyze, "analyze", lambda link, owner: read.append(link))
     opened(browser, page).press(**pressed)
     assert wait_for(qapp, lambda: read == [link])
 
 
+def pressed_thumbnail(browser: BrowserController, address: str = PAGE) -> FakeView:
+    """Press Download on a thumbnail of the open page; the page it leads to, opened out of sight."""
+    view = opened(browser, address)
+    view.press(link=f"{SITE}/watch/8", preview=True)
+    linked = FakeView.made[-1]
+    assert linked is not view and browser.finding
+    linked.events.ready()
+    assert linked.opened == [f"{SITE}/watch/8"] and "set_muted" in linked.asked
+    return linked
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_a_thumbnail_offers_every_quality_its_page_plays_in(qapp, browser, analyze, private):
+    """yt-dlp may find only a small file in the page's HTML, so the page's player is asked first."""
+    browser.setPrivate(private)
+    linked = pressed_thumbnail(browser)
+    linked.says = {"seconds": 54}
+    linked.show(f"{SITE}/watch/8", "Lighthouse")
+    linked.request(f"{SITE}/other/master.m3u8")
+    linked.request(f"{SITE}/main/master.m3u8")  # an advert's, or another video's
+    assert wait_for(qapp, lambda: analyze.hasResult) and "0:54" in analyze.details
+    assert analyze.title == "Lighthouse" and "Up to 1080p" in analyze.details and not browser.finding
+    assert linked.closed and browser.address == PAGE and analyze.url == ("" if private else f"{SITE}/watch/8")
+    assert len(browser.tabs.rows()) == 1
+
+
+def test_a_thumbnails_page_that_names_its_list_without_asking_for_it(qapp, browser, analyze):
+    linked = pressed_thumbnail(browser)
+    linked.says = {"seconds": 54, "named": [f"{SITE}/other/master.m3u8", "javascript:1", 5]}
+    linked.show(f"{SITE}/watch/8", "Lighthouse")
+    assert wait_for(qapp, lambda: analyze.hasResult) and "0:54" in analyze.details
+
+
+def test_leaving_the_page_ends_the_one_read_for_its_thumbnail(qapp, browser, analyze, monkeypatch):
+    read = []
+    monkeypatch.setattr(analyze, "analyze", lambda link, owner: read.append(link))
+    linked = pressed_thumbnail(browser)
+    FakeView.made[-2].show(f"{SITE}/list", "List")
+    assert linked.closed and not browser.finding
+    assert not wait_for(qapp, lambda: read, timeout=.8)
+
+
 def test_nonsense_from_a_page_and_a_press_behind_are_ignored(browser, analyze, monkeypatch):
     read = []
-    monkeypatch.setattr(analyze, "analyze", read.append)
+    monkeypatch.setattr(analyze, "analyze", lambda link, owner: read.append(link))
     view = opened(browser)
     for text in ("", "5", "[]", '{"playing": true}', '{"press": 5}'):
         view.events.said(text)
@@ -743,14 +849,49 @@ def test_nonsense_from_a_page_and_a_press_behind_are_ignored(browser, analyze, m
 def test_a_page_without_a_video_is_read_by_its_link(qapp, browser, analyze, monkeypatch):
     opened(browser)
     read = []
-    monkeypatch.setattr(analyze, "analyze", read.append)
+    monkeypatch.setattr(analyze, "analyze", lambda link, owner: read.append(link))
     browser.findVideos()
     assert wait_for(qapp, lambda: read == [PAGE]) and browser.message == ""
 
 
+def test_a_link_that_cannot_be_read_says_so_on_its_own_tab_only(browser, analyze):
+    view = opened(browser, "https://www.youtube.com/")
+    browser.findVideos()
+    assert analyze.error and analyze.inBrowser and browser.optionsHere
+    browser.newTab()
+    assert not browser.optionsHere
+    browser.stepTab(1)
+    assert browser.optionsHere
+    view.events.address("https://www.youtube.com/watch?v=dQw4w9WgXcQ", True)
+    assert not analyze.error and not analyze.inBrowser
+
+
+def test_what_a_closed_tab_asked_for_goes_with_it(browser, analyze):
+    opened(browser, "https://www.youtube.com/")
+    browser.findVideos()
+    browser.newTab()
+    analyze.analyze("https://www.youtube.com/")
+    assert analyze.error and not analyze.inBrowser  # the Downloads page asked in the meantime
+    browser.stepTab(1)
+    browser.findVideos()
+    browser.closeTab(browser._front.key)
+    assert not analyze.error
+
+
+@pytest.mark.parametrize("address, sounding, holds", [
+    ("https://www.youtube.com/", False, ""), ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", True, ""),
+    ("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1234567890", False, ""),
+    ("https://www.youtube.com/playlist?list=PL1234567890", False, "playlist"), ("https://www.youtube.com/@name", False, "channel"),
+    ("https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC", False, "song"), ("https://www.instagram.com/p/abc/", False, "post"),
+    ("https://soundcloud.com/artist/song", False, "page"), ("https://soundcloud.com/", False, ""),
+    (PAGE, False, ""), (PAGE, True, "page"), ("", False, "")])
+def test_the_address_bar_offers_pages_that_hold_more_than_their_player(address, sounding, holds):
+    assert browser_tab.whole_page(address, sounding) == holds
+
+
 def test_a_youtube_page_is_read_by_its_link(browser, analyze, monkeypatch):
     read = []
-    monkeypatch.setattr(analyze, "analyze", read.append)
+    monkeypatch.setattr(analyze, "analyze", lambda link, owner: read.append(link))
     opened(browser, "https://www.youtube.com/watch?v=jNQXAC9IVRw")
     browser.findVideos()
     assert read == ["https://www.youtube.com/watch?v=jNQXAC9IVRw"]
@@ -758,7 +899,7 @@ def test_a_youtube_page_is_read_by_its_link(browser, analyze, monkeypatch):
 
 def test_another_page_forgets_the_last_ones_videos(qapp, browser, analyze, monkeypatch):
     read = []
-    monkeypatch.setattr(analyze, "analyze", read.append)
+    monkeypatch.setattr(analyze, "analyze", lambda link, owner: read.append(link))
     view = opened(browser)
     view.request(f"{SITE}/main/master.m3u8")
     view.show(f"{SITE}/next", "Next")
@@ -804,17 +945,75 @@ def block(blockers: BlockersController, on: bool = True) -> None:
     blockers.preferencesChanged()
 
 
-def test_the_first_page_waits_for_the_blockers_but_not_for_long(qapp, browser, blockers, monkeypatch):
-    monkeypatch.setattr(FakeSetup, "waits", True)
-    monkeypatch.setattr(browser_ctrl, "_BLOCKING_WAIT_MS", 80)
-    block(blockers)
+def had_blockers(context: AppContext) -> None:
+    """Normal's profile had the blockers before."""
+    context.web_profiles.normal.mkdir(parents=True, exist_ok=True)
+    entry = {"folder": "", "id": "", "on": True, "set": "yes"}
+    (context.web_profiles.normal / "blockers.json").write_text(json.dumps({"ublock": entry, "ghostery": entry}), encoding="utf-8")
+
+
+def held_page(browser: BrowserController) -> FakeView:
+    """The first page, which is there and waits for the blockers."""
     browser.open(PAGE)
     view = FakeView.made[-1]
     view.events.ready()
     assert view.opened == [] and browser.blocking == "waiting"
+    return view
+
+
+def test_the_first_page_waits_for_the_blockers_but_not_for_long(qapp, browser, blockers, context, monkeypatch):
+    monkeypatch.setattr(FakeSetup, "waits", True)
+    monkeypatch.setattr(browser_ctrl, "_BLOCKING_WAIT_MS", 80)
+    had_blockers(context)
+    block(blockers)
+    view = held_page(browser)
+    assert not browser.preparing
     assert wait_for(qapp, lambda: view.opened == [PAGE]) and browser.blocking == "waiting"
+    view.events.address(PAGE, True)
     FakeSetup.made[0].finished(Outcome(True))
-    assert browser.blocking == "on" and view.opened == [PAGE]
+    assert browser.blocking == "on" and view.asked.count("reload") == 1  # it opened with its ads
+
+
+def test_a_profile_new_to_the_blockers_waits_longer_and_says_so(qapp, browser, blockers, monkeypatch):
+    monkeypatch.setattr(FakeSetup, "waits", True)
+    monkeypatch.setattr(BlockersController, "ready", True)
+    monkeypatch.setattr(browser_ctrl, "_BLOCKING_WAIT_MS", 10)
+    block(blockers)
+    view = held_page(browser)
+    assert browser.preparing
+    assert not wait_for(qapp, lambda: view.opened != [], timeout=0.2)
+    browser.openUnblocked()
+    assert view.opened == [PAGE] and not browser.preparing
+
+
+def test_a_page_in_use_for_a_while_is_not_reloaded_but_offered_to(browser, blockers, monkeypatch):
+    monkeypatch.setattr(FakeSetup, "waits", True)
+    monkeypatch.setattr(browser_ctrl, "_FRESH_S", 0.0)
+    block(blockers)
+    view = held_page(browser)
+    browser.openUnblocked()
+    view.events.address(PAGE, True)
+    FakeSetup.made[0].finished(Outcome(True))
+    assert "reload" not in view.asked and browser.messageAction == "reload"
+
+
+def test_the_blockers_are_set_up_while_the_speed_dial_shows(browser, blockers, context, monkeypatch):
+    monkeypatch.setattr(browser_ctrl, "runtime_version", lambda: "159")
+    monkeypatch.setattr(FakeSetup, "waits", True)
+    browser.wake()
+    assert FakeBrowser.made == []  # blocking is off
+    block(blockers)
+    browser.wake()
+    assert len(FakeBrowser.made) == 1 and FakeView.made == []
+    browser._tidy()
+    assert not FakeBrowser.made[0].closed
+    FakeSetup.made[0].finished(Outcome(True))
+    browser._tidy()
+    assert FakeBrowser.made[0].closed  # nothing uses it
+    FakeBrowser.made[0].exited()
+    had_blockers(context)
+    browser.wake()
+    assert len(FakeBrowser.made) == 1
 
 
 def test_the_page_opens_as_soon_as_the_blockers_are_there(browser, blockers, monkeypatch):
@@ -873,6 +1072,21 @@ def test_blockers_that_fail_are_shown_and_can_be_tried_again(browser, blockers, 
     assert browser.blocking == "waiting" and len(setup.asked) > 1
 
 
+def test_blockers_that_do_not_start_are_tried_again_by_themselves(qapp, browser, blockers, monkeypatch):
+    monkeypatch.setattr(FakeSetup, "waits", True)
+    monkeypatch.setattr(BlockersController, "ready", True)
+    monkeypatch.setattr(browser_ctrl, "_BLOCKING_TRIES_MS", (10, 10))
+    block(blockers)
+    view = held_page(browser)
+    setup = FakeSetup.made[0]
+    for tries in (2, 3):
+        setup.finished(Outcome(False))
+        assert browser.blocking == "waiting" and view.opened == []
+        assert wait_for(qapp, lambda tries=tries: len(setup.asked) == tries)
+    setup.finished(Outcome(False))
+    assert browser.blocking == "failed" and view.opened == [PAGE]
+
+
 def test_clearing_the_data_sets_the_blockers_up_anew(browser, blockers):
     block(blockers)
     opened(browser)
@@ -889,3 +1103,99 @@ def test_incognito_starts_from_the_profile_prepared_for_it(browser, blockers, co
     browser.setPrivate(True)
     opened(browser)
     assert (FakeBrowser.made[-1].profile / "blockers.json").exists() and not spare.exists()
+
+
+# ── Groups of tabs ────────────────────────────────────────────────────────
+
+def pages(*names: str) -> list[dict[str, str]]:
+    return [{"address": f"https://site.test/{name}", "title": name} for name in names]
+
+
+def strip(browser: BrowserController) -> list[str]:
+    """The tab strip's rows: a group as [name], a folded tab in brackets."""
+    return [f"[{row['name']}]" if row["key"] < 0 else f"({row['name']})" if row["folded"] else row["name"]
+            for row in browser.tabs.rows()]
+
+
+def key_of(browser: BrowserController, name: str) -> int:
+    return next(row["key"] for row in browser.tabs.rows() if row["name"] == name)
+
+
+def test_pages_picked_in_the_history_open_in_tabs_or_a_group(qapp, browser):
+    browser.openPages(pages("a", "b"), False)
+    assert strip(browser) == ["a", "b"] and browser.frontTab == key_of(browser, "a")  # the empty tab made way
+    browser.openPages(pages("c", "d"), True)
+    assert strip(browser) == ["a", "[]", "c", "d", "b"] and browser.frontTab == key_of(browser, "c")
+    assert browser.tabSets == [{"key": 1, "name": "", "color": 0, "tabs": 2}] and browser.tabsShown == 4
+    browser.openPages([], True)
+    assert browser.tabs.count == 5
+    assert len(FakeView.made) == 2  # only the pages in front were opened
+
+
+def test_a_group_folds_and_makes_way(qapp, browser):
+    browser.openPages(pages("a", "b"), False)
+    browser.openPages(pages("c", "d"), True)
+    browser.nameSet(1, " Work ")
+    browser.colorSet(1, 3)
+    browser.colorSet(1, 99)
+    browser.foldSet(1)
+    assert strip(browser) == ["a", "[Work]", "(c)", "(d)", "b"] and browser.tabSets[0]["color"] == 3
+    assert browser.frontTab == key_of(browser, "b") and browser.tabsShown == 2
+    browser.stepTab(1)
+    browser.stepTab(1)
+    assert browser.frontTab == key_of(browser, "b")  # past the folded ones
+    browser.showTab(key_of(browser, "d"))  # shown again, so its group unfolds
+    assert strip(browser) == ["a", "[Work]", "c", "d", "b"]
+
+
+def test_folding_the_only_tabs_leaves_an_empty_one(qapp, browser):
+    browser.openPages(pages("a", "b"), True)
+    browser.foldSet(1)
+    assert strip(browser) == ["[]", "(a)", "(b)", "New tab"] and browser.tabsShown == 1
+
+
+def test_tabs_go_in_and_out_of_groups(qapp, browser):
+    browser.openPages(pages("a", "b", "c", "d"), False)
+    browser.putInSet(key_of(browser, "a"), 0)
+    browser.nameSet(1, "One")
+    browser.putInSet(key_of(browser, "d"), 1)
+    assert strip(browser) == ["[One]", "a", "d", "b", "c"]
+    browser.takeOut(key_of(browser, "a"))
+    assert strip(browser) == ["[One]", "d", "a", "b", "c"]
+    browser.putInSet(key_of(browser, "d"), 0)  # its last tab: the old group is gone
+    assert strip(browser) == ["[]", "d", "a", "b", "c"]
+    browser.openInNewTab("https://site.test/e")
+    browser.showTab(key_of(browser, "d"))
+    browser.open_beside(browser._front, "https://site.test/link")
+    assert [row["set"] > 0 for row in browser.tabs.rows()][:3] == [True, True, True]  # a link stays in its tab's group
+    browser.ungroup(browser.tabSets[0]["key"])
+    assert browser.tabSets == [] and all(row["key"] > 0 for row in browser.tabs.rows())
+
+
+def test_a_group_closes_and_its_tabs_return_to_it(qapp, browser):
+    browser.openPages(pages("a"), False)
+    browser.openPages(pages("b", "c"), True)
+    browser.nameSet(1, "Work")
+    browser.closeSet(1)
+    assert strip(browser) == ["a"] and browser.tabSets == []
+    browser.reopenTab()
+    browser.reopenTab()
+    assert strip(browser) == ["a", "[Work]", "b", "c"]
+    browser.closeTab(key_of(browser, "a"))
+    browser.closeSet(1)
+    assert strip(browser) == ["New tab"]
+
+
+def test_groups_come_back_after_a_restart(qapp, context, browser, analyze, sign_ins, blockers):
+    browser.openPages(pages("a", "b"), False)
+    browser.openPages(pages("c", "d"), True)
+    browser.nameSet(1, "Work")
+    browser.foldSet(1)
+    browser.shutdown()
+    again = BrowserController(context, analyze, sign_ins, blockers, make_browser=FakeBrowser,  # type: ignore[arg-type]
+                              fetcher=Servers(), make_setup=FakeSetup)
+    assert strip(again) == ["a", "[Work]", "(c)", "(d)", "b"]
+    again.showTab(key_of(again, "a"))
+    again.openPages(pages("e", "f"), True)
+    assert [known["color"] for known in again.tabSets] == [1, 0]
+    again.shutdown()

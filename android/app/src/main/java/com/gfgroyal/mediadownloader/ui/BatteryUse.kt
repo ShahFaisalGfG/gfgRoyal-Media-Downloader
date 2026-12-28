@@ -1,7 +1,5 @@
 package com.gfgroyal.mediadownloader.ui
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.BatteryChargingFull
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,7 +22,7 @@ fun BackgroundRow() {
         allowed = runsFreely(context)
         onPauseOrDispose { }
     }
-    SettingsRow("Background downloads", icon = Icons.Outlined.BatteryChargingFull, divider = true, toggled = allowed,
+    SettingsRow("Background downloads", icon = ChargingIcon, divider = true, toggled = allowed,
         subtitle = if (allowed) null else "Limited by battery saving",
         onClick = { openBatterySettings(context, allowed) }) {
         GfgSwitch(allowed, onCheckedChange = null)

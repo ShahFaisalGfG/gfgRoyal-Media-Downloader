@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from gfgmd.core import runner
 from gfgmd.core.runner import ProcessRunner, run_to_completion
 
 HARDENED = ["--ignore-config", "--no-plugin-dirs", "--no-remote-components"]
@@ -83,7 +84,15 @@ def _alive(pid: int, timeout: float) -> bool:
     return _exists(pid)
 
 
+def _ended(pid: int) -> bool:
+    """True on Linux for a process that has ended and that nobody has collected yet (a container has no one to)."""
+    stat = Path(f"/proc/{pid}/stat")
+    return stat.exists() and stat.read_text().rpartition(")")[2].split()[0] == "Z"
+
+
 def _exists(pid: int) -> bool:
+    if _ended(pid):
+        return False
     if sys.platform == "win32":
         import ctypes
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -136,3 +145,15 @@ def test_a_long_line_in_small_pieces_arrives_whole() -> None:
     line = b'{"entries": [' + b", ".join(b'"%06d"' % n for n in range(40_000)) + b"]}"
     pieces = [line[start:start + 4096] for start in range(0, len(line), 4096)]
     assert _lines_from([*pieces, b"\n"], max_line_bytes=len(line)) == [line.decode()]
+
+
+def test_a_helper_that_holds_the_output_open_doesnt_hold_up_the_end(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(runner, "READERS_S", 0.5)
+    script = tmp_path / "leaves_a_helper.py"
+    script.write_text("import subprocess, sys\n"
+                      "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                      "print('ready')\n", encoding="utf-8")
+    lines, on_line = collect()
+    started = time.monotonic()
+    code, killed = run_to_completion([sys.executable, str(script)], on_line)
+    assert code == 0 and not killed and ("out", "ready") in lines and time.monotonic() - started < 20

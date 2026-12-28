@@ -2,10 +2,29 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from typing import Generic, TypeVar
 
 T = TypeVar("T")
+SET_COLORS = 6
+
+
+@dataclass(frozen=True)
+class TabSet:
+    """A group the user made of some of a mode's tabs: its name, the place of its color among the choices, and
+    whether its tabs are folded away."""
+
+    key: int
+    name: str = ""
+    color: int = 0
+    folded: bool = False
+
+
+def next_color(others: Iterable[TabSet]) -> int:
+    """The color fewest of the others have, so groups made one after the other look different."""
+    used = [other.color for other in others]
+    return min(range(SET_COLORS), key=used.count)
 
 
 class TabGroup(Generic[T]):
@@ -27,6 +46,21 @@ class TabGroup(Generic[T]):
         self.tabs[:0] = tabs
         if self.front is None and self.tabs:
             self.front = self.tabs[0]
+
+    def move(self, tabs: list[T], beside: T) -> None:
+        """Move tabs, in their order, right after another one."""
+        moving = [tab for tab in self.tabs if tab in tabs and tab is not beside]
+        self.tabs = [tab for tab in self.tabs if tab not in moving]
+        place = self.tabs.index(beside) + 1
+        self.tabs[place:place] = moving
+
+    def gather(self, set_of: Callable[[T], int]) -> None:
+        """Bring the tabs of each group (0 for none) together, where its first one stands."""
+        first: dict[int, int] = {}
+        for place, tab in enumerate(self.tabs):
+            first.setdefault(set_of(tab), place)
+        places = {id(tab): first[set_of(tab)] if set_of(tab) else place for place, tab in enumerate(self.tabs)}
+        self.tabs.sort(key=lambda tab: places[id(tab)])
 
     def show(self, tab: T) -> None:
         if tab in self.tabs:

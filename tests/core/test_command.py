@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from gfgmd.core.command import (
+    ONLY_VIDEO,
     SORT_PROFILES,
     SQUARE_COVER,
     Auth,
@@ -121,6 +122,15 @@ def test_a_folder_named_outright_is_a_path_of_safe_names(tmp_path: Path) -> None
     # Each video's item line says where it will be saved and its own link, before it downloads.
     item = next(arg for arg in command if ":item %(" in arg)
     assert "filename" in item and "webpage_url" in item
+
+
+def test_bitrates_that_sound_with_one_channel_can_have(tmp_path: Path) -> None:
+    """Opus and Vorbis encoders refuse 320 kbps for a mono video."""
+    for audio_format, quality, asked in (("opus", 320, "256K"), ("opus", 160, "160K"), ("vorbis", 320, "1"), ("vorbis", 64, "10"),
+                                         ("m4a", 320, "320K")):
+        options = DownloadOptions(kind="audio", audio_format=audio_format, audio_quality=quality)
+        command = download_command(VIDEO_URL, source_from_url(VIDEO_URL), options, TOOLS, paths(tmp_path))
+        assert value(command, "--audio-quality") == asked
 
 
 def test_audio_download(tmp_path: Path) -> None:
@@ -306,6 +316,18 @@ def test_facebook_titles_lose_their_counts(tmp_path: Path) -> None:
     youtube = download_command(VIDEO_URL, source_from_url(VIDEO_URL), DownloadOptions(), TOOLS, paths(tmp_path))
     assert "--replace-in-metadata" not in youtube
 
+
+def test_a_pages_only_video_keeps_the_pages_name(tmp_path: Path) -> None:
+    """yt-dlp calls it "Harbour walk (1)"; the number stays for a page with several, and on the known sites."""
+    url = "https://example.test/harbour"
+    command = download_command(url, source_from_url(url), DownloadOptions(), TOOLS, paths(tmp_path))
+    template, pattern = command[command.index("--parse-metadata") + 1].split(":", 1)
+    assert template == "%(playlist_index|)s%(extractor|)s@@%(id)s@@%(title)s"
+    assert re.search(pattern, "html5@@harbour-1@@Harbour walk (1)")["title"] == "Harbour walk"
+    for text in ("1html5@@harbour-1@@Harbour walk (1)", "html5@@harbour-2@@Harbour walk (2)", "generic@@harbour-1@@Part (1)"):
+        assert re.search(pattern, text) is None
+    youtube = download_command(VIDEO_URL, source_from_url(VIDEO_URL), DownloadOptions(), TOOLS, paths(tmp_path))
+    assert ONLY_VIDEO not in youtube
 
 
 @pytest.mark.parametrize(("title", "song"), [

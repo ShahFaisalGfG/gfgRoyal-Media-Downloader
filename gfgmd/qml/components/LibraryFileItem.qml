@@ -7,14 +7,16 @@ import "MediaKind.js" as MediaKind
 
 // One file in the Library: cover, title, details, Show in folder, and More. It plays (a picture
 // opens) on a double-click, Enter, or its thumbnail's Play. Inside an open playlist, channel, or post
-// group it is indented under the group and numbered by its place in the list.
+// group it is indented under the group and numbered by its place in the list. In the Trash its file is
+// gone, so Download again takes the place of playing and showing it.
 Rectangle {
     id: record
 
     signal playRequested(string path, string groupKey)
-    signal menuRequested(int historyId, string url, bool missing, string kind, string title)
+    signal downloadAgainRequested(int historyId)
+    signal menuRequested(int historyId, string url, string kind, string title)
     signal selectToggled(int historyId, int index)
-    signal rangeRequested(int index)
+    signal rowClicked(int index, int modifiers)
 
     required property int index
     required property int historyId
@@ -30,12 +32,12 @@ Rectangle {
     required property string durationText
     required property string qualityText
     required property string url
-    required property bool missing
     required property string thumbnail
     required property string format
     required property var facts
     required property int number
     required property bool inGroup
+    property bool trashed: false
     property bool current: false
     property bool selected: false
     // Some file is picked, so every row shows its mark.
@@ -47,7 +49,7 @@ Rectangle {
     color: "transparent"
     Accessible.role: Accessible.ListItem
     Accessible.name: (record.inGroup ? record.number + ", " : "") + record.title
-        + ", " + MediaKind.noun(record.kind) + (record.missing ? ", file moved or deleted" : "")
+        + ", " + MediaKind.noun(record.kind)
     Accessible.selectable: true
     Accessible.selected: record.selected
     HoverHandler { id: rowHover }
@@ -85,10 +87,9 @@ Rectangle {
             source: record.thumbnail
             kind: record.kind
             duration: record.durationText
-            playable: !record.missing && record.kind !== "photo"
+            badge: record.kind !== "folder" && record.kind !== "file"
+            playable: !record.trashed && (record.kind === "video" || record.kind === "audio")
             onPlayRequested: record.playRequested(record.path, record.groupKey)
-            // Faded, though not so far that the white length chip on it drops below 4.5:1.
-            opacity: record.missing ? 0.75 : 1
 
             SelectMark {
                 checked: record.selected
@@ -109,7 +110,7 @@ Rectangle {
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontBody
                 font.weight: record.inGroup ? Font.Normal : Font.DemiBold
-                color: record.missing ? Theme.textMuted : Theme.text
+                color: Theme.text
                 wrapMode: Text.Wrap
                 maximumLineCount: 2
                 elide: Text.ElideRight
@@ -123,28 +124,35 @@ Rectangle {
                 spacing: Theme.spaceSm
                 // The file's facts with their icons (format, length, size, CC, lyrics), then who and when.
                 FactsRow {
-                    visible: !record.missing && record.facts.length > 0
+                    visible: record.facts.length > 0
                     facts: record.facts
                 }
                 Text {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     visible: text.length > 0
-                    text: record.missing ? "Moved or deleted: " + record.fileName
-                        : [record.facts.length > 0 ? "" : record.sizeText,
+                    text: [record.facts.length > 0 ? "" : record.sizeText,
                            record.inGroup ? "" : record.uploader, record.inGroup ? "" : record.site,
                            record.inGroup ? "" : record.dateText]
                           .filter(part => part.length > 0).join("  ·  ")
                     font.family: Theme.fontFamilySmall
                     font.pixelSize: Theme.fontCaption
-                    color: record.missing ? Theme.warning : Theme.textMuted
+                    color: Theme.textMuted
                     elide: Text.ElideRight
-                    leftPadding: !record.missing && record.facts.length > 0 ? Theme.spaceXs : 0
+                    leftPadding: record.facts.length > 0 ? Theme.spaceXs : 0
                 }
             }
         }
         AppButton {
-            visible: !record.missing
+            visible: record.trashed
+            kind: "ghost"
+            compact: true
+            iconName: "download"
+            toolTipText: "Download again"
+            onClicked: record.downloadAgainRequested(record.historyId)
+        }
+        AppButton {
+            visible: !record.trashed && vaultFiles.canReveal(record.path)
             kind: "ghost"
             compact: true
             iconName: "folderOpen"
@@ -156,7 +164,7 @@ Rectangle {
             compact: true
             iconName: "more"
             toolTipText: "More actions"
-            onClicked: record.menuRequested(record.historyId, record.url, record.missing, record.kind, record.title)
+            onClicked: record.menuRequested(record.historyId, record.url, record.kind, record.title)
         }
     }
     MouseArea {
@@ -166,10 +174,12 @@ Rectangle {
         onClicked: function (mouse) {
             if (record.ListView.view) record.ListView.view.currentIndex = record.index
             if (mouse.button === Qt.RightButton)
-                record.menuRequested(record.historyId, record.url, record.missing, record.kind, record.title)
-            else if (mouse.modifiers & Qt.ControlModifier) record.selectToggled(record.historyId, record.index)
-            else if (mouse.modifiers & Qt.ShiftModifier) record.rangeRequested(record.index)
+                record.menuRequested(record.historyId, record.url, record.kind, record.title)
+            else record.rowClicked(record.index, mouse.modifiers)
         }
-        onDoubleClicked: if (!record.missing) record.playRequested(record.path, record.groupKey)
+        onDoubleClicked: {
+            if (record.trashed) record.downloadAgainRequested(record.historyId)
+            else record.playRequested(record.path, record.groupKey)
+        }
     }
 }

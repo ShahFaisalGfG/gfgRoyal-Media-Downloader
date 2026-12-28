@@ -88,7 +88,7 @@ def test_a_list_downloads_several_videos_at_once(fake_ytdlp, tmp_path) -> None:
     assert executor.lanes == 3
     result = executor.run()
     assert result.state == "done" and len(result.files) == 8 and len(saved) == 8
-    runs = [json.loads(line) for line in (Path(fake_ytdlp[-1]) / "lane-runs.jsonl").read_text().splitlines()]
+    runs = [json.loads(log.read_text(encoding="utf-8")) for log in Path(fake_ytdlp[-1]).glob("lane-run-*.json")]
     assert sorted(place for run in runs for place in run["places"]) == list(range(1, 9))
     assert sorted(len(run["places"]) for run in runs) == [2, 3, 3]
     assert max(run["start"] for run in runs) < min(run["end"] for run in runs)  # side by side

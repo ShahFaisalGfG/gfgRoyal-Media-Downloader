@@ -13,9 +13,10 @@ from pathlib import Path
 from PySide6.QtCore import QObject
 
 from gfgmd.services.blocker_setup import BlockerSetup, Outcome, Wanted, blocks_as, holds
-from gfgmd.services.browser_profiles import BrowserProfiles, drop, wait_for_exit
+from gfgmd.services.browser_profiles import BrowserProfiles, drop
 from gfgmd.services.tasks import TaskRunner
 from gfgmd.services.webview2 import Browser, WebViewError
+from gfgmd.system import wait_for_exit
 from gfgmd.utils.logging import write_log
 
 MakeBrowser = Callable[[Path, bool, Callable[[], None], str, str], Browser]

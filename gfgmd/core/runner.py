@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import subprocess
 import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import IO, TypeVar
@@ -18,6 +19,8 @@ T = TypeVar("T")
 # newlines); yt-dlp's own lines, including the JSON this app asks for, are far shorter.
 MAX_LINE_BYTES = 1024 * 1024
 _READ_SIZE = 64 * 1024
+# How long the last output may take to arrive once the program has ended.
+READERS_S = 30.0
 
 # The runner's own notes, on a stream the program can't write to: with Keep the PC responsive, the
 # program's finishing step waits for another download's to end, or goes on (see ProcessGroup).
@@ -98,8 +101,13 @@ class ProcessRunner:
                 break
             except subprocess.TimeoutExpired:
                 continue
+        deadline = time.monotonic() + READERS_S
         for reader in self._readers:
-            reader.join()
+            reader.join(max(0.0, deadline - time.monotonic()))
+        if any(reader.is_alive() for reader in self._readers):
+            group.kill()  # a program it started lives on and holds its output open
+            for reader in self._readers:
+                reader.join(READERS_S)
         group.close()
         return code
 

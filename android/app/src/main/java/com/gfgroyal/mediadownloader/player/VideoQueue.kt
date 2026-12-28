@@ -18,8 +18,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -35,11 +34,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gfgroyal.kit.EmptyState
+import com.gfgroyal.kit.GfgIcons
 import com.gfgroyal.kit.Illustration
 import com.gfgroyal.mediadownloader.data.LibraryItem
 import com.gfgroyal.mediadownloader.data.isOutside
 import com.gfgroyal.mediadownloader.ui.MetaLine
 import com.gfgroyal.mediadownloader.ui.Thumbnail
+import com.gfgroyal.mediadownloader.ui.rememberPicture
 
 /** The playing video's title, and its length and size, under the picture. */
 @Composable
@@ -90,12 +91,13 @@ private fun QueueRow(item: LibraryItem, playing: Boolean, onPlay: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(136.dp), contentAlignment = Alignment.Center) {
-            Thumbnail(item.thumbnail, "", Modifier.fillMaxWidth())
+            val picture = rememberPicture(item.thumbnail, item.uri, "video")
+            Thumbnail(picture, "", Modifier.fillMaxWidth())
             if (playing) {
-                Icon(Icons.Outlined.GraphicEq, contentDescription = null, tint = Color.White,
+                Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = Color.White,
                     modifier = Modifier.background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50)).padding(8.dp))
-            } else if (item.thumbnail.isEmpty()) {
-                Icon(Icons.Outlined.Movie, contentDescription = null, tint = colors.onSurfaceVariant)
+            } else if (picture == null) {
+                Icon(GfgIcons.Video, contentDescription = null, tint = colors.onSurfaceVariant)
             }
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {

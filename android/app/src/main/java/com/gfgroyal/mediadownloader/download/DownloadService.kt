@@ -76,7 +76,7 @@ class DownloadService : LifecycleService() {
                     lastSaved = if (after.intoVault) SAVED_TO_VAULT else after.title
                 }
                 if (after?.sealed == true) {
-                    graph.queue.remove(after.id)
+                    graph.queue.sealed(after)
                     graph.say(SAVED_TO_VAULT)
                 }
                 if (after?.state == JobState.PAUSED && after.message.isNotEmpty()) {

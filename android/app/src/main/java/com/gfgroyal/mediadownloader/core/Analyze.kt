@@ -102,6 +102,7 @@ fun parseInfo(info: JsonObject, options: DownloadOptions = DownloadOptions()): A
             entries = entries.mapIndexedNotNull { position, data -> entryFrom(data, position + 1) },
         )
     }
+    val alone = info["extractor"].text() == "html5" && info["id"].text().endsWith("-1")
     val formats = info["formats"].array.orEmpty().mapNotNull { it.obj }
     val heights = formats.mapNotNull { format ->
         val height = format["height"].integer()
@@ -114,6 +115,7 @@ fun parseInfo(info: JsonObject, options: DownloadOptions = DownloadOptions()): A
     val tracks = audioTracks(formats)
     val original = tracks.firstOrNull { it.original }?.code.orEmpty()
     return base.copy(
+        title = if (alone) base.title.removeSuffix(" (1)") else base.title,
         heights = heights,
         audioTracks = tracks,
         language = info["language"].text().ifEmpty { original },

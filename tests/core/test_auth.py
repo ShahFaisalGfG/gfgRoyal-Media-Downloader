@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 
 from gfgmd.core.auth import Cookie, SignInVault, format_netscape, import_cookies, merge, parse_netscape, session_expiry
-from gfgmd.core.secret_store import SecretError, read_secret, write_secret
+from gfgmd.core import secret_store
+from gfgmd.core.secret_store import SecretError, read_secret, seal, unseal, write_secret
 from gfgmd.core.sites import site_by_key
 
 YOUTUBE = site_by_key("youtube")
@@ -78,6 +79,35 @@ def test_dpapi_encrypts_and_binds_to_the_key(tmp_path: Path) -> None:
         read_secret(path, b"two")
 
 
+def test_a_sealed_sign_in_opens_only_whole_and_with_its_key() -> None:
+    """What the Linux keyring's key protects: any change, another key, or another account's data is refused."""
+    key = b"k" * 32
+    sealed = seal(b"secret cookies", key, b"one")
+    assert unseal(sealed, key, b"one") == b"secret cookies" and b"secret" not in sealed
+    assert seal(b"secret cookies", key, b"one") != sealed  # a nonce of its own each time
+    assert unseal(seal(b"", key, b"one"), key, b"one") == b""
+    for index in range(len(sealed)):
+        with pytest.raises(SecretError):
+            unseal(sealed[:index] + bytes([sealed[index] ^ 1]) + sealed[index + 1:], key, b"one")
+    for data, other, use in ((sealed, b"x" * 32, b"one"), (sealed, key, b"two"), (sealed[:-1], key, b"one"), (b"", key, b"one")):
+        with pytest.raises(SecretError):
+            unseal(data, other, use)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has DPAPI")
+def test_linux_seals_with_the_keyring_and_still_reads_a_plain_file(tmp_path: Path, monkeypatch) -> None:
+    path = tmp_path / "1.bin"
+    write_secret(path, b"secret cookies", b"one")  # without a keyring
+    assert b"secret cookies" in path.read_bytes() and path.stat().st_mode & 0o777 == 0o600
+    monkeypatch.setattr(secret_store.keyring_linux, "key", lambda: b"k" * 32)
+    assert read_secret(path, b"one") == b"secret cookies"
+    write_secret(path, b"secret cookies", b"one")
+    assert b"secret cookies" not in path.read_bytes() and read_secret(path, b"one") == b"secret cookies"
+    monkeypatch.setattr(secret_store.keyring_linux, "key", lambda: None)
+    with pytest.raises(SecretError, match="keyring"):
+        read_secret(path, b"one")
+
+
 def test_checkout_and_checkin_wipe_and_merge(tmp_path: Path) -> None:
     """Hand out only the site's cookies, take back rotations, and leave no plain file behind."""
     assert YOUTUBE is not None
@@ -109,3 +139,8 @@ def test_the_subdomain_mark_follows_the_domains_dot() -> None:
     """yt-dlp refuses a whole cookies file where the two disagree, as some browsers' exports do."""
     text = format_netscape(parse_netscape(".x.com\tFALSE\t/\tTRUE\t0\ta\t1\nx.com\tTRUE\t/\tTRUE\t0\tb\t2\n"))
     assert ".x.com\tTRUE\t/" in text and "\nx.com\tFALSE\t/" in text
+
+
+def test_a_cookie_cant_write_lines_of_its_own() -> None:
+    bad = Cookie("site.test", "/", "a", "1\nevil.test\tFALSE\t/\tFALSE\t0\tb\t2")
+    assert parse_netscape(format_netscape([bad])) == []

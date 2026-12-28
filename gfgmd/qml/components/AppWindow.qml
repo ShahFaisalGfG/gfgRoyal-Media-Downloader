@@ -14,6 +14,12 @@ ApplicationWindow {
 
     default property alias content: body.data
     property alias titleActions: titleBar.actions
+    // What takes the title bar's free part, from titleMiddleX on; its first titleMiddleClicked pixels are
+    // clicked, and the window is dragged by the rest.
+    property alias titleMiddle: titleBar.middle
+    property alias titleMiddleShown: titleBar.middleShown
+    property alias titleMiddleX: titleBar.middleX
+    property alias titleMiddleClicked: titleBar.middleClicked
     property bool showMaximize: true
     // Windows draws the frame (see ui/window_chrome.py); false off Windows and offscreen.
     readonly property bool nativeFrame: typeof windowChrome !== "undefined" && windowChrome.active
@@ -69,11 +75,15 @@ ApplicationWindow {
     // Follow a Windows light/dark or animation switch whenever the window regains focus.
     onActiveChanged: if (active) appController.detectTheme()
 
+    function _takeFrame() {
+        if (!win.nativeFrame) return
+        windowChrome.attach(win)
+        windowChrome.setDark(win, Theme.dark)
+    }
+    // Closing a window ends its native one, so each opening starts without the frame.
+    onVisibleChanged: if (visible) win._takeFrame()
     Component.onCompleted: {
-        if (win.nativeFrame) {
-            windowChrome.attach(win)
-            windowChrome.setDark(win, Theme.dark)
-        }
+        win._takeFrame()
         win.placeOnScreen()
     }
     // Changing a window's flags (the player's Always on top) resets its frame styles.
@@ -96,6 +106,8 @@ ApplicationWindow {
             window: win
             maximizedArea: () => win.screenArea()
             title: win.title
+            // One that belongs to another window has no taskbar button to come back from.
+            showMinimize: win.transientParent === null
             showMaximize: win.showMaximize
             nativeFrame: win.nativeFrame
             mica: win.mica

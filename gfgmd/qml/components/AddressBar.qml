@@ -3,8 +3,9 @@ pragma ComponentBehavior: Bound
 import QtQuick
 
 // The Browser page's address bar: an address, or words to search the web for. It shows the open page's
-// address, in full only while it has the keyboard, until something is typed; while typing, pages from Normal's history that match list under it
-// (Up and Down pick one, Enter opens it). Esc puts the page's address back.
+// address, in full only while it has the keyboard, until something is typed; while typing, pages from Normal's
+// history that match list under it (Up and Down pick one, Enter opens it). Esc puts the page's address back. At its
+// end, Download shows on a playlist or a channel, and the heart is filled while the page is on the speed dial.
 StyledTextField {
     id: bar
 
@@ -41,6 +42,39 @@ StyledTextField {
     leadingIcon: browserController.address.length === 0 ? "search" : browserController.address.startsWith("https:") ? "lock" : "globe"
     placeholderText: "Search the web, or type an address"
     accessibleName: "Address"
+    // A page with several videos is downloaded from here, as no player on it stands for them all; then the page's
+    // place on the speed dial, which Incognito leaves no trace on.
+    trailing: [AppButton {
+        readonly property string _holds: browserController.pageHolds
+        visible: _holds.length > 0
+        kind: "ghost"
+        compact: true
+        implicitWidth: Theme.controlCompact
+        implicitHeight: Theme.controlCompact
+        iconName: "download"
+        toolTipText: "Download this " + _holds
+        enabled: !browserController.finding
+        onClicked: browserController.findVideos()
+    },
+    AppButton {
+        id: heart
+        readonly property bool _added: speedDialController.holds(browserController.address, speedDialController.revision)
+        visible: !browserController.blank && !browserController.private
+        kind: "ghost"
+        compact: true
+        implicitWidth: Theme.controlCompact
+        implicitHeight: Theme.controlCompact
+        leftPadding: (width - Theme.iconLg) / 2
+        iconComponent: Icon {
+            name: heart._added ? "heartFilled" : "heart"
+            selected: heart._added
+            color: heart._added || heart.hovered ? Theme.accent : Theme.textMuted
+        }
+        toolTipText: heart._added ? "Remove from the speed dial" : "Add to the speed dial"
+        Accessible.checkable: true
+        Accessible.checked: heart._added
+        onClicked: speedDialController.togglePage(browserController.address, browserController.title)
+    }]
 
     onAccepted: bar._open(bar._picked >= 0 ? bar._pages[bar._picked].address : bar.text)
     Component.onCompleted: bar._show()

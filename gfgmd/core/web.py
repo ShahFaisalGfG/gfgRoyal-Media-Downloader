@@ -7,14 +7,36 @@ these requests follow Windows' proxy settings instead. The app's updater keeps W
 
 from __future__ import annotations
 
+import sys
 import urllib.error
 import urllib.request
 from http.cookiejar import CookieJar
 from typing import Any
 from urllib.parse import urlsplit
 
+# The Chromium the requests name at least: raise it with a release. Codeberg, for one, refuses old ones.
+_CHROMIUM = 159
+# Where WebView2, the Browser's own Chromium, writes its version; Windows keeps it up to date.
+_WEBVIEW2 = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+
+
+def _installed_chromium() -> int:
+    """The major version of this PC's WebView2; 0 without one."""
+    if sys.platform != "win32":
+        return 0
+    import winreg  # Windows only
+    for root, software in ((winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node"), (winreg.HKEY_CURRENT_USER, "Software")):
+        try:
+            with winreg.OpenKey(root, rf"{software}\{_WEBVIEW2}") as key:
+                return int(str(winreg.QueryValueEx(key, "pv")[0]).partition(".")[0])
+        except (OSError, ValueError):  # not installed there
+            continue
+    return 0
+
+
 # Chromium on Windows: content sites refuse requests from Python's own or from app-named UAs.
-USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+              f"Chrome/{max(_CHROMIUM, _installed_chromium())}.0.0.0 Safari/537.36")
 
 # The proxy chosen in the app ("" when none): set by the app when Preferences change, and by the
 # command line from --proxy.

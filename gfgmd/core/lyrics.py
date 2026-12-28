@@ -27,8 +27,6 @@ from gfgmd.core.platform import hidden_window_flags
 from gfgmd.core.tags import stream_count
 
 LRCLIB_URL = "https://lrclib.net"
-# Chromium on Windows: even API services can flag app-named UAs.
-USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 LENGTH_TOLERANCE = 2.0
 MAX_RESPONSE_BYTES = 1024 * 1024
 # Command lines on Windows hold about 32,000 characters; longer lyrics stay in the .lrc file only.
@@ -114,7 +112,7 @@ def pick_site_lyrics(audio: Path, languages: str) -> Path | None:
 
 def fetch_json(url: str) -> Any:
     """GET a JSON document; None for 404. Raises OSError (network) or ValueError (bad data)."""
-    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+    request = urllib.request.Request(url, headers={"User-Agent": web.USER_AGENT, "Accept": "application/json"})
     try:
         # Through the app's proxy; the address is LRCLIB's own fixed HTTPS one (tests serve it locally).
         with web.open_url(request, _TIMEOUT, https_only=False) as response:

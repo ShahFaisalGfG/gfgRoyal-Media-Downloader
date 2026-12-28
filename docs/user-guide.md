@@ -16,19 +16,17 @@ A playlist, channel, or several new uploads from a subscription make one downloa
 
 ## Browser
 
-The **Browser** page opens web pages inside the app. Type an address, or words to search the web; pages you opened in Normal before are suggested as you type. Preferences > Network picks the search engine. Back, Forward, and Reload sit beside the address, and a video's own full-screen button fills the screen.
+The **Browser** page opens web pages inside the app. Type an address, or words to search the web; pages you opened in Normal before are suggested as you type. Preferences > Network picks the search engine. Back, Forward, and Reload sit beside the address, and a video's own full-screen button fills the screen. The pane on the left folds to its icons here to leave the page more room; its top button unfolds it.
 
-**Download** counts the videos found on the page:
+**Download** sits under the video that plays; where a page has no room there, the button is on the video, and for music without a picture it is in the page's lower right corner. While an advert plays before a video, Download means the video, not the advert. The page's other videos have a small button of their own, which reads the video's own page out of sight first, so the qualities are the ones its player has. Download options open with the qualities the video has, and **Other videos** there shows the rest of the page's. On a playlist, a channel, or a post, the arrow in the address bar downloads the whole of it.
 
-- **One video**, or one that clearly matches what is playing: Download options open with the qualities it has. **Other videos** there shows the rest.
-- **Several**: a list with each one's title, quality, and length. The one playing is marked.
-- **None**: Download options read the page's link the usual way. If they find nothing, play the video, then click **Download** again.
+**Tabs** sit in the title bar: **+** or Ctrl+T opens one, Ctrl+W closes it, Ctrl+Shift+T opens the last closed one again, and Ctrl+Tab goes to the next. Normal's tabs come back after a restart. A link that asks for a new window opens in a new tab. The eight tabs used last stay loaded; older ones load again when you open them, but a tab that plays is never put to sleep. A tab's menu puts it in a **group**, which has a name and a color; a click on the group's heading folds its tabs away.
 
-**Tabs** sit above the address: **+** or Ctrl+T opens one, Ctrl+W closes it, Ctrl+Shift+T opens the last closed one again, and Ctrl+Tab goes to the next. Normal's tabs come back after a restart. A link that asks for a new window opens in a new tab. The eight tabs used last stay loaded; older ones load again when you open them, but a tab that plays is never put to sleep.
+**History** (Ctrl+H) lists the pages opened in Normal by day, with a search box. Ctrl+click, Shift+click, or Space selects several, to open them all, open them as a tab group, or remove them, and **Clear history** empties the list. Incognito's pages are never in it.
 
-**The speed dial** is what a new tab shows. **Add site** or the pin beside the address adds a tile, and a tile's menu renames, moves, or removes it.
+**The speed dial** is what a new tab shows. **Add site** or the heart in the address bar adds a tile; the heart is filled while the page is on the speed dial, and a second click takes it off. A tile's menu renames, moves, or removes it.
 
-**Ads and trackers** are blocked on every page. The shield beside the address shows it and has **Allow ads on** the site you are on; Preferences > Network lists the allowed sites and turns blocking off altogether. The blockers download the first time you open the Browser, and the app looks for new versions at every start and every three hours. Sites change often to get ads past blockers, so one can show until the next version.
+**Ads and trackers** are blocked on every page. The shield beside the address shows it and has **Allow ads on** the site you are on; Preferences > Network lists the allowed sites and turns blocking off altogether. The blockers download the first time you open the Browser. The first page waits for them, up to a minute, and **Open without them** skips the wait; it then loads again once they work. After that the app looks for new versions at every start and every three hours. Sites change often to get ads past blockers, so one can show until the next version.
 
 **DNS** (Preferences > Network) looks up site names through Cloudflare, Google, Quad9, AdGuard, Mullvad, or a server of your own, encrypted, for the Browser and for downloads. It opens sites that your internet provider blocks by name only. When the server doesn't answer, the page says so and offers another.
 
@@ -43,11 +41,44 @@ The **Browser** page opens web pages inside the app. Type an address, or words t
 
 Leaving Incognito doesn't stop its downloads: each keeps what it needs in memory until it ends. Pop-ups that open by themselves are blocked, with **Open** to allow one. Pages can't use the camera, the microphone, your location, or notifications, or open other apps.
 
-What it can't do: download copy-protected videos (Netflix and similar), record live streams found only on a page, or sign in to Google, which refuses browsers inside apps (use the Sign-ins page for YouTube). A few players build their video without a stream list or a file; those can be watched, not downloaded. You can't add bookmarks or other extensions. The page needs Microsoft Edge WebView2, which Windows 11 includes; without it, the page links to Microsoft's download.
+What it can't do: download copy-protected videos (Netflix and similar), or record live streams found only on a page. A few players build their video without a stream list or a file; those can be watched, not downloaded. You can't add bookmarks or other extensions. The page needs Microsoft Edge WebView2, which Windows 11 includes; without it, the page links to Microsoft's download.
+
+## The Trash
+
+When a saved file is deleted, or moved to another folder, it leaves **Downloads** and the Library's other tabs and is listed under **Trash** in the Library, with its picture, type, quality, length, and size. Restore the file from the Recycle Bin, or put it back, and it is listed as before.
+
+**Download again**, on each file in the Trash and in the menu of every download and Library file, opens Download options for its link, so it can come back in another quality or as audio. Select several to download them again together, or to take them out of the Trash; **Empty trash** clears the list. Neither touches the Recycle Bin. Files saved from Incognito have no link, so they don't go to the Trash.
+
+## Files You Already Have
+
+When a video or song is downloaded already with the choices picked in Download options, they say **Already downloaded** and offer **Open**, with **Download again** beside it. With other choices they say what you have, such as "Already downloaded in 720p MP4", and **Download** saves the new one too. A link that downloads without Download options asks the same way before it is added.
+
+## The Library's Views
+
+The switch at the right of the Library's search box shows files as a **list** or a **grid**, and the app remembers which. In both, a playlist, channel, or post is one item that opens into its files.
+
+**Move to vault** in a file's menu, in Downloads and the Library, puts it in a vault that takes files while locked. The original is always deleted, but only once the vault has the whole file. Select several to move them together.
+
+## Downloads for a Vault
+
+Downloads on their way into a vault are one card in **Downloads**: the vault's name, how many are saved, and their percentage and speed together. A click, or **Enter**, asks for the vault's password and lists them under the card, with the same buttons and menus as other downloads. If the vault is unlocked here already, they are listed without asking. **Lock** on the card, or the vault locking by itself, hides them again.
+
+With a vault chosen for new downloads, Download options has a **Save to vault** switch: turn it off to keep one download in your folders.
+
+The card's **⋯** menu has **Pause all**, **Resume all**, **Try again**, and **Remove all**, which work while the vault is locked too. "1 needs attention" means a download failed or left something out: unlock the vault to see which. The card goes with its last download.
+
+## A Vault's Files
+
+A click on a vault in the **Vaults** tab shows its files, after its password when it is locked. A vault already open in gfgLock asks here too: only gfgLock and the apps given the password can see its files. **Vaults** beside the Library's tabs goes there as well.
+
+- **All**, **Videos**, **Music**, and **Pictures** choose what shows; a kind, or words in **Search**, looks through every folder. Backspace goes up a folder.
+- **Add files** and **Add folder** move files in: the originals go to the Recycle Bin once the vault has them. Turn off **Remove originals** in **Preferences > Downloads** to keep them.
+- **Export** saves decrypted copies outside the vault. **Delete** can't be undone, as a vault has no Recycle Bin.
+- **Open in another player** shows that one file to other programs until the vault locks.
 
 ## Selecting Several
 
-Songs, and playlists or albums of songs, show a square card, their cover, and videos a wide one; the square sits in the middle of a video card's room, so titles line up in a list of both. Each has a badge naming the type (**♪ MP3**, **▶ MP4**). To act on several at once, select them with the round box on their thumbnails (it appears on hover or on the row the keyboard is on), or Ctrl+click and Shift+click them; a bar above the list then offers Pause, Resume, Try again, and Remove in Downloads, and Play, Extract audio, Remove, and Recycle Bin in the Library. **Select all** there takes every file the Library's search and filters show.
+Songs, and playlists or albums of songs, show a square card, their cover, and videos a wide one; the square sits in the middle of a video card's room, so titles line up in a list of both. Each has a badge naming the type (**♪ MP3**, **▶ MP4**). To act on several at once, select them with the round box on their thumbnails (it appears on hover or on the row the keyboard is on), or Ctrl+click and Shift+click them; a bar above the list then offers Pause, Resume, Try again, and Remove in Downloads, and Play, Extract audio, Move to vault, Remove, and Recycle Bin in the Library. A right-click on one of them offers the same. **Select all** there takes every file the Library's search and filters show.
 
 ## Video and Audio Formats
 
@@ -104,16 +135,18 @@ Media keys play, pause, and skip songs while the app is in front, and the tray m
 
 ## Other Ways to Sign In
 
-On the **Sign-ins** page, click **Sign in** next to the site. It opens in a tab of the Browser, which closes once you are signed in, and downloads use that sign-in. When you sign in to a site while browsing in Normal, the app asks whether downloads may use it too.
+On the **Sign-ins** page, click **Sign in** next to the site. It opens in a tab of the Browser, which closes once you are signed in, and downloads use that sign-in. A site you sign in to while browsing in Normal is used too, without asking. For a site whose cookies don't tell the app that you are signed in, click **Done** above the page.
 
-YouTube ends a sign-in that is used in two places, so its page opens in Google Chrome, or without Chrome in your default browser (Edge, Brave, Vivaldi, or Firefox; otherwise Edge), in a window of its own with its own profile, so your everyday browsing isn't touched. Sign in there, then click **Done** in the app: it closes that window and saves the sign-in. A YouTube sign-in is then checked by opening Watch later, and the site's card offers **Watch later**, **Liked videos**, and **Your playlists** to download from.
+If Google refuses the sign-in in the Browser, or the PC has no WebView2, the page opens in Google Chrome instead, or without Chrome in your default browser, in a window with its own profile, so your everyday browsing isn't touched. Sign in there, then click **Done** in the app.
+
+A YouTube sign-in is checked by opening Watch later, and the site's card offers **Watch later**, **Liked videos**, and **Your playlists** to download from.
 
 **Other ways to sign in** (in the site's ⋯ menu) offers:
 
 | Method | How it works |
 |---|---|
-| **Another browser window** | The same, in another installed browser. **Refresh from the browser** in the ⋯ menu renews a browser-window sign-in later without a window, and the app does it by itself once when a download finds the sign-in expired. |
-| **Companion extension** | Open the site signed in, click the extension, and choose **Sign this site in to the app**. Works with the browser you use every day. |
+| **In another browser's window** | In a window of an installed browser, with **Done** in the app when you are signed in. **Refresh from the browser** in the ⋯ menu renews a browser-window sign-in later without a window, and the app does it by itself once when a download finds the sign-in expired. |
+| **Companion extension** | Open the site signed in, click the extension, and choose **Sign this site in to the app**. Works with the browser you use every day; **Install extension** there [adds it](../README.md#companion-browser-extension). |
 | **Firefox** | Downloads read your everyday Firefox's sign-in each time. |
 | **Cookies file** | Import a `cookies.txt` exported from a browser; the app offers to move the original to the Recycle Bin. |
 
@@ -136,12 +169,15 @@ YouTube ends a sign-in that is used in two places, so its page opens in Google C
 | Ctrl+A / Ctrl+Space / Esc | Select every row / select the current row / clear the selection |
 | Menu key or Shift+F10 | Open the current row's menu (Downloads, Library, Subscriptions) |
 | Enter | Play the current file or group (Library); check now (Subscriptions); sign in (Sign-ins) |
-| Right / Left | Show or hide a playlist's videos (Downloads) or a group's files (Library) |
+| Right / Left | Show or hide a playlist's videos (Downloads) or a group's files (Library's list) |
+| + / - | Show or hide a group's files (Library, list and grid) |
+| Backspace / F2 / Delete | Up one folder / rename / delete (an open vault's files) |
 | Ctrl+Shift+P | Pause or resume every download |
 | Ctrl+T, Ctrl+W, Ctrl+Shift+T | New tab, close the tab, open the last closed one again (Browser) |
 | Ctrl+Tab, Ctrl+Shift+Tab | The next or the previous tab (Browser) |
-| Alt+Left, Alt+Right, F5 | Back, Forward, Reload (Browser) |
-| Ctrl+1 to Ctrl+6 | Downloads, Browser, Library, Subscriptions, Sign-ins, Vault |
+| Alt+Left, Alt+Right, Alt+Home, F5 | Back, Forward, Home, Reload (Browser) |
+| Ctrl+H | History (Browser) |
+| Ctrl+1 to Ctrl+6 | Downloads, Browser, Library, Subscriptions, Sign-ins, Vaults |
 | Ctrl+, | Preferences |
 | F5 | Check subscriptions now (on Subscriptions) |
 | F1 | About |

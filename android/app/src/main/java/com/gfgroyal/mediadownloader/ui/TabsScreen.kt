@@ -1,8 +1,9 @@
 package com.gfgroyal.mediadownloader.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -45,22 +46,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Circle
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.DeleteSweep
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Restore
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -69,11 +62,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -107,13 +103,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gfgroyal.kit.ArtworkBackdrop
+import com.gfgroyal.kit.GfgIcons
 import com.gfgroyal.kit.GfgShapes
 import com.gfgroyal.kit.GfgTextField
 import com.gfgroyal.kit.GlassDialog
 import com.gfgroyal.kit.PillButton
 import com.gfgroyal.kit.PillKind
 import com.gfgroyal.kit.SCREEN_EDGE
-import com.gfgroyal.kit.SearchPill
 import com.gfgroyal.kit.SegmentedPill
 import com.gfgroyal.kit.TintedCard
 import com.gfgroyal.mediadownloader.browser.PageAction
@@ -124,6 +120,7 @@ import com.gfgroyal.mediadownloader.browser.TabState
 import com.gfgroyal.mediadownloader.browser.cards
 import java.io.File
 import kotlin.math.abs
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -204,7 +201,7 @@ fun TabsScreen(state: TabsState, browser: BrowserViewModel) {
                 return@Column
             }
             if (set == null && !grouped && !picking) {
-                SearchPill(wanted, { wanted = it }, "Search your tabs", Icons.Outlined.Search, Icons.Outlined.Close, "Clear", { wanted = "" },
+                SearchField(wanted, { wanted = it }, "Search your tabs", Icons.Rounded.Search, Icons.Rounded.Close, "Clear", { wanted = "" },
                     Modifier.fillMaxWidth().padding(horizontal = SCREEN_EDGE, vertical = 4.dp), onEnter = focus::clearFocus, height = 46.dp)
             }
             val grid = rememberLazyGridState()
@@ -277,28 +274,28 @@ private fun RowScope.ModeBar(state: TabsState, browser: BrowserViewModel, groupe
         }, Modifier.width(174.dp), onGlass = true) {
         when (it) {
             Listing.NORMAL -> TabCount(open)
-            Listing.INCOGNITO -> Icon(Icons.Outlined.VisibilityOff, contentDescription = null, modifier = Modifier.size(22.dp))
-            Listing.GROUPS -> Icon(GroupsIcon, contentDescription = null, modifier = Modifier.size(22.dp))
+            Listing.INCOGNITO -> Icon(GfgIcons.Hidden, contentDescription = null, modifier = Modifier.size(22.dp))
+            Listing.GROUPS -> Icon(GfgIcons.Grid, contentDescription = null, modifier = Modifier.size(22.dp))
         }
     }
     Spacer(Modifier.weight(1f))
-    Menu { close ->
-        MenuItem("Select tabs", close, icon = Icons.Outlined.CheckCircle, onClick = onSelect)
+    MoreMenu { close ->
+        MenuItem("Select tabs", close, icon = GfgIcons.SelectAll, onClick = onSelect)
         if (state.reopens > 0) {
-            MenuItem(if (state.reopens == 1) "Reopen closed tab" else "Reopen ${state.reopens} closed tabs", close, icon = Icons.Outlined.Restore) { browser.reopen() }
+            MenuItem(if (state.reopens == 1) "Reopen closed tab" else "Reopen ${state.reopens} closed tabs", close, icon = Icons.Rounded.Restore) { browser.reopen() }
         }
-        MenuItem("Close all", close, danger = true, icon = Icons.Outlined.DeleteSweep, onClick = browser::closeAll)
+        MenuItem("Close all", close, danger = true, icon = Icons.Rounded.DeleteSweep, onClick = browser::closeAll)
     }
 }
 
 @Composable
 private fun RowScope.SetBar(set: TabSet, tabs: Int, onBack: () -> Unit, onNew: () -> Unit, menu: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
-    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back to all tabs") }
+    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to all tabs") }
     SetDot(set, 14.dp)
     Text(set.label(tabs), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f).padding(horizontal = 6.dp).semantics { heading() })
     NewTabButton(onNew)
-    Menu(items = menu)
+    MoreMenu(items = menu)
 }
 
 private const val OUT = "out"
@@ -330,52 +327,55 @@ private fun DropPill(dragging: TabDragging, key: String, label: String, set: Tab
 @Composable
 private fun SetMenu(card: TabCard, browser: BrowserViewModel, close: () -> Unit, onRename: () -> Unit) {
     val set = card.set ?: return
-    if (card.open) MenuItem("Close", close, icon = Icons.Outlined.Close) { browser.closeSet(set.id) }
-    MenuItem("Rename", close, icon = Icons.Outlined.Edit, onClick = onRename)
-    if (card.open) MenuItem("Ungroup", close, icon = Icons.Outlined.GridView) { browser.takeOut(card.tabs.map { it.id }) }
+    if (card.open) MenuItem("Close", close, icon = Icons.Rounded.Close) { browser.closeSet(set.id) }
+    MenuItem("Rename", close, icon = GfgIcons.Edit, onClick = onRename)
+    if (card.open) MenuItem("Ungroup", close, icon = GfgIcons.Grid) { browser.takeOut(card.tabs.map { it.id }) }
     // Incognito's groups aren't kept when they close, so that is all there is to it.
-    if (!card.tabs.first().private) MenuItem("Delete", close, danger = true, icon = Icons.Outlined.Delete) { browser.deleteSet(set.id) }
+    if (!card.tabs.first().private) MenuItem("Delete", close, danger = true, icon = GfgIcons.Delete) { browser.deleteSet(set.id) }
 }
 
 @Composable
 private fun RowScope.PickingBar(count: Int, inSet: Boolean, onLeave: () -> Unit, onGroup: () -> Unit, onTakeOut: () -> Unit, onClose: () -> Unit) {
-    IconButton(onClick = onLeave) { Icon(Icons.Outlined.Close, contentDescription = "Stop selecting") }
+    IconButton(onClick = onLeave) { Icon(Icons.Rounded.Close, contentDescription = "Stop selecting") }
     Text("$count selected", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
-    IconButton(onClick = onClose, enabled = count > 0) { Icon(Icons.Outlined.Delete, contentDescription = "Close selected") }
+    IconButton(onClick = onClose, enabled = count > 0) { Icon(GfgIcons.Delete, contentDescription = "Close selected") }
     if (inSet) PillButton("Ungroup", onTakeOut, enabled = count > 0) else PillButton("Group", onGroup, enabled = count > 0)
-}
-
-@Composable
-private fun Menu(tint: Color = LocalContentColor.current, items: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "More options", tint = tint) }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) { items { open = false } }
-    }
 }
 
 /** Lets its content be slid sideways, off the screen, which [onAway] answers; let go sooner, it slides back. */
 @Composable
 private fun SlideAway(enabled: Boolean, onAway: () -> Unit, modifier: Modifier, content: @Composable () -> Unit) {
-    val shift = remember { Animatable(0f) }
+    var shift by remember { mutableFloatStateOf(0f) }
     var width by remember { mutableIntStateOf(1) }
+    var leaving by remember { mutableStateOf(false) }
+    var settling by remember { mutableStateOf<Job?>(null) }
+    val moved by remember { derivedStateOf { shift != 0f } }
     val scope = rememberCoroutineScope()
-    val flung = with(LocalDensity.current) { 700.dp.toPx() }
-    val sliding = rememberDraggableState { by -> scope.launch { shift.snapTo(shift.value + by) } }
-    Box(modifier.zIndex(if (shift.value != 0f) 1f else 0f).onSizeChanged { width = it.width }
-        .graphicsLayer {
-            translationX = shift.value
-            alpha = 1f - (abs(shift.value) / width).coerceAtMost(1f) * 0.8f
-        }
-        .draggable(sliding, Orientation.Horizontal, enabled, onDragStopped = { speed ->
-            val thrown = abs(speed) > flung && speed * shift.value > 0
-            if (thrown || abs(shift.value) > width * 0.45f) {
-                shift.animateTo(if (shift.value > 0) width * 1.3f else width * -1.3f, tween(140))
-                onAway()
-            } else {
-                shift.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+    val away by rememberUpdatedState(onAway)
+    val flung = with(LocalDensity.current) { 500.dp.toPx() }
+    // Follows the finger at once: a movement that arrived after the finger left would stop the card halfway.
+    val sliding = rememberDraggableState { by -> shift += by }
+    // The finger is followed outside the layer that moves with it.
+    Box(modifier.zIndex(if (moved) 1f else 0f).onSizeChanged { width = it.width }
+        .draggable(sliding, Orientation.Horizontal, enabled && !leaving, onDragStarted = { settling?.cancel() }, onDragStopped = { speed ->
+            val thrown = abs(speed) > flung && speed * shift > 0
+            leaving = thrown || abs(shift) > width * 0.4f
+            settling = scope.launch {
+                if (leaving) {
+                    try {
+                        animate(shift, if (shift > 0) width * 1.3f else width * -1.3f, speed, tween(160, easing = LinearOutSlowInEasing)) { at, _ -> shift = at }
+                    } finally {
+                        away()
+                    }
+                } else {
+                    animate(shift, 0f, speed, spring(stiffness = Spring.StiffnessMediumLow)) { at, _ -> shift = at }
+                }
             }
-        })) { content() }
+        })
+        .graphicsLayer {
+            translationX = shift
+            alpha = 1f - (abs(shift) / width).coerceAtMost(1f) * 0.8f
+        }) { content() }
 }
 
 @Composable
@@ -383,7 +383,7 @@ private fun NewTabButton(onClick: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     IconButton(onClick = onClick, Modifier.padding(start = 6.dp).size(44.dp), shape = GfgShapes.field,
         colors = IconButtonDefaults.iconButtonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary)) {
-        Icon(Icons.Outlined.Add, contentDescription = "New tab")
+        Icon(Icons.Rounded.Add, contentDescription = "New tab")
     }
 }
 
@@ -415,11 +415,11 @@ private fun CardOf(card: TabCard, inFront: Boolean, chosen: Boolean?, icons: Map
             }
             Text(name, color = ink, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (chosen == null && set != null) {
-                Menu(ink, menu)
+                MoreMenu(tint = ink, items = menu)
             } else if (chosen == null) {
-                IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, contentDescription = "Close $name", tint = ink, modifier = Modifier.size(18.dp)) }
+                IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, contentDescription = "Close $name", tint = ink, modifier = Modifier.size(18.dp)) }
             } else {
-                Icon(if (chosen) Icons.Filled.CheckCircle else Icons.Outlined.Circle, contentDescription = null, tint = ink, modifier = Modifier.padding(12.dp).size(20.dp))
+                Icon(if (chosen) Icons.Rounded.CheckCircle else CircleIcon, contentDescription = null, tint = ink, modifier = Modifier.padding(12.dp).size(20.dp))
             }
         }
         val inside = Modifier.padding(start = 5.dp, end = 5.dp, bottom = 5.dp).fillMaxWidth().aspectRatio(0.92f).clip(RoundedCornerShape(19.dp))
@@ -491,7 +491,7 @@ private fun SetDialog(set: TabSet, isNew: Boolean, onDismiss: () -> Unit, onSave
                     Box(Modifier.size(40.dp).clip(CircleShape).selectable(place == color, role = Role.RadioButton) { color = place }
                         .semantics { contentDescription = label }, contentAlignment = Alignment.Center) {
                         Box(Modifier.size(30.dp).background(shade, CircleShape), contentAlignment = Alignment.Center) {
-                            if (place == color) Icon(Icons.Outlined.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            if (place == color) Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                         }
                     }
                 }

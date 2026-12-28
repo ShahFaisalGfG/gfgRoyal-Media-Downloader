@@ -54,6 +54,8 @@ def isolated_data(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(settings, "_read_error", False, raising=False)
     # Keep the PC responsive is process-wide; the command line's --full-speed turns it off.
     monkeypatch.setattr("gfgmd.core.platform._responsive", True)
+    if sys.platform != "win32":
+        monkeypatch.setattr("gfgmd.core.keyring_linux.key", lambda: None)  # never the user's own keyring
     yield data
 
 

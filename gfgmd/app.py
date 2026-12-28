@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import sys
 import traceback
+from pathlib import Path
+from types import TracebackType
 from typing import Any, Optional, cast
 
 from PySide6.QtCore import QMetaObject, QSize
@@ -16,24 +19,28 @@ from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from gfgmd.config.defaults import AppInfo
 from gfgmd.core import web
+from gfgmd.core.locks import FileLock
 from gfgmd.core.lyrics import fetch_json
 from gfgmd.core.platform import set_responsive
 from gfgmd.core.public_pages import WebPages
 from gfgmd.core.quick_info import fetch_json as oembed_fetch
 from gfgmd.core.secure_dns import proxy_for
 from gfgmd.core.sources import likely_media
+from gfgmd.core.store import LibraryError, trouble_text
 from gfgmd.core.youtube import fetch as youtube_fetch
 from gfgmd.services import autostart
 from gfgmd.services.companion import cookies_from_extension
+from gfgmd.system import ON_WINDOWS, hold_app_marks, release_app_marks
 from gfgmd.ui.boot_thread import BootThread
 from gfgmd.ui.splash_screen import SplashScreen
 from gfgmd.ui.window_chrome import WindowChrome, mica_available
 from gfgmd.utils.helpers import resource_path
 from gfgmd.utils.install_choices import apply_install_choices
 from gfgmd.utils.logging import write_log
+from gfgmd.utils.paths import local_dir
 from gfgmd.utils.self_test import run_self_test
 from gfgmd.utils.settings import load_settings
-from gfgmd.utils.single_instance import LaunchRequest, SingleInstance, hold_app_mutexes
+from gfgmd.utils.single_instance import LaunchRequest, SingleInstance
 
 _SELF_TEST_FLAG = "--self-test"
 _LINKS_MODE = "links"
@@ -41,6 +48,8 @@ _SIGNIN_MODE = "signin"
 # What the start-up failure dialog says; the details go to the log.
 _START_FAILED = ("Some of the app's files are missing or damaged. Install the newest version of the app, "
                  "then try again.")
+_ALREADY_OPEN = f"{AppInfo.APP_NAME} is already open but can't be reached. Close it, then try again."
+_LIBRARY_S = 15.0  # a copy that is closing lets go of the library within this time
 # Images loaded outside QML; the self-test checks they are bundled.
 SPLASH_LOGO = "gfgmd/assets/icons/Square310x310Logo.scale-100.png"
 WINDOW_ICONS = {size: f"gfgmd/assets/icons/Square44x44Logo.targetsize-{size}.png" for size in (16, 32, 48, 256)}
@@ -67,6 +76,7 @@ class _Startup:
         self._engine: Optional[QQmlApplicationEngine] = None
         self._controllers: dict[str, Any] = {}
         self._context: Any = None
+        self._saved_files: Any = None
         self._tray: Optional[QSystemTrayIcon] = None
         self._tray_menu: Optional[QMenu] = None
         self._root: Optional[QWindow] = None
@@ -89,6 +99,8 @@ class _Startup:
             from gfgmd.controllers.app_ctrl import AppController
             from gfgmd.controllers.blockers_ctrl import BlockersController
             from gfgmd.controllers.browser_ctrl import BrowserController
+            from gfgmd.controllers.extension_ctrl import ExtensionController
+            from gfgmd.controllers.history_ctrl import HistoryController
             from gfgmd.controllers.library_ctrl import LibraryController
             from gfgmd.controllers.player_ctrl import PlayerController
             from gfgmd.controllers.prefs_ctrl import PrefsController
@@ -100,8 +112,10 @@ class _Startup:
             from gfgmd.controllers.tools_ctrl import ToolsController
             from gfgmd.controllers.update_ctrl import UpdateController
             from gfgmd.controllers.vault_ctrl import VaultController
+            from gfgmd.controllers.vault_files_ctrl import VaultFilesController
             from gfgmd.services.context import AppContext
             from gfgmd.services.notifier import Notifier
+            from gfgmd.services.saved_files import SavedFiles
             from gfgmd.services.thumbnails import ThumbnailCache
             from gfgmd.services.tool_manager import ToolManager
 
@@ -122,13 +136,19 @@ class _Startup:
             blockers_ctrl = BlockersController(context, manager.hold_updates)
             browser_ctrl = BrowserController(context, analyze_ctrl, signins_ctrl, blockers_ctrl)
             speed_dial_ctrl = SpeedDialController(context)
+            history_ctrl = HistoryController(context)
+            history_ctrl.cleared.connect(browser_ctrl.forget_closed)
             search_ctrl = SearchController(context, quick_fetch=oembed_fetch)
             library_ctrl = LibraryController(context, release_files=queue_ctrl.release_files)
             subs_ctrl = SubscriptionsController(context, queue_ctrl, notifier)
+            extension_ctrl = ExtensionController()
             vault_ctrl = VaultController()
+            vault_files_ctrl = VaultFilesController(context, vault_ctrl, release_files=player_ctrl.release_matching)
+            player_ctrl.is_private = vault_files_ctrl.holds
+            player_ctrl.share_private = vault_files_ctrl.share
             update_ctrl = UpdateController(_update_config())
             update_ctrl.set_busy_sources([queue_ctrl])
-            thumbnails = ThumbnailCache(context.thumbnails_dir)
+            thumbnails = ThumbnailCache(context.thumbnails_dir, ffmpeg=lambda: context.tool_paths().get("ffmpeg", ""))
 
             prefs_ctrl.settingsChanged.connect(update_ctrl.preferencesChanged)
             prefs_ctrl.settingsChanged.connect(browser_ctrl.preferencesChanged)
@@ -138,27 +158,36 @@ class _Startup:
             player_ctrl.audioRequested.connect(browser_ctrl.pausePlayers)
             queue_ctrl.settingsSaved.connect(prefs_ctrl.reload)
             queue_ctrl.fileSaved.connect(library_ctrl.file_saved)
+            vault_ctrl.changed.connect(lambda: queue_ctrl.set_vaults(vault_ctrl.names(), vault_ctrl.unlocked_here()))
+            queue_ctrl.vaultsHidden.connect(thumbnails.forget_private)
             queue_ctrl.filesRemoved.connect(library_ctrl.reload)
             queue_ctrl.signInNeeded.connect(lambda site: app_ctrl.notice.emit(
                 f"A download needs you to sign in to {context.site(site).label}. Open Sign-ins to sign in."))
             # A stale browser-window sign-in is re-read quietly first; it often still works.
             queue_ctrl.signInNeeded.connect(signins_ctrl.autoRefresh)
+            queue_ctrl.signInNeeded.connect(browser_ctrl.renewSession)
             signins_ctrl.signedIn.connect(queue_ctrl.retrySignIn)
             signins_ctrl.signedIn.connect(analyze_ctrl.signedIn)
             signins_ctrl.signedOut.connect(browser_ctrl.forgetSite)
-            library_ctrl.redownloadRequested.connect(queue_ctrl.download_again)
+            library_ctrl.filesRemoved.connect(queue_ctrl.files_changed)
+            library_ctrl.trashChanged.connect(queue_ctrl.trash_changed)
+            self._saved_files = SavedFiles(context)
+            self._saved_files.changed.connect(library_ctrl.refresh)
+            self._saved_files.changed.connect(queue_ctrl.files_changed)
             queue_ctrl.quitRequested.connect(self._quit_now)
             tools_ctrl.toolsReady.connect(queue_ctrl.refresh_settings)
             tools_ctrl.toolsReady.connect(queue_ctrl.retry_after_tools)
             app_ctrl.closedToTray.connect(notifier.tell_once_in_tray)
-            vault_ctrl.changed.connect(prefs_ctrl.reload)  # the chosen vault is a Preferences > Downloads value
+            prefs_ctrl.settingsChanged.connect(vault_files_ctrl.viewChanged)
+            vault_ctrl.choiceChanged.connect(prefs_ctrl.reload)  # the chosen vault is a Preferences > Downloads value
             for source in (queue_ctrl, analyze_ctrl, browser_ctrl, library_ctrl, subs_ctrl, signins_ctrl, tools_ctrl,
-                           player_ctrl, vault_ctrl, speed_dial_ctrl, blockers_ctrl):
+                           player_ctrl, vault_ctrl, vault_files_ctrl, speed_dial_ctrl, blockers_ctrl):
                 source.notice.connect(app_ctrl.notice)
             # The lookups that start programs (yt-dlp, FFmpeg, and Deno for their versions; gfgLock's
             # command line) start now, off this thread, while the splash still shows, so the window
             # opens with them under way and the tabs that show them are ready sooner.
             tools_ctrl.refresh()
+            tools_ctrl.start()
             vault_ctrl.refresh()
 
             # Windows' own frame and Mica for every AppWindow; Mica shows through a window whose
@@ -172,9 +201,11 @@ class _Startup:
                 "appController": app_ctrl, "prefsController": prefs_ctrl, "queueController": queue_ctrl,
                 "analyzeController": analyze_ctrl, "browserController": browser_ctrl, "searchController": search_ctrl,
                 "speedDialController": speed_dial_ctrl, "blockersController": blockers_ctrl,
+                "historyController": history_ctrl,
                 "libraryController": library_ctrl, "subscriptionsController": subs_ctrl,
                 "signInsController": signins_ctrl, "toolsController": tools_ctrl, "updateController": update_ctrl,
                 "thumbnails": thumbnails, "playerController": player_ctrl, "vaultController": vault_ctrl,
+                "vaultFiles": vault_files_ctrl, "extensionController": extension_ctrl,
                 "notifier": notifier, "windowChrome": chrome,
             }
             for name, controller in controllers.items():
@@ -198,6 +229,7 @@ class _Startup:
             self._instance.activationRequested.connect(self._show_window)
             self._instance.filesReceived.connect(self._on_launch_request)
             self._instance.noticeReceived.connect(app_ctrl.notice)
+            self._root.visibilityChanged.connect(self._window_shown)
             self._build_tray()
             self._apply_preferences()
             QGuiApplication.clipboard().dataChanged.connect(self._on_clipboard)
@@ -207,14 +239,25 @@ class _Startup:
                 self._background or bool(settings.get("tray", {}).get("start_minimized")))
             if not start_hidden:
                 self._show_window()
-            app_ctrl.show_notices()
+            app_ctrl.show_notices(context.store.repaired)
+            if context.store.repaired:
+                write_log(context.store.repaired, "critical")
             if self._links:
                 queue_ctrl.receiveLinks("\n".join(self._links), _switch_kind(settings))
             self._instance.attach()
             update_ctrl.start()
+            extension_ctrl.refresh_files()
             self._splash.close()
+        except (LibraryError, sqlite3.Error) as error:
+            self._on_failed(traceback.format_exc().rstrip(),
+                            str(error) if isinstance(error, LibraryError) else trouble_text(error))
         except Exception:  # the start-up boundary: anything here would leave no window
             self._on_failed(f"The window couldn't be built:\n{traceback.format_exc().rstrip()}")
+
+    def _window_shown(self, visibility: QWindow.Visibility) -> None:
+        """Deleted files are looked for only while there is a window to show them in."""
+        if self._saved_files is not None:
+            self._saved_files.watch(visibility not in (QWindow.Visibility.Hidden, QWindow.Visibility.Minimized))
 
     def _build_tray(self) -> None:
         """Create the tray icon and its menu, when a tray is available."""
@@ -252,11 +295,11 @@ class _Startup:
         queue.changed.connect(self._update_tray_tip)
 
     def _update_tray_tip(self) -> None:
-        """The tray tooltip: the app's name and version, then what is downloading."""
+        """The tray tooltip: the app's name, then what is downloading."""
         if self._tray is None:
             return
         queue = self._controllers["queueController"]
-        tip = f"{AppInfo.APP_NAME} {AppInfo.APP_VERSION}"
+        tip = AppInfo.APP_NAME
         if queue.runningCount:
             tip += f"\n{queue.runningCount} downloading" + (f", {queue.speedText}" if queue.speedText else "")
         self._tray.setToolTip(tip)
@@ -348,21 +391,27 @@ class _Startup:
             self._controllers["queueController"].refresh_settings()
         self._applied = current
 
-    def _on_failed(self, detail: str) -> None:
+    def _on_failed(self, detail: str, advice: str = _START_FAILED) -> None:
         """Log what went wrong, tell the user what to do, and quit instead of hanging silently."""
         write_log(f"Startup failed: {detail}", "critical", force=True)
         self._splash.close()
-        QMessageBox.critical(None, AppInfo.APP_NAME, f"{AppInfo.APP_NAME} couldn't start.\n\n{_START_FAILED}")
+        QMessageBox.critical(None, AppInfo.APP_NAME, f"{AppInfo.APP_NAME} couldn't start.\n\n{advice}")
         self._app.exit(-1)
 
     def shutdown(self) -> None:
         """Stop downloads (they resume next time), background work, and the tray before exit."""
         for name in ("browserController", "blockersController", "speedDialController", "queueController",
                      "analyzeController", "searchController", "subscriptionsController", "signInsController",
-                     "toolsController", "prefsController", "updateController", "thumbnails", "playerController"):
+                     "toolsController", "prefsController", "updateController", "thumbnails", "playerController",
+                     "vaultFiles", "vaultController", "extensionController"):
             controller = self._controllers.get(name)
             if controller is not None:
-                controller.shutdown()
+                try:
+                    controller.shutdown()
+                except Exception:  # noqa: BLE001 - one that fails must not keep the others from closing
+                    write_log(f"Closing {name} failed:\n{traceback.format_exc().rstrip()}", "critical")
+        if self._saved_files is not None:
+            self._saved_files.shutdown()
         if self._tray is not None:
             self._tray.hide()
         self._instance.close()
@@ -390,7 +439,6 @@ def _update_config():
     from gfgmd.services.update_install import STATE_FILE
     from gfgmd.utils.paths import updates_dir
     from gfgmd.utils.settings import get_settings_file
-    from gfgmd.utils.single_instance import release_app_mutexes
 
     try:
         from gfgmd.config import update_staging  # type: ignore[attr-defined]
@@ -418,7 +466,7 @@ def _update_config():
         downloads_dir=updates_dir(),
         read_prefs=read_prefs,
         log=lambda message, error: write_log(message, "critical" if error else "general"),
-        release_locks=release_app_mutexes,
+        release_locks=release_app_marks,
         exit_word="quit",  # closing the window keeps the app running in the tray
         allow_metered=allow_metered,
     )
@@ -434,6 +482,23 @@ def _load_icon() -> QIcon:
     return icon
 
 
+def _hold(library: FileLock) -> bool:
+    """Take the library for this copy of the app; False when another copy keeps it. Two working on it would
+    download everything twice."""
+    try:
+        return library.acquire()
+    except OSError as error:  # opening the library says what is wrong with its folder
+        write_log(f"The library couldn't be locked: {error}", "critical")
+        return True
+
+
+def _log_unexpected(kind: type[BaseException], error: BaseException, trace: TracebackType | None) -> None:
+    """An error nothing handled, in a slot say: the packaged app has no console to show it in. Told by its
+    kind and place, as its words can name a private page or file."""
+    write_log(f"Unexpected {kind.__name__}:\n{''.join(traceback.format_tb(trace)).rstrip()}", "critical")
+    sys.__excepthook__(kind, error, trace)
+
+
 def main() -> None:
     """Start the app: hand a later launch (and its links) to the open window, or boot a new one."""
     # Material, with the app's own tooltip (gfgmd/qml/GfgmdStyle); found through the engine's import path.
@@ -446,7 +511,9 @@ def main() -> None:
         index = sys.argv.index(_SELF_TEST_FLAG)
         sys.exit(run_self_test(sys.argv[index + 1] if index + 1 < len(sys.argv) else None))
 
-    os.environ.setdefault("QT_QPA_PLATFORM", "windows")
+    sys.excepthook = _log_unexpected
+    if ON_WINDOWS:
+        os.environ.setdefault("QT_QPA_PLATFORM", "windows")
     os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
 
     app = QApplication(sys.argv)
@@ -460,7 +527,14 @@ def main() -> None:
     request = LaunchRequest(_LINKS_MODE, tuple(links)) if links else LaunchRequest()
     if instance.try_forward(request):
         sys.exit(0)
-    hold_app_mutexes()
+    library = FileLock(Path(local_dir()) / "library.db", _LIBRARY_S)
+    if not _hold(library):
+        write_log("Another copy of the app has the library open and doesn't answer", "critical")
+        if not background:
+            QMessageBox.warning(None, AppInfo.APP_NAME, _ALREADY_OPEN)
+        sys.exit(1)
+    for problem in hold_app_marks():
+        write_log(f"Could not hold the installers back: {problem}", "critical")
     # Before anything reads the settings: the connections the installer was told to turn off.
     apply_install_choices()
 
@@ -471,6 +545,7 @@ def main() -> None:
     startup = _Startup(app, instance, background, links)
     code = app.exec()
     startup.shutdown()
+    library.release()
     startup.install_update()
     sys.exit(code)
 

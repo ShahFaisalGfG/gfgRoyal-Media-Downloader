@@ -120,8 +120,8 @@ class JobRunner(
         val title: String get() = if (unnamed) "" else job.title
 
         /** [job] with the name and picture the site gave it, unless it is [unnamed]. */
-        fun named(title: String, thumbnail: String): Job =
-            if (unnamed) job else job.copy(title = title.ifEmpty { job.title }, thumbnail = thumbnail.ifEmpty { job.thumbnail })
+        fun named(snap: Snapshot): Job =
+            if (unnamed) job else JobName(job.title, job.thumbnail).with(snap).let { job.copy(title = it.title, thumbnail = it.thumbnail) }
     }
 
     private fun publish(id: Long, snapshot: Snapshot?) = queue.publish(id, snapshot)
@@ -157,6 +157,9 @@ class JobRunner(
         var fromDetails = options.items.isEmpty() && options.listUrls.isEmpty()
         // Whether the next try prefers streams in pieces to plain files: it changes when a try's server sent nothing at all.
         var pieces = false
+        // How one video failed with the site's sign-in, while (and after) it was tried once without.
+        var withSignIn: List<Failure> = emptyList()
+        var signedOut = false
         try {
             if (!waiting.isEmpty) {
                 // Downloaded by an earlier try, which gfgLock refused.
@@ -176,7 +179,7 @@ class JobRunner(
                 var refused: Failure? = null
                 val details = if (start.fromPage) {
                     queue.pageVideo(start.id).also {
-                        // The app was restarted since: only the page can say where the video is now.
+                        // They couldn't be kept over a restart: only the page can say where the video is now.
                         if (it == null) refused = Failure(CATEGORIES.getValue("page_expired"), "no details of the page's video are left")
                     }
                 } else if (fromDetails) {
@@ -191,7 +194,7 @@ class JobRunner(
                 if (pictures.isNotEmpty()) return savePictures(pictures, details!!, run, options, dirs, control)
                 // The site's sign-in, when there is one: cookies yt-dlp rotates during the run are kept. A page's
                 // video goes with the page's own session instead.
-                val checkout = if (details == null && !start.fromPage) signIns.checkout(start.url, dirs.work) else null
+                val checkout = if (details == null && !start.fromPage && !signedOut) signIns.checkout(start.url, dirs.work) else null
                 if (options.listUrls.isNotEmpty()) File(dirs.work, "urls.txt").writeText(urlArgs(options.listUrls, dirs.work.path).second)
                 val command = downloadCommand(canonicalUrl(source, start.url), source, options, ytdlp.tools, paths,
                     auth = checkout?.auth, skipIds = skipIds, marker = marker, quick = quick && checkout == null,
@@ -240,6 +243,17 @@ class JobRunner(
                 }
                 if (quick && checkout == null) {
                     quick = false
+                    attempt--
+                    continue
+                }
+                if (signedOut) {
+                    signedOut = false
+                    failures.clear()
+                    failures += withSignIn // the sign-in wasn't the reason
+                } else if (checkout != null && !source.isCollection && withSignIn.isEmpty() && failures.any { it.signInMayCause(attempt) }) {
+                    withSignIn = failures.toList()
+                    signedOut = true
+                    quick = source.site == "youtube"
                     attempt--
                     continue
                 }
@@ -364,12 +378,16 @@ class JobRunner(
             val now = System.currentTimeMillis()
             if (now - lastWrite > PERSIST_MILLIS) {
                 lastWrite = now
-                run.job = run.named(snap.title, snap.thumbnail).copy(stage = snap.stage, progress = snap.overall,
+                run.job = run.named(snap).copy(stage = snap.stage, progress = snap.overall,
                     itemIndex = snap.itemIndex, itemCount = snap.itemCount)
                 jobs.update(run.job)
+                // A page's video was named by its page.
+                if (run.intoVault && !run.job.fromPage) queue.learnName(run.job.id, snap)
             }
         }
         val code = process.waitFor()
+        // Paused or stopped, it shows how far it got, not how far it was at the last write.
+        run.job = run.job.copy(progress = tracker.snapshot().overall)
         if (code != 0 && !run.unnamed) tail.forEach { Log.i(TAG, "download ${run.job.id} yt-dlp: $it") }
         code to stalled
     }
@@ -459,13 +477,13 @@ class JobRunner(
             val rest = sidecar.name.removePrefix(staged.name.substringBeforeLast('.')) // ".en.srt", ".jpg"
             saver.saveSidecar(sidecar, place, newStem + rest)?.let { Sidecar.line(it.uri.toString(), it.displayName) }
         }
-        db.library().insert(LibraryItem(
+        queue.listFile(LibraryItem(
             jobId = run.job.id, title = data["title"].text().ifEmpty { newStem }, uri = saved.uri.toString(),
             displayName = saved.displayName, folder = saved.folder, mime = saved.mime, size = saved.size,
             durationMs = ((data["duration"].number() ?: 0.0) * 1000).toLong(),
             kind = place.kind.name.lowercase(),
             sourceUrl = data["webpage_url"].text(), mediaId = data["id"].text(), extractor = data["extractor_key"].text(),
-            thumbnail = data["thumbnail"].text(), sidecars = sidecarUris.joinToString("\n"),
+            thumbnail = data["thumbnail"].text(), sidecars = sidecarUris.joinToString("\n"), path = saver.pathTo(saved.uri),
         ))
         run.job = run.job.copy(saved = run.job.saved + 1, title = run.job.title.ifEmpty { data["title"].text() })
         jobs.update(run.job)
@@ -487,7 +505,7 @@ class JobRunner(
      * gfgLock's reason ([VaultRefused]), and trying again goes on from here.
      */
     private suspend fun handOver(waiting: VaultWaiting, run: Progress, options: DownloadOptions) {
-        val vault = PairedVault(options.vault, settings.current.vaultName, options.vaultPin)
+        val vault = PairedVault(options.vault, settings.current.vaultNames[options.vault].orEmpty(), options.vaultPin)
         waiting.handOver { file ->
             inbox.add(vault, File(file.path), file.name, file.into)
             if (file.counts) {
@@ -539,14 +557,15 @@ class JobRunner(
 
     private suspend fun finish(job: Job, state: String, message: String, action: String = "", stage: String = "") {
         val done = state in setOf(JobState.DONE, JobState.FAILED, JobState.CANCELLED)
-        if (state == JobState.CANCELLED || (job.isPrivate && done)) JobDirs(context, job.id).delete()
-        // Try again goes on from a page video's details; a private one's end with it, however it ended.
-        if (job.fromPage && done && (state != JobState.FAILED || job.isPrivate)) queue.forgetPageVideo(job.id)
+        // Try again goes on from a failed download's files, and from a page video's details.
+        val over = done && state != JobState.FAILED
+        if (state == JobState.CANCELLED || (job.isPrivate && over)) JobDirs(context, job.id).delete()
+        if (job.fromPage && over) queue.forgetDetails(job.id)
         jobs.update(job.copy(
             state = state,
             stage = stage.ifEmpty { if (state == JobState.FAILED) "Failed" else job.stage },
-            // A private download has no page to open again.
-            message = message, action = if (job.isPrivate) "" else action,
+            // A private download has no page or site to go back to by itself.
+            message = message, action = if (job.isPrivate && action != "open_browser") "" else action,
             finishedAt = if (done) System.currentTimeMillis() else 0,
         ))
     }
@@ -568,10 +587,10 @@ class JobRunner(
                 work.await()
             }
             val saved = extracted.saved
-            db.library().insert(LibraryItem(jobId = job.id, title = extracted.title, uri = saved.uri.toString(),
+            queue.listFile(LibraryItem(jobId = job.id, title = extracted.title, uri = saved.uri.toString(),
                 displayName = saved.displayName, folder = saved.folder, mime = saved.mime, size = saved.size,
                 durationMs = extracted.durationMs, kind = "audio", sourceUrl = item.sourceUrl, mediaId = item.mediaId,
-                extractor = item.extractor, thumbnail = item.thumbnail,
+                extractor = item.extractor, thumbnail = item.thumbnail, path = saver.pathTo(saved.uri),
                 sidecars = extracted.sidecars.joinToString("\n") { Sidecar.line(it.uri.toString(), it.displayName) }))
             finish(job.copy(saved = 1, progress = 1.0), JobState.DONE, "", stage = "Saved")
         } catch (error: CancellationException) {

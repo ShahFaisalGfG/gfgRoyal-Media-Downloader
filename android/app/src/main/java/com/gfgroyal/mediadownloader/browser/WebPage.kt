@@ -81,10 +81,12 @@ interface PageEvents {
  */
 @SuppressLint("SetJavaScriptEnabled", "RequiresFeature") // web pages need scripts; BrowserProfiles.supports asks for the features
 class WebPage(window: Context, private val profiles: BrowserProfiles, private val data: BrowserProfiles.Data, private val private: Boolean,
-              private val route: WebRoute, private val blocker: Blocker, private val events: PageEvents) {
+              private val route: WebRoute, private val blocker: Blocker,
+              /** Whether pages that forbid zooming are zoomed too. */
+              private val zooms: () -> Boolean, private val events: PageEvents) {
     private val main = Handler(Looper.getMainLooper())
     private val window = MutableContextWrapper(window)
-    val view: WebView = PrivateTypingView(this.window, private)
+    val view: WebView = PageView(this.window, private)
 
     // What the page asked for, and what the one replacing it does until it is shown: WebView tells of its
     // requests, on threads of its own, before it says that the page has changed.
@@ -149,6 +151,9 @@ class WebPage(window: Context, private val profiles: BrowserProfiles, private va
         }
     }
 
+    /** Let the page be zoomed, also when it forbids that; it stays so until it is loaded again. */
+    fun allowZoom() = view.evaluateJavascript(ZOOM_SCRIPT, null)
+
     /** Stop loading, or load the page again. */
     fun reload(loading: Boolean) = if (loading) view.stopLoading() else view.reload()
 
@@ -212,11 +217,14 @@ class WebPage(window: Context, private val profiles: BrowserProfiles, private va
         asked.add(address, referer, ranged = true)
     }
 
-    /** What the page and its frames say of their players, for [com.gfgroyal.mediadownloader.core.readPlayers]. */
-    suspend fun players(): List<String> {
+    /**
+     * What the page and its frames say of their players, for [com.gfgroyal.mediadownloader.core.readPlayers]. For an [unplayed]
+     * page, one opened only to read it, the page itself also tells the lists it names, for [com.gfgroyal.mediadownloader.core.readNamed].
+     */
+    suspend fun players(unplayed: Boolean = false): List<String> {
         val answers = mutableListOf<String>()
         val page = CompletableDeferred<String>()
-        view.evaluateJavascript("($script)()()") { page.complete(it.orEmpty()) }
+        view.evaluateJavascript("($script)()($unplayed)") { page.complete(it.orEmpty()) }
         withTimeoutOrNull(ANSWER_MS) { answers += page.await() }
         while (told.tryReceive().isSuccess) Unit // late answers to the last question
         frames.forEach { it.postMessage("") }
@@ -317,7 +325,10 @@ class WebPage(window: Context, private val profiles: BrowserProfiles, private va
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) = events.moved(url)
 
-        override fun onPageCommitVisible(view: WebView, url: String) = events.drawn()
+        override fun onPageCommitVisible(view: WebView, url: String) {
+            if (zooms()) allowZoom()
+            events.drawn()
+        }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (request.isForMainFrame) events.failed(if (route.dnsFailed(request.url.host.orEmpty())) DnsRelay.DNS_SILENT else reasonFor(error.errorCode))
@@ -418,10 +429,29 @@ class WebPage(window: Context, private val profiles: BrowserProfiles, private va
           const port = window.$FRAME_PORT;
           if (!port) return;
           delete window.$FRAME_PORT;
-          const ask = ($SCRIPT_PLACE)(text => port.postMessage('!' + text));
+          const ask = ($SCRIPT_PLACE)(text => port.postMessage('!' + text), true);
           if (window === window.top) return;
           port.onmessage = () => port.postMessage(JSON.stringify(ask()));
           port.postMessage('');
+        })()"""
+
+        /** Takes the limits out of the page's viewport, which the page may set again, and lets fingers pinch it. */
+        const val ZOOM_SCRIPT = """(() => {
+          if (!document.head || document.documentElement.dataset.zooms) return;
+          document.documentElement.dataset.zooms = 'on';
+          const free = () => document.head.querySelectorAll('meta[name="viewport" i]').forEach(meta => {
+            const open = meta.content.replace(/(?:user-scalable|maximum-scale)\s*=\s*[^\s,;]*[\s,;]*/gi, '');
+            if (open !== meta.content) meta.content = open;
+          });
+          free();
+          new MutationObserver(free).observe(document.head, { childList: true, subtree: true, attributes: true, attributeFilter: ['content'] });
+          for (const part of [document.documentElement, document.body]) if (part) part.style.setProperty('touch-action', 'auto', 'important');
+          // A page that stands still keeps refusing the pinch until its body is drawn again.
+          const look = document.body && document.body.style;
+          if (!look) return;
+          const was = look.isolation;
+          look.isolation = 'isolate';
+          requestAnimationFrame(() => requestAnimationFrame(() => { look.isolation = was; }));
         })()"""
 
         @Volatile private var kept: String? = null
@@ -443,9 +473,12 @@ class WebPage(window: Context, private val profiles: BrowserProfiles, private va
     }
 }
 
-/** A WebView whose keyboard doesn't learn from what is typed in an Incognito page. */
+/** A WebView that tells how far its page scrolls, and whose keyboard doesn't learn from what is typed in an Incognito page. */
 @SuppressLint("ViewConstructor") // only made in code
-private class PrivateTypingView(context: Context, private val private: Boolean) : WebView(context) {
+internal class PageView(context: Context, private val private: Boolean) : WebView(context) {
+    /** How far the page scrolls, in pixels. */
+    val scrollRoom: Int get() = computeVerticalScrollRange() - computeVerticalScrollExtent()
+
     override fun onCreateInputConnection(attributes: EditorInfo): InputConnection? {
         val connection = super.onCreateInputConnection(attributes)
         if (private) attributes.imeOptions = attributes.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING

@@ -173,7 +173,7 @@ Flickable {
         EmptyState {
             anchors.horizontalCenter: parent.horizontalCenter
             visible: browserController.private
-            iconName: "hide"
+            iconComponent: IncognitoIcon { size: Theme.iconXl; color: Theme.textMuted }
             title: "Incognito"
             text: "Nothing you open here is kept. Saved files stay."
         }

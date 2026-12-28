@@ -1,8 +1,7 @@
-# tools_ctrl.py - the download tools for QML: first-run setup, versions, updates, rollback
+# tools_ctrl.py - the download tools for QML: setup, versions, updates, rollback
 
 from __future__ import annotations
 
-import os
 import re
 import sys
 import threading
@@ -10,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtNetwork import QNetworkInformation
 
 from gfgmd.core.tool_install import (
     ToolDownloadError,
@@ -22,6 +22,7 @@ from gfgmd.core.tool_install import (
 from gfgmd.core.tools import EXTRA_TOOLS, REQUIRED_TOOLS, TOOL_NAMES, path_tools
 from gfgmd.services.tasks import TaskRunner
 from gfgmd.services.tool_manager import ToolManager
+from gfgmd.system import desktop
 from gfgmd.utils.format import format_bytes
 from gfgmd.utils.logging import write_log
 from gfgmd.utils.settings import load_settings
@@ -31,13 +32,15 @@ from gfgmd.utils.settings import load_settings
 FIRST_CHECK_MS = 90_000
 DAILY_MS = 24 * 3600 * 1000
 METERED_RETRY_MS = 30 * 60 * 1000
+# Missing tools are tried again after this long, then after twice as long each time up to the longest wait
+# (a day for one that arrived but wouldn't install), and as soon as Windows reports a connection.
+RETRY_MS = 60_000
+LONGEST_RETRY_MS = 30 * 60 * 1000
 # ffprobe comes with FFmpeg, so the window names it FFmpeg too.
 _LABELS = {"yt-dlp": "yt-dlp", "ffmpeg": "FFmpeg", "ffprobe": "FFmpeg", "deno": "Deno",
            "gallery-dl": "gallery-dl", "spotdl": "spotDL"}
-# What each extra program adds, for the note when it is missing or failed to install, and the word
-# the Downloads card's title uses for it ("Get the picture and Spotify tools").
+# What each extra program adds, for the note when it is missing or failed to install.
 _EXTRA_USES = {"gallery-dl": "saving pictures from posts", "spotdl": "reading long Spotify playlists"}
-_EXTRA_TOPICS = {"gallery-dl": "picture", "spotdl": "Spotify"}
 
 # What the window says; the details go to the log.
 INSTALL_OFFLINE = "Couldn't download the tools. Check your internet connection and try again."
@@ -45,6 +48,7 @@ INSTALL_UNSAFE = "The tools download didn't pass the safety checks, so nothing w
 INSTALL_SAVE = "The tools couldn't be saved on this PC. Check that the drive has free space, then try again."
 INSTALL_FAILED = "The download tools couldn't be installed. Try again."
 INSTALL_STOPPED = "Stopped. Nothing was changed."
+_PREPARING = "Getting ready..."
 CHECK_OFFLINE = "Couldn't check for tool updates. Check your internet connection and try again."
 METERED_WAIT = "Automatic tool updates wait while this PC is on a metered connection. Update tools still works."
 
@@ -55,8 +59,10 @@ class _InstallResult:
 
     installed: list[str] = field(default_factory=list)
     failure: str = ""
-    stopped: bool = False  # the user cancelled before anything changed
+    stopped: bool = False  # the app closed before anything changed
+    offline: bool = False  # the site couldn't be reached
     extras_failed: list[str] = field(default_factory=list)  # extras asked for that didn't install
+    extras_unreached: bool = False  # one of them because its site couldn't be reached
 
 
 class ToolsController(QObject):
@@ -76,7 +82,6 @@ class ToolsController(QObject):
         self._missing_extras: list[str] = []
         self._managed = True
         self._read_state()
-        self._extras_later = False  # Not now on the Downloads card, until the app starts again
         self._updates: list[str] = []
         self._checking = False
         self._busy = False
@@ -84,6 +89,13 @@ class ToolsController(QObject):
         self._done = 0
         self._total = 0
         self._cancel = threading.Event()
+        self._automatic = False  # start() was called: missing programs download without being asked
+        self._asked = False  # the install under way was asked for, so its failure is told in a toast too
+        self._quiet = False  # an automatic try that hasn't reached the site yet, so nothing shows it
+        self._retry = QTimer(self)
+        self._retry.setSingleShot(True)
+        self._retry_ms = RETRY_MS  # how long the next wait is
+        self._retry.timeout.connect(lambda: self._get_missing(quiet=True))
         self._waiting_metered = False
         self._timer = QTimer(self)
         self._timer.setInterval(400)
@@ -110,21 +122,10 @@ class ToolsController(QObject):
         return extras_text(self._missing_extras)
 
     @Property(bool, notify=changed)
-    def offerExtras(self) -> bool:
-        """True when Downloads offers the missing extras: the required programs are found, the app keeps
-        its own copies (other sources are set up in Preferences > Tools), and Not now wasn't clicked."""
-        return (not self._missing and bool(self._missing_extras) and self._managed and not self._extras_later
-                and sys.platform == "win32")
-
-    @Property(str, notify=changed)
-    def extrasTitle(self) -> str:
-        """The Downloads card's title for the missing extras ("" when none is missing)."""
-        return extras_offer(self._missing_extras, self._wanted_mb())[0]
-
-    @Property(str, notify=changed)
-    def extrasOffer(self) -> str:
-        """The Downloads card's words about the missing extras ("" when none is missing)."""
-        return extras_offer(self._missing_extras, self._wanted_mb())[1]
+    def gettingExtras(self) -> bool:
+        """True while missing extra programs download and the rest are ready: Downloads shows how far they are.
+        It never offers them, as the app gets them by itself; Preferences > Tools says when one is missing."""
+        return self.busy and not self._missing and bool(self._missing_extras)
 
     @Property(bool, notify=changed)
     def canInstall(self) -> bool:
@@ -153,7 +154,7 @@ class ToolsController(QObject):
 
     @Property(bool, notify=changed)
     def busy(self) -> bool:
-        return self._busy
+        return self._busy and not self._quiet
 
     # Preferences > Tools has one button, which takes the next step: Download tools while any program
     # is missing, Update tools once a check found newer versions (only those install), and Check for
@@ -181,12 +182,12 @@ class ToolsController(QObject):
 
     @Property(bool, notify=changed)
     def actionEnabled(self) -> bool:
-        return not self._busy and not self._checking and sys.platform == "win32"
+        return not self.busy and not self._checking and sys.platform == "win32"
 
     @Slot()
     def act(self) -> None:
         """The one button's step (see _action)."""
-        if self._busy or self._checking:
+        if self.busy or self._checking:
             return
         action = self._action()
         if action == "download":
@@ -198,7 +199,7 @@ class ToolsController(QObject):
 
     @Property(str, notify=changed)
     def stage(self) -> str:
-        if self._busy and self._total:
+        if self.busy and self._total:
             return f"{self._stage}  ·  {format_bytes(self._done)} of {format_bytes(self._total)}"
         return self._stage
 
@@ -207,6 +208,26 @@ class ToolsController(QObject):
         return self._done / self._total if self._total else -1.0
 
     # ── Actions ───────────────────────────────────────────────────────────
+
+    def start(self) -> None:
+        """From now on, download missing programs without being asked: at once, and when a connection returns."""
+        self._automatic = True
+        if QNetworkInformation.loadDefaultBackend():
+            QNetworkInformation.instance().reachabilityChanged.connect(self._connection_changed)
+        self._get_missing()
+
+    def _connection_changed(self, reachability: QNetworkInformation.Reachability) -> None:
+        if reachability == QNetworkInformation.Reachability.Online:
+            self._retry_ms = RETRY_MS
+            self._get_missing(quiet=True)
+
+    def _get_missing(self, quiet: bool = False) -> None:
+        """Download what is missing, unless the user keeps the programs somewhere else."""
+        if not self._automatic or self._busy or sys.platform != "win32":
+            return
+        self._read_state()
+        if self._managed and (self._missing or self._missing_extras):
+            self._install(self._wanted(), asked=False, quiet=quiet)
 
     @Slot()
     def refresh(self) -> None:
@@ -241,13 +262,6 @@ class ToolsController(QObject):
         self._install(self._wanted())
 
     @Slot()
-    def extrasLater(self) -> None:
-        """Not now: Downloads stops offering the extras until the app starts again; Preferences > Tools
-        still says they're missing and gets them with Update tools."""
-        self._extras_later = True
-        self.changed.emit()
-
-    @Slot()
     def updateAll(self) -> None:
         """Install the newest release of every program the app keeps."""
         self._install(list(TOOL_NAMES))
@@ -257,12 +271,18 @@ class ToolsController(QObject):
         """Install the newest release of one program."""
         self._install([tool])
 
-    def _install(self, names: list[str]) -> None:
+    def _install(self, names: list[str], asked: bool = True, quiet: bool = False) -> None:
         if self._busy:
+            if asked and self._quiet:  # the same programs are on their way
+                self._asked, self._quiet, self._stage = True, False, _PREPARING
+                self.changed.emit()
             return
-        self._busy = True
+        self._busy, self._asked, self._quiet = True, asked, quiet
+        self._retry.stop()
         self._cancel = threading.Event()
-        self._stage, self._done, self._total = "Getting ready...", 0, 0
+        self._done = self._total = 0
+        if not quiet:
+            self._stage = _PREPARING
         self._timer.start()
         self.changed.emit()
         self._runner.start(self._run_install, names, self._cancel, on_done=self._installed,
@@ -273,48 +293,60 @@ class ToolsController(QObject):
         try:
             installed = self._manager.install(names, self._report, cancel)
             asked = dict.fromkeys(name for name in names if name in EXTRA_TOOLS)
-            return _InstallResult(installed, extras_failed=[name for name in asked if name not in installed])
+            return _InstallResult(installed, extras_failed=[name for name in asked if name not in installed],
+                                  extras_unreached=bool(self._manager.unreached))
         except ToolInstallCancelled:
             return _InstallResult(failure=INSTALL_STOPPED, stopped=True)
         except ToolInstallError as error:
             write_log(f"Installing the download tools failed: {error}", "critical")
-            return _InstallResult(failure=_install_text(error))
+            return _InstallResult(failure=_install_text(error), offline=isinstance(error, ToolDownloadError))
         except OSError as error:
             write_log(f"Saving the download tools failed: {error}", "critical")
             return _InstallResult(failure=INSTALL_SAVE)
 
     def _report(self, stage: str, done: int, total: int) -> None:
         # Called on the pool thread; the timer publishes these on the GUI thread.
-        self._stage, self._done, self._total = stage, done, total
+        if done:
+            self._quiet = False
+        if not self._quiet:
+            self._stage, self._done, self._total = stage, done, total
 
     def _installed(self, result: _InstallResult) -> None:
         if result.stopped:
-            self._finish(result.failure)  # the user's own Cancel needs no toast
+            self._finish(result.failure)  # the app is closing
             return
         if result.failure:
             self._install_failed(result.failure)
+            if self._missing:
+                self._retry_later(result.offline)
             return
+        if result.extras_failed:
+            self._retry_later(result.extras_unreached)
+        else:
+            self._retry_ms = RETRY_MS
         failed = extras_text(result.extras_failed, failed=True)
         self._finish("The download tools are ready." + (" " + failed if failed else ""))
-        if failed:
+        if failed and self._asked:
             self.notice.emit(failed)
         self._updates = [name for name in self._updates if name not in result.installed]
         self.toolsReady.emit()
 
+    def _retry_later(self, unreached: bool) -> None:
+        """Try again by itself in a while, and wait longer before the time after that."""
+        if self._automatic and self._managed:
+            self._retry.start(self._retry_ms)
+            self._retry_ms = min(self._retry_ms * 2, LONGEST_RETRY_MS if unreached else DAILY_MS)
+
     def _install_failed(self, text: str) -> None:
         self._finish(text)
-        self.notice.emit(text)
+        if self._asked:
+            self.notice.emit(text)
 
     def _finish(self, stage: str) -> None:
-        self._busy = False
+        self._busy = self._quiet = False
         self._timer.stop()
         self._stage, self._done, self._total = stage, 0, 0
         self.refresh()
-
-    @Slot()
-    def cancel(self) -> None:
-        """Stop an install; nothing changes until a package is complete and verified."""
-        self._cancel.set()
 
     @Slot()
     def checkUpdates(self) -> None:
@@ -346,7 +378,13 @@ class ToolsController(QObject):
     @Slot(str)
     def rollBack(self, tool: str) -> None:
         """Return a program to its previous version (when a new one misbehaves)."""
-        if self._manager.roll_back(tool):
+        try:
+            changed = self._manager.roll_back(tool)
+        except OSError as error:
+            write_log(f"Going back to an earlier {tool} failed: {error}", "critical")
+            self.notice.emit("The earlier version couldn't be put back. Check that the drive has space, then try again.")
+            return
+        if changed:
             self.notice.emit(f"{_LABELS.get(tool, tool)} is back to its previous version.")
             self.refresh()
         else:
@@ -356,7 +394,7 @@ class ToolsController(QObject):
     def openFolder(self) -> None:
         """Open the managed tools' folder."""
         try:
-            os.startfile(str(self._manager.tools_root))  # type: ignore[attr-defined]
+            desktop.open_path(str(self._manager.tools_root))
         except OSError as error:
             write_log(f"Could not open the tools folder: {error}", "critical")
 
@@ -366,6 +404,7 @@ class ToolsController(QObject):
         self.refresh()
         if was_missing and not self._missing:
             self.toolsReady.emit()
+        self._get_missing()
 
     def _auto_update(self) -> None:
         """Keep the managed tools current in the background (yt-dlp changes often). On a metered
@@ -395,14 +434,16 @@ class ToolsController(QObject):
             self._install(names)
 
     def shutdown(self) -> None:
+        self._automatic = False
         self._cancel.set()
+        self._retry.stop()
         self._daily.stop()
         self._runner.shutdown(3000)
 
 
 def extras_text(names: list[str], failed: bool = False) -> str:
     """What missing extras mean, as Preferences > Tools and a notice say it ("" for none). The button
-    there, and the Downloads card's, read Download tools while anything is missing."""
+    there reads Download tools while anything is missing."""
     if not names:
         return ""
     parts = [f"{_LABELS.get(name, name)} ({_EXTRA_USES.get(name, 'some links')})" for name in names]
@@ -411,21 +452,6 @@ def extras_text(names: list[str], failed: bool = False) -> str:
         return f"{listed} couldn't be installed. Click Download tools to try again."
     one = len(parts) == 1
     return f"{listed} {'is' if one else 'are'} not installed. Click Download tools to get {'it' if one else 'them'}."
-
-
-def extras_offer(names: list[str], size_mb: int) -> tuple[str, str]:
-    """The Downloads card's title and words for missing extras (empty for none): what each one is for,
-    and that other downloads work without them."""
-    if not names:
-        return "", ""
-    one = len(names) == 1
-    title = f"Get the {' and '.join(_EXTRA_TOPICS.get(name, name) for name in names)} tool{'' if one else 's'}"
-    needs = ", and ".join(f"{_EXTRA_USES.get(name, 'some links')} needs {_LABELS.get(name, name)}" for name in names)
-    source = ("It comes from its official source, is checked for safety, and stays up to date on its own. "
-              "Other downloads work without it.") if one else (
-              "They come from their official sources, are checked for safety, and stay up to date on their own. "
-              "Other downloads work without them.")
-    return title, f"{needs[0].upper()}{needs[1:]} (about {size_mb:,} MB). {source}"
 
 
 def _install_text(error: ToolInstallError) -> str:

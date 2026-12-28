@@ -4,8 +4,8 @@
 ; gfgmd_user_installer.iss (current user). The build scripts
 ; pass the app metadata from pyproject.toml as /D definitions;
 ; the defaults below apply when a script is compiled by hand.
-; Each installer defines PathRoot, PathKey, and HostScope before
-; including this file.
+; Each installer defines PathRoot and PathKey before including
+; this file.
 ; =======================================================
 
 #ifndef MyAppName
@@ -26,10 +26,6 @@
 #ifndef MyAppExeName
   #define MyAppExeName "gfgRoyal-Media-Downloader.exe"
 #endif
-; The companion browser extension's id, fixed by the key in companion\wxt.config.ts.
-#ifndef MyExtId
-  #define MyExtId "gipopofnfbdhmmkpeaffnjfkkdbnjepp"
-#endif
 
 ; Written with Inno Setup's "{{" escape for an opening brace, as section values need it; [Code]
 ; reads it through ExpandConstant. The system and per-user installers share this AppId, so only one
@@ -42,7 +38,6 @@
 #define SourceDir "..\dist\" + MyFileName
 #define IconsDir "..\gfgmd\assets\icons"
 #define IconName MyFileName + ".ico"
-#define HostExe MyFileName + "-host.exe"
 #define RepoUrl "https://github.com/ShahFaisalGfG/gfgRoyal-Media-Downloader"
 ; The installer's connection choices, which the app applies at its next start
 ; (gfgmd\utils\install_choices.py reads them; HKA is HKLM for all users, HKCU for one).
@@ -104,7 +99,6 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "addtopath"; Description: "Add the gfgmd command to PATH (download from any terminal)"; GroupDescription: "Command line:"
-Name: "companion"; Description: "Connect the companion browser extension (Chrome, Edge, Brave, Opera, Vivaldi)"; GroupDescription: "Browser:"
 ; Clearing one turns that connection off at the app's next start; Preferences turns it back on.
 Name: "updatecheck"; Description: "Check GitHub for app updates once a day"; GroupDescription: "Connections the app makes on its own (see the privacy policy):"
 Name: "toolupdates"; Description: "Keep the download tools (yt-dlp, FFmpeg, Deno, gallery-dl, spotDL) up to date from GitHub and Codeberg"; GroupDescription: "Connections the app makes on its own (see the privacy policy):"
@@ -114,8 +108,6 @@ Name: "lyricsonline"; Description: "Look up song lyrics on LRCLIB (lrclib.net) w
 ; The app bundle from scripts\bundle.ps1, with gfgmd.exe and the companion's host beside the app.
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#IconsDir}\{#IconName}"; DestDir: "{app}\icons"; Flags: ignoreversion
-; The companion native-messaging host registration script (the host exe ships inside the bundle above).
-Source: "..\scripts\register-companion-host.ps1"; DestDir: "{app}\companion"; Flags: ignoreversion
 ; Documentation and the licence texts of every bundled component. readme.html is the README as an
 ; offline page with its images embedded, beside a page for each docs page it links to, made by
 ; scripts\make_readme_html.py (Invoke-Iscc).
@@ -131,6 +123,8 @@ Source: "..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 ; folders and are kept.
 Type: filesandordirs; Name: "{app}\_internal"
 Type: filesandordirs; Name: "{app}\docs"
+; v1.0.0's script for connecting the browser extension; the app does that itself now.
+Type: filesandordirs; Name: "{app}\companion"
 
 [Registry]
 ; The gfgmd command: the install folder joins PATH when the task is chosen (removed on uninstall).
@@ -143,27 +137,39 @@ Root: HKA; Subkey: "{#ChoicesKey}"; ValueType: dword; ValueName: "ToolUpdates"; 
 Root: HKA; Subkey: "{#ChoicesKey}"; ValueType: dword; ValueName: "ToolUpdates"; ValueData: 0; Tasks: not toolupdates
 Root: HKA; Subkey: "{#ChoicesKey}"; ValueType: dword; ValueName: "OnlineLyrics"; ValueData: 1; Tasks: lyricsonline
 Root: HKA; Subkey: "{#ChoicesKey}"; ValueType: dword; ValueName: "OnlineLyrics"; ValueData: 0; Tasks: not lyricsonline
+; The browser extension's connections. The app makes them when the user installs the extension, and
+; v1.0.0's Setup made them for all five browsers; an update keeps them, and uninstalling removes them.
+#define ExtensionHost "NativeMessagingHosts\com.gfgroyal.mediadownloader"
+Root: HKCU; Subkey: "Software\Google\Chrome\{#ExtensionHost}"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Microsoft\Edge\{#ExtensionHost}"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\BraveSoftware\Brave-Browser\{#ExtensionHost}"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Opera Software\{#ExtensionHost}"; Flags: dontcreatekey uninsdeletekey
+Root: HKCU; Subkey: "Software\Vivaldi\{#ExtensionHost}"; Flags: dontcreatekey uninsdeletekey
+#if PathRoot == "HKLM"
+Root: HKLM; Subkey: "Software\Google\Chrome\{#ExtensionHost}"; Flags: dontcreatekey uninsdeletekey
+Root: HKLM; Subkey: "Software\Microsoft\Edge\{#ExtensionHost}"; Flags: dontcreatekey uninsdeletekey
+Root: HKLM; Subkey: "Software\BraveSoftware\Brave-Browser\{#ExtensionHost}"; Flags: dontcreatekey uninsdeletekey
+Root: HKLM; Subkey: "Software\Opera Software\{#ExtensionHost}"; Flags: dontcreatekey uninsdeletekey
+Root: HKLM; Subkey: "Software\Vivaldi\{#ExtensionHost}"; Flags: dontcreatekey uninsdeletekey
+#endif
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\icons\{#IconName}"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\icons\{#IconName}"; Tasks: desktopicon
 
-[Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
-Filename: "{#RepoUrl}"; Description: "View README on GitHub"; Flags: shellexec nowait postinstall skipifsilent unchecked
-; Let the companion browser extension reach the app (Chrome, Edge, Brave, Opera, Vivaldi), or take
-; an earlier install's connection away when the choice is cleared.
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\companion\register-companion-host.ps1"" -HostExe ""{app}\{#HostExe}"" -ExtensionId ""{#MyExtId}"" -Scope {#HostScope}"; Flags: runhidden; StatusMsg: "Connecting the companion browser extension"; Tasks: companion
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\companion\register-companion-host.ps1"" -HostExe ""{app}\{#HostExe}"" -Scope {#HostScope} -Unregister"; Flags: runhidden; Tasks: not companion
+; The app starts through Explorer. Setup turns on Windows' RedirectionGuard for itself, and every program it
+; starts inherits that: a vault open in a folder would then refuse to open (error 448, an untrusted mount point).
+#define UpdateRelaunchFile "{win}\explorer.exe"
+#define UpdateRelaunchParams """""{app}\" + MyAppExeName + """"""
 
-[UninstallRun]
-; Remove the companion host manifest and its browser registry keys before the files are deleted.
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\companion\register-companion-host.ps1"" -HostExe ""{app}\{#HostExe}"" -Scope {#HostScope} -Unregister"; Flags: runhidden; RunOnceId: "UnregisterCompanionHost"
+[Run]
+Filename: "{#UpdateRelaunchFile}"; Parameters: "{#UpdateRelaunchParams}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+Filename: "{#RepoUrl}"; Description: "View README on GitHub"; Flags: shellexec nowait postinstall skipifsilent unchecked
 
 [UninstallDelete]
-; The manifest the registration script writes at runtime is not tracked by Setup; drop the folder.
-Type: filesandordirs; Name: "{app}\companion"
+; What v1.0.0's Setup wrote for the browser extension.
+Type: files; Name: "{app}\com.gfgroyal.mediadownloader.json"
 
 #include "update_support.iss"
 

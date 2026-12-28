@@ -3,7 +3,8 @@ import QtQuick.Controls
 import QtQuick.Layouts
 
 // The app's single button style: "primary", "secondary", "ghost", or "danger", with an optional
-// icon. Icon-only buttons must set toolTipText, which also becomes their accessible name.
+// icon. Icon-only buttons must set toolTipText, which becomes their accessible name; it shows as a
+// tooltip only on a button with a label, which it explains, or one that `tells` its state.
 // Keyboard focus draws a visible ring (WCAG 2.4.7). A checked toggle shows on a tinted background
 // and says so to screen readers; an icon-only one (Shuffle, Repeat) also turns its icon the accent
 // color, while one with a label (Video | Audio, Smart Mode) keeps its label in the text color.
@@ -16,6 +17,7 @@ Button {
     property string kind: "secondary"
     property string iconName: ""
     property string toolTipText: ""
+    property bool tells: false
     property bool compact: false
     // Square corners on one side, where the button joins another (SegmentedChoice's buttons).
     property bool flatLeft: false
@@ -72,7 +74,8 @@ Button {
     scale: control.down && control.sinks ? Theme.pressScale : 1
     Behavior on scale { NumberAnimation { duration: Theme.motionFast; easing.type: Theme.easeOut } }
 
-    ToolTip.visible: control.toolTipText.length > 0 && (control.hovered || control.visualFocus)
+    ToolTip.visible: control.toolTipText.length > 0 && (control.tells || !control._iconOnly)
+        && (control.hovered || control.visualFocus)
     ToolTip.text: control.toolTipText
     ToolTip.delay: 500
     ToolTip.timeout: control.hovered ? -1 : Theme.focusTipTimeout

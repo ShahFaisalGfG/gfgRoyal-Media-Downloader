@@ -1,6 +1,5 @@
 // qmllint disable unqualified
 import QtQuick
-import QtQuick.Controls
 
 // A media thumbnail from the disk cache, with an icon for its kind until (or unless) it loads.
 // Videos fill a wide card and songs show a square one, their cover, as music players show artwork.
@@ -8,18 +7,22 @@ import QtQuick.Controls
 // line up. A small chip in the card's corner gives the length ("31:20") when known, else the kind's
 // icon with `label` (a group's file count), dark in both themes since it sits on the picture. A
 // playable thumbnail shows a round Play button under the pointer. A saved picture is its own
-// thumbnail: `source` is then its file:// address, shown as it is. What a row puts inside a Thumb
+// thumbnail: `source` is then its file:// address (or a data: one, for a vault's files), shown as it is. What a row puts inside a Thumb
 // (its SelectMark) sits on the card, so it takes the card's corner.
 Item {
     id: thumb
 
     property string source: ""
+    // A download for a vault: its picture is kept in memory, never in the disk cache.
+    property bool secret: false
     property string kind: "video"
     property string label: ""
     // The video's or song's length, as the row shows it ("31:20"); "" leaves the kind's icon.
     property string duration: ""
     // The corner chip; a grid of one kind (a post's pictures) leaves it off.
     property bool badge: true
+    // How wide the picture is decoded; a grid's cards are larger than a list's.
+    property int pictureWidth: 192
     // Shows the Play button under the pointer; `playRequested` fires on its click.
     property bool playable: false
     // A list (a playlist, channel, or post): sheets stacked behind the picture, and a panel on its
@@ -34,7 +37,8 @@ Item {
     readonly property string playText: thumb.stack ? "Play all" : "Play"
     readonly property bool _audio: thumb.kind === "audio"
     readonly property string _kindIcon: thumb._audio ? "audio" : thumb.kind === "live" ? "live"
-                                      : thumb.kind === "playlist" ? "list" : thumb.kind === "photo" ? "photo" : "video"
+                                      : thumb.kind === "playlist" ? "list" : thumb.kind === "photo" ? "photo"
+                                      : thumb.kind === "folder" || thumb.kind === "file" ? thumb.kind : "video"
 
     implicitWidth: Theme.thumbLargeWidth
     implicitHeight: Theme.thumbLargeHeight
@@ -88,13 +92,15 @@ Item {
             height: card.height - 2
             radius: card.radius - 1
             // revision re-runs this binding when a fetched thumbnail arrives in the cache.
-            source: thumb.source.startsWith("file:") ? thumb.source
-                  : thumb.source ? thumbnails.localFor(thumb.source, thumbnails.revision) : ""
+            source: thumb.source.startsWith("file:") || thumb.source.startsWith("data:") ? thumb.source
+                  : !thumb.source ? ""
+                  : thumb.secret ? thumbnails.privateFor(thumb.source, thumbnails.revision)
+                  : thumbnails.localFor(thumb.source, thumbnails.revision)
             // A song's cover is the thumbnail's middle square, as its file's cover is. Portrait video
             // thumbnails (Shorts, TikToks, Reels) fit whole between bars instead of being cut to a strip.
             fillMode: !thumb._audio && picture.image.implicitHeight > picture.image.implicitWidth
                 ? Image.PreserveAspectFit : Image.PreserveAspectCrop
-            sourceSize.width: 192
+            sourceSize.width: thumb.pictureWidth
         }
 
         // A list's panel over the picture's right side: its icon and how many it holds (on a square
@@ -194,9 +200,6 @@ Item {
             Accessible.role: Accessible.Button
             Accessible.name: thumb.playText
             Accessible.onPressAction: thumb.playRequested()
-            ToolTip.visible: playHover.hovered && thumb.playable
-            ToolTip.text: thumb.playText
-            ToolTip.delay: 600
 
             MotionIcon {
                 anchors.centerIn: parent

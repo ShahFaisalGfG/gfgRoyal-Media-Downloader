@@ -210,7 +210,7 @@ class TestSavedRelease:
 
 class TestAddresses:
     def test_urls_follow_the_github_release_layout(self):
-        assert SOURCE.manifest_url == "https://github.com/owner/repo/releases/latest/download/update.json"
+        assert SOURCE.manifest_url == "https://github.com/owner/repo/releases/latest/download/" + feed.MANIFEST_NAME
         assert SOURCE.file_url("v3.4.0", "a.exe") == "https://github.com/owner/repo/releases/download/v3.4.0/a.exe"
         assert SOURCE.releases_url == "https://github.com/owner/repo/releases/latest"
         assert "Mozilla/5.0" in SOURCE.user_agent and "Safari" in SOURCE.user_agent

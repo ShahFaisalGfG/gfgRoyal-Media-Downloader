@@ -151,6 +151,13 @@ data class DownloadOptions(
     /** True when the audio format has no bitrate to choose (FLAC, WAV, or the original stream). */
     val losslessAudio: Boolean get() = audioFormat in FormatDefaults.LOSSLESS_AUDIO
 
+    /** The bitrate to encode with, in kbps: the one chosen, or the most every sound can have in this format. */
+    val audioBitrate: Int get() = if (audioFormat == "opus") minOf(audioQuality, FormatDefaults.OPUS_MAX_QUALITY) else audioQuality
+
+    /** True when both save the same file of a video to the same place. */
+    fun sameChoices(other: DownloadOptions): Boolean =
+        kind == other.kind && profile == other.profile && sectionStart == other.sectionStart && sectionEnd == other.sectionEnd && vault == other.vault
+
     /**
      * The archive suffix: "1080p" or "best" for MP4 video, "best-mkv" or "720p-webm" for the other file
      * types, "audio-mp3-320k" or "audio-flac" for audio; a part ends in "-part" and chapters in "-ch".

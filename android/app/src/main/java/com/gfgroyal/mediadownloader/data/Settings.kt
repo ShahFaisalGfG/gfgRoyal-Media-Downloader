@@ -12,6 +12,8 @@ import com.gfgroyal.mediadownloader.core.ThemeDefaults
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONException
+import org.json.JSONObject
 
 /** The choices Settings shows, and the app's own records (when yt-dlp was last checked, its version). */
 data class Preferences(
@@ -32,6 +34,8 @@ data class Preferences(
     val vaultId: String = "",
     val vaultName: String = "",
     val vaultFingerprint: String = "",
+    /** The name of every vault this app was paired with, by its id: its downloads stay in the list after unpairing. */
+    val vaultNames: Map<String, String> = emptyMap(),
     val saveToVault: Boolean = false,
     val toolsAutoUpdate: Boolean = true,
     val toolsChannel: String = "stable",
@@ -61,6 +65,10 @@ data class Preferences(
     val blockAds: Boolean = true,
     val allowedSites: List<String> = emptyList(),
     val blockerCheckedAt: Long = 0,
+    /** Whether pages that forbid zooming can be zoomed too. */
+    val zoomAnyPage: Boolean = false,
+    /** The Library shows its files as rows instead of a grid. */
+    val libraryAsList: Boolean = false,
     /** Whether open Incognito tabs ask for the phone's screen lock after the app was left. */
     val lockIncognito: Boolean = false,
 ) {
@@ -106,6 +114,7 @@ class Settings(context: Context) {
             vaultId = prefs.getString("vault_id", "").orEmpty(),
             vaultName = prefs.getString("vault_name", "").orEmpty(),
             vaultFingerprint = prefs.getString("vault_fingerprint", "").orEmpty(),
+            vaultNames = readNames(prefs.getString("vault_names", "").orEmpty()) + currentVault(),
             saveToVault = prefs.getBoolean("save_to_vault", false),
             toolsAutoUpdate = prefs.getBoolean("tools_auto_update", defaults.toolsAutoUpdate),
             toolsChannel = prefs.getString("tools_channel", defaults.toolsChannel) ?: defaults.toolsChannel,
@@ -127,8 +136,23 @@ class Settings(context: Context) {
             blockAds = prefs.getBoolean("block_ads", defaults.blockAds),
             allowedSites = prefs.getString("allowed_sites", "").orEmpty().split('\n').filter { it.isNotEmpty() },
             blockerCheckedAt = prefs.getLong("blocker_checked_at", 0),
+            zoomAnyPage = prefs.getBoolean("zoom_any_page", defaults.zoomAnyPage),
+            libraryAsList = prefs.getBoolean("library_as_list", defaults.libraryAsList),
             lockIncognito = prefs.getBoolean("lock_incognito", false),
         ).let { saved -> if (runCatching { saved.options("video"); saved.options("audio") }.isSuccess) saved else defaults }
+    }
+
+    /** The paired vault's name by its id, for a pairing made before the names were kept. */
+    private fun currentVault(): Map<String, String> {
+        val id = prefs.getString("vault_id", "").orEmpty()
+        return if (id.isEmpty()) emptyMap() else mapOf(id to prefs.getString("vault_name", "").orEmpty())
+    }
+
+    private fun readNames(saved: String): Map<String, String> = try {
+        val names = JSONObject(saved.ifEmpty { "{}" })
+        names.keys().asSequence().associateWith { names.optString(it) }
+    } catch (_: JSONException) {
+        emptyMap()
     }
 
     /** Save a change; a choice the options would refuse is not kept. */
@@ -152,6 +176,7 @@ class Settings(context: Context) {
             .putString("vault_id", next.vaultId)
             .putString("vault_name", next.vaultName)
             .putString("vault_fingerprint", next.vaultFingerprint)
+            .putString("vault_names", JSONObject(next.vaultNames).toString())
             .putBoolean("save_to_vault", next.saveToVault && next.vaultId.isNotEmpty())
             .putBoolean("tools_auto_update", next.toolsAutoUpdate)
             .putString("tools_channel", next.toolsChannel)
@@ -170,6 +195,8 @@ class Settings(context: Context) {
             .putBoolean("block_ads", next.blockAds)
             .putString("allowed_sites", next.allowedSites.joinToString("\n"))
             .putLong("blocker_checked_at", next.blockerCheckedAt)
+            .putBoolean("zoom_any_page", next.zoomAnyPage)
+            .putBoolean("library_as_list", next.libraryAsList)
             .putBoolean("lock_incognito", next.lockIncognito)
             .putString("tools_tag", next.toolsTag)
             .putLong("tools_checked_at", next.toolsCheckedAt)

@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.core.content.edit
 import androidx.core.graphics.scale
+import com.gfgroyal.mediadownloader.core.SHARP
 import com.gfgroyal.mediadownloader.core.START_PAGES
 import com.gfgroyal.mediadownloader.core.iconLinks
 import com.gfgroyal.mediadownloader.core.urlSplit
@@ -43,7 +44,7 @@ class SpeedDials(context: Context, private val dials: DialDao, private val userA
     /** The icons there are, by site. */
     val icons: StateFlow<Map<String, File>> = found.asStateFlow()
 
-    /** Put the first sites on a new speed dial, then get the icons that are missing. */
+    /** Put the first sites on a new speed dial, then get the icons that are missing, or are only small. */
     suspend fun prepare() = fetching.withLock {
         if (!prefs.getBoolean(FILLED, false)) {
             if (dials.everything().isEmpty()) dials.insert(START_PAGES.mapIndexed { place, (title, address) -> SpeedDial(address = address, title = title, position = place) })
@@ -80,11 +81,12 @@ class SpeedDials(context: Context, private val dials: DialDao, private val userA
         found.value = kept.keys.map { it to icon(it) }.filter { it.second.exists() }.toMap()
         val some = Semaphore(AT_ONCE)
         coroutineScope {
-            kept.filterKeys { it !in found.value && !triedLately(it) }.map { (site, address) ->
+            kept.filterKeys { !isSharp(it) && !triedLately(it) }.map { (site, address) ->
                 async {
                     some.withPermit {
                         val image = fetch(address)
-                        if (image == null) File(folder, "$site.none").writeBytes(ByteArray(0)) else {
+                        if (image == null || image.width < SHARP) File(folder, "$site.none").writeBytes(ByteArray(0))
+                        if (image != null) {
                             icon(site).outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
                             found.update { it + (site to icon(site)) }
                         }
@@ -96,10 +98,12 @@ class SpeedDials(context: Context, private val dials: DialDao, private val userA
 
     private fun icon(site: String) = File(folder, "$site.png")
 
+    private fun isSharp(site: String): Boolean = icon(site).exists() && sizeOf { BitmapFactory.decodeFile(icon(site).path, it) }.outWidth >= SHARP
+
     private fun triedLately(site: String): Boolean =
         System.currentTimeMillis() - File(folder, "$site.none").lastModified() < TimeUnit.DAYS.toMillis(RETRY_DAYS)
 
-    /** The best icon the page names, in a size for a tile; null when it has none that can be read. */
+    /** The sharpest icon the page names, in a size for a tile; null when it has none that can be read. */
     private fun fetch(address: String): Bitmap? {
         val (page, html) = try {
             get(address, MAX_PAGE_BYTES).let { it.first to it.second.decodeToString() }
@@ -107,13 +111,18 @@ class SpeedDials(context: Context, private val dials: DialDao, private val userA
             Log.i(TAG, "a site's page couldn't be read for its icon: ${error.javaClass.simpleName}")
             address to ""
         }
-        return iconLinks(html, page).firstNotNullOfOrNull { link ->
-            try {
+        var best: Bitmap? = null
+        for (link in iconLinks(html, page)) {
+            val icon = try {
                 picture(get(link, MAX_ICON_BYTES).second)
             } catch (error: IOException) {
                 null
-            }
+            } ?: continue
+            // What a page says of an icon's size isn't always so.
+            if (icon.width > (best?.width ?: 0)) best = icon
+            if (icon.width >= SHARP) break
         }
+        return best
     }
 
     private fun get(address: String, limit: Int): Pair<String, ByteArray> =
@@ -123,12 +132,14 @@ class SpeedDials(context: Context, private val dials: DialDao, private val userA
         }
 
     private fun picture(bytes: ByteArray): Bitmap? {
-        val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, size)
+        val size = sizeOf { BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it) }
         if (size.outWidth !in MIN_SIDE..MAX_SIDE || size.outHeight !in MIN_SIDE..MAX_SIDE) return null
         val image = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
         return if (image.width <= TILE_SIDE) image else image.scale(TILE_SIDE, TILE_SIDE * image.height / image.width)
     }
+
+    /** What [decode] reads of a picture without its pixels. */
+    private fun sizeOf(decode: (BitmapFactory.Options) -> Unit) = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also(decode)
 
     companion object {
         private const val TAG = "SpeedDials"

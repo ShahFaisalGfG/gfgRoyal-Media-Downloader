@@ -2,20 +2,21 @@
 #
 # The installed app keeps settings and logs in %APPDATA%\gfgRoyal Media Downloader (small files that
 # may roam with the profile) and everything large or machine-specific (the library database, the
-# downloaded tools, caches, sign-in data, updates) in %LOCALAPPDATA%\gfgRoyal Media Downloader.
-# A portable build keeps both in a "gfgRoyal Media Downloader data" folder next to its exe, falling
-# back to the installed locations when that folder can't be written. A build is portable when it
+# downloaded tools, caches, sign-in data, updates) in %LOCALAPPDATA%\gfgRoyal Media Downloader; on
+# Linux in ~/.config and ~/.local/share, each in a folder closed to other accounts.
+# A portable build for Windows keeps both in a "gfgRoyal Media Downloader data" folder next to its exe,
+# falling back to the installed locations when that folder can't be written. A build is portable when it
 # is the one-file exe, or when gfgRoyal-Media-Downloader-portable.txt sits next to the exe. Running
 # from source keeps everything inside the project's build folder, so development never touches an
 # installed copy's data. The command-line tool shares the installed app's locations.
 
-import ctypes
 import os
 import sys
-import uuid
 from pathlib import Path
 
-APP_FOLDER = "gfgRoyal Media Downloader"
+from gfgmd import system
+
+APP_FOLDER = "gfgRoyal Media Downloader" if system.ON_WINDOWS else "gfgRoyal-Media-Downloader"
 PORTABLE_FOLDER = "gfgRoyal Media Downloader data"
 PORTABLE_MARKER = "gfgRoyal-Media-Downloader-portable.txt"
 DOWNLOAD_FOLDER = "gfgRoyal Media Downloader"
@@ -37,21 +38,19 @@ def _from_source() -> bool:
 
 
 def appdata_dir() -> str:
-    """%APPDATA%\\gfgRoyal Media Downloader, the installed app's settings and logs folder."""
-    base = os.environ.get("APPDATA") or os.path.join(os.path.expanduser("~"), ".config")
-    return os.path.join(base, APP_FOLDER)
+    """The installed app's folder for settings and logs."""
+    return system.settings_folder(APP_FOLDER)
 
 
 def localappdata_dir() -> str:
-    """%LOCALAPPDATA%\\gfgRoyal Media Downloader, the installed app's machine-specific folder."""
-    base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), ".local", "share")
-    return os.path.join(base, APP_FOLDER)
+    """The installed app's folder for what belongs to this PC."""
+    return system.local_folder(APP_FOLDER)
 
 
 def is_portable() -> bool:
     """True for a portable build: the one-file exe, or an exe with the portable marker beside it."""
     bundle = getattr(sys, "_MEIPASS", None)
-    if not getattr(sys, "frozen", False) or bundle is None:
+    if not system.ON_WINDOWS or not getattr(sys, "frozen", False) or bundle is None:
         return False
     if os.path.isfile(os.path.join(_exe_dir(), PORTABLE_MARKER)):
         return True
@@ -132,28 +131,9 @@ def updates_dir() -> str:
     return str(local_subdir("updates"))
 
 
-# Windows' known-folder IDs for the user's Videos, Music, and Pictures folders.
-_FOLDER_IDS = {"Videos": "18989B1D-99B5-455B-841C-AB7C74E4DDFC", "Music": "4BD8D571-6D19-48D3-BE97-422220080E43",
-               "Pictures": "33E28130-4E1E-4676-835A-98395C3BC3BB"}
-
-
 def known_folder(name: str) -> Path:
-    """The user's Videos, Music, or Pictures folder, wherever Windows keeps it (moved or synced); else ~/<name>."""
-    if sys.platform == "win32":
-        guid = uuid.UUID(_FOLDER_IDS[name])
-        buffer = ctypes.c_wchar_p()
-        shell32 = ctypes.windll.shell32
-        ole32 = ctypes.windll.ole32
-        try:
-            folder_id = (ctypes.c_byte * 16).from_buffer_copy(guid.bytes_le)
-            if shell32.SHGetKnownFolderPath(ctypes.byref(folder_id), 0, None, ctypes.byref(buffer)) == 0 and buffer.value:
-                return Path(buffer.value)
-        except (AttributeError, OSError):
-            pass  # fall back to the home folder below
-        finally:
-            if buffer.value is not None:
-                ole32.CoTaskMemFree(buffer)
-    return Path.home() / name
+    """The user's Videos, Music, or Pictures folder, wherever the system keeps it."""
+    return Path(system.known_folder(name))
 
 
 def default_download_root() -> Path:
@@ -183,7 +163,7 @@ def default_photo_root() -> Path:
 
 def _ensure(folder: str) -> str:
     try:
-        os.makedirs(folder, exist_ok=True)
+        system.private_folder(folder)
     except OSError:
         pass  # reported later by whoever fails to write there
     return folder

@@ -20,7 +20,7 @@ START_PAGES: tuple[tuple[str, str], ...] = (
 )
 
 # An icon this wide or wider is sharp on a tile.
-_SHARP = 96
+SHARP = 96
 _MAX_ICONS = 5
 _LINK_TAG = re.compile(r"<link\b[^>]*>", re.IGNORECASE)
 _ATTRIBUTE = re.compile(r"""([a-z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))""", re.IGNORECASE)
@@ -40,8 +40,8 @@ def icon_links(html: str, page: str) -> list[str]:
             continue
         size = _ICON_SIZE.search(told.get("sizes", ""))
         named.append((address, int(size.group(1)) if size else 180 if apple else 32))
-    sharp = sorted((icon for icon in named if icon[1] >= _SHARP), key=lambda icon: icon[1])
-    small = sorted((icon for icon in named if icon[1] < _SHARP), key=lambda icon: -icon[1])
+    sharp = sorted((icon for icon in named if icon[1] >= SHARP), key=lambda icon: icon[1])
+    small = sorted((icon for icon in named if icon[1] < SHARP), key=lambda icon: -icon[1])
     found = [address for address, _ in sharp]
     found.append(_joined(page, "/apple-touch-icon.png"))
     found.extend(address for address, _ in small)

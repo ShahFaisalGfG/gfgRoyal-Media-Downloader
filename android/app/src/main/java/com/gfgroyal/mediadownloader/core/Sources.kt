@@ -238,6 +238,9 @@ fun singleVideo(source: Source): Source {
     return Source("video", source.videoId, source.site)
 }
 
+/** What a link is read as first: a video opened inside a playlist as that video alone, any other as it is. */
+fun readFirst(source: Source): Source = if (source.videoId.isEmpty()) source else singleVideo(source)
+
 /** How many of a YouTube mix's videos are read and downloaded: YouTube goes on making more without end. */
 const val MIX_LIMIT = 50
 

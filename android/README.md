@@ -16,26 +16,37 @@ yt-dlp supports, straight into your phone's Download folder.
 - **Search.** Type in the search box to find videos on YouTube, or with Save as Audio, songs on
   YouTube Music. Tap a result's download button.
 - **Browser.** Open a page inside the app, watch its video, and tap **Download** to pick from the
-  qualities the page's own player uses; several videos on a page show a list. **Open in Browser** appears
+  qualities the page's own player uses; several videos on a page show a list. A round download button also
+  sits under the video that plays, and a small one on a page's other videos, which reads that video's own page
+  first; while an advert plays, both mean the video after it. **Open in Browser** appears
   when a link holds no video the app can use, or only a low quality. **Incognito**, in the tabs view, keeps a separate
   session: closing it clears its history, cookies, and sign-ins, its downloads finish, and only the saved
-  files stay. It needs a current Android System WebView.
+  files stay. An unfinished one's details stay on the phone, encrypted, so it goes on even after the app was
+  closed, and are deleted when it ends or is removed. Incognito needs a current Android System WebView.
 - **Tabs and speed dial.** Tabs come back after a restart. In the tabs view, slide a tab away to close it,
   hold it and drag it onto another to make a group, or hold it and let go to select several. A closed
   group stays in the groups view until you delete it. A new tab shows your favorite sites as tiles.
+  **History** in the menu searches the pages opened before, opens several at once or as a group, and clears them.
 - **Ads and trackers blocked**, with uBlock Origin's and Ghostery's lists. The shield beside the address
   allows a site's ads; **Settings > Browser** turns blocking off and removes the lists.
 - **Your search engine, DNS, and lock.** **Settings > Browser** picks the search engine and an encrypted DNS
   server, which downloads use too. **Lock Incognito** asks for your fingerprint, face, or screen lock when you
-  come back to open Incognito tabs. The same place clears Normal's data.
+  come back to open Incognito tabs. **Force zoom** lets you pinch any page, also one that forbids it. The same
+  place clears Normal's data.
 - **Where files go.** Into `Download/gfgRoyal`: songs in `Audio`, videos in `Video`, pictures in
   `Image`, and a playlist in a folder named after it, where your gallery, music player, and Files app
   find them. **Settings > Downloads > Save to** picks another folder. Files saved before stay where
   they are. Android 8 and 9 ask for storage access at the first download.
 - **Your downloads at a glance.** A finished download opens with a tap; songs show their cover on a
   record. The three-dot menu (or a long press) has Open with, Share, Details, Remove from list, and
-  Delete file, which asks first. The Library shows everything as a grid you can narrow to videos,
-  music, or pictures, sort, and search.
+  Delete file, which asks first. Hold one to select several. The Library shows everything as a list or a grid you can narrow to videos,
+  music, or pictures, sort, and search. To open a file another app put back, the app asks for access to
+  your media.
+- **A Trash for deleted files.** The bin beside the Library's search lists files that were deleted or moved,
+  with their picture, type, length, and size. **Download again** gets one again, in another quality or as audio
+  too; hold one to pick several, to download again or remove. A moved file that comes back returns to its place.
+- **No second copy by accident.** A video or song you already have says **Already downloaded** and offers
+  **Open**; with other choices picked, it says which one you have.
 - **Built-in players.** Songs play in the app and on in the background, with the media notification,
   lock-screen and Bluetooth controls, a queue, shuffle, repeat, speed, and synced lyrics (also full
   screen). Videos play at the top of the screen with the Library's other videos listed under them, and the
@@ -52,13 +63,17 @@ yt-dlp supports, straight into your phone's Download folder.
   **Save the audio** turns a saved video into a song.
 - **Sign-ins.** Public posts need no account. For videos that do, the app offers **Sign in** when it
   can't read the link, and reads it again once you have. You can also sign in to the site in Settings.
+  It opens in the Browser, and a site you sign in to there while browsing is used for downloads by itself.
   Sign-ins are encrypted with a key Android keeps for this app.
 - **gfgLock vaults.** With [gfgLock](https://github.com/ShahFaisalGfG/gfgLock) installed, pair a vault
   in Settings and tap the lock on a download's sheet: the file goes into the encrypted vault and
-  never into the phone's folders. Downloads and notifications call it **Vault download**, with no title or
-  picture, and once it is in the vault it leaves Downloads and never shows in the Library. If gfgLock
+  never into the phone's folders. Downloads shows what is on its way as one card with the vault's name,
+  percentage, and speed; tap it, and gfgLock asks for the vault's password, or your fingerprint or face if you set that up,
+  before the titles and pictures show. They hide again when you leave the app or tap **Hide**. Notifications say only
+  **Vault download**, and once it is in the vault it leaves Downloads and never shows in the Library. If gfgLock
   can't take a file, the finished download waits in the app's private folder, and **Try again** hands it
-  over without downloading it again.
+  over without downloading it again. **Move to vault** puts files you already have into the vault and deletes the
+  originals, and **Vaults** in the Library opens the paired vault over the app.
 - **Downloads resume.** A paused download, or one cut off by a restart, carries on where it stopped.
   **Settings > Downloads > Background downloads** keeps Android's battery saving from stopping them.
 - **Light and dark.** The app follows your phone's light or dark mode, or keeps the one you pick in
@@ -126,8 +141,10 @@ known. When a try's server refuses or sends nothing at all, the next one takes t
 The Browser tab is Android System WebView (`browser/WebPage.kt`), which introduces itself as Chrome on the
 phone. It notes the stream lists and files a page asks for and asks the page's players what they play;
 `core/PageMedia.kt`, the port of `gfgmd/core/page_media.py`, picks the videos out of that, and yt-dlp
-downloads the chosen one with the page's address and cookies, which reach it through its input, never a
-file. Normal and Incognito are separate WebView profiles (`browser/BrowserProfiles.kt`), apart from the
+downloads the chosen one with the page's address and cookies, which reach it through its input. So that a
+download goes on after the app was stopped, `download/PageVideos.kt` keeps those details until it ends, each
+file encrypted with a key from Android's keystore (`data/KeystoreSeal.kt`); for Incognito, the database holds
+only "Private download". Normal and Incognito are separate WebView profiles (`browser/BrowserProfiles.kt`), apart from the
 one the sign-in window uses. Closing Incognito clears its profile at once; Android removes the emptied
 folder when the app next starts, since a profile can't be deleted while the app that used it runs. An
 older WebView (110, for one) has no profiles: Incognito is off, and Normal shares the sign-in window's.

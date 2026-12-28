@@ -101,6 +101,13 @@ def _check_images() -> None:
         raise RuntimeError("missing images: " + ", ".join(missing))
 
 
+def _check_extension() -> None:
+    """The companion extension is bundled, for the app to hand to a browser."""
+    from gfgmd.services.extension_setup import built_extension
+
+    built_extension()
+
+
 def _check_media() -> None:
     """The players can work: Qt Multimedia loads its FFmpeg backend and reads a short sound."""
     import os
@@ -162,6 +169,7 @@ CHECKS: list[Check] = [
     ("Images", _check_images),
     ("Players", _check_media),
     ("Browser", _check_browser),
+    ("Browser extension", _check_extension),
     ("Updates", _check_updates),
 ]
 

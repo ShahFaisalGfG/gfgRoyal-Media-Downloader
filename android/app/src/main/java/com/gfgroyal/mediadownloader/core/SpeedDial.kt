@@ -18,7 +18,7 @@ val START_PAGES: List<Pair<String, String>> = listOf(
 )
 
 // An icon this wide or wider is sharp on a tile.
-private const val SHARP = 96
+const val SHARP = 96
 private const val MAX_ICONS = 5
 private val LINK_TAG = Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE)
 private val ATTRIBUTE = Regex("([a-z-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'>]+))", RegexOption.IGNORE_CASE)

@@ -42,18 +42,18 @@ from gfgmd.models.list_model import DictListModel
 from gfgmd.services.browser_signin import (
     CLOSE_TIMEOUT_S,
     FIRST_CHOICE,
-    Browser,
     SignInError,
     close_window,
-    default_browser_key,
     find_browsers,
     open_window,
     read_cookies,
     window_open,
 )
+from gfgmd.services.browsers import Browser, default_browser_key
 from gfgmd.services.context import AppContext
 from gfgmd.services.recycle import to_recycle_bin
 from gfgmd.services.tasks import TaskRunner
+from gfgmd.system import TRASH
 from gfgmd.utils.logging import write_log
 from gfgmd.utils.settings import load_settings, save_settings
 
@@ -163,7 +163,7 @@ class SignInsController(QObject):
     def deleteOriginal(self, path: str) -> None:
         """Move an imported cookies file to the Recycle Bin (it gives access to the account)."""
         if to_recycle_bin([path]):
-            self.notice.emit("The sign-in file is in the Recycle Bin.")
+            self.notice.emit(f"The sign-in file is in the {TRASH}.")
 
     @Slot(str, str)
     def useFirefox(self, site_key: str, profile: str) -> None:
@@ -322,17 +322,25 @@ class SignInsController(QObject):
         except (FileNotFoundError, SecretError):
             return compare_session(web, None, site)
 
-    def use_web_session(self, site: Site, web: list[Cookie]) -> bool:
+    def use_web_session(self, site: Site, web: list[Cookie], quiet: bool = False) -> bool:
         """Use the Browser's session at a site for its downloads; False when there is none."""
         cookies = drop_expired(for_site(web, site))
         if not signed_in(cookies, site):
             return False
         account = self._context.store.account_for_site(site.key)
         renewed = account is not None and account["method"] == "app" and account["status"] == "ok"
-        self.keep_apart(site, False)
-        self._save(site, cookies, "app", quiet=renewed)
+        self._save(site, cookies, "app", quiet=quiet or renewed)
         self._seen[site.key] = cookies
         return True
+
+    def is_newer(self, site: Site, web: list[Cookie]) -> bool:
+        """True when the Browser is signed in at a site with other cookies than its downloads have."""
+        session = self.web_session(site, web)
+        account = self._context.store.account_for_site(site.key)
+        if session is not WebSession.SAME or account is None or account["method"] != "app":
+            return session in (WebSession.NEW, WebSession.CHANGED)
+        kept = {cookie.key: cookie.value for cookie in self._context.vault.load(account["id"])}
+        return any(kept.get(cookie.key) != cookie.value for cookie in drop_expired(web))
 
     def follow_web_session(self, site: Site, web: list[Cookie]) -> None:
         """The same session as the saved one: take over the other cookies its pages have changed since."""
@@ -340,23 +348,14 @@ class SignInsController(QObject):
         if account is None or account["method"] != "app":
             return
         cookies = drop_expired(for_site(web, site))
-        before = self._seen.get(site.key)
+        before = self._seen.get(site.key, [])  # none known yet in this run: the Browser's are the newer ones
         self._seen[site.key] = cookies
-        if before is not None and set(before) != set(cookies):
+        if set(before) != set(cookies):
             self._runner.start(self._context.vault.update, account["id"], before, cookies)
 
-    def kept_apart(self, site: Site) -> bool:
-        """True when the user left the Browser's sign-in at a site to the Browser."""
-        return site.key in load_settings()["browser"]["sign_ins_kept_apart"]
-
-    def keep_apart(self, site: Site, apart: bool = True) -> None:
-        """Leave the Browser's sign-in at a site to the Browser, or no longer."""
-        if self.kept_apart(site) == apart:
-            return
-        settings = load_settings()
-        sites = set(settings["browser"]["sign_ins_kept_apart"]) ^ {site.key}
-        settings["browser"]["sign_ins_kept_apart"] = sorted(sites)
-        save_settings(settings)
+    def followed_sites(self) -> list[Site]:
+        """The sites whose downloads use the Browser's session."""
+        return [self.site(account["site"]) for account in self._context.store.accounts() if account["method"] == "app"]
 
     @Slot(str)
     def signOut(self, site_key: str) -> None:
@@ -384,7 +383,7 @@ class SignInsController(QObject):
             write_log(f"Saving the {site.label} sign-in failed: {error}", "critical")
             self._fail(site.key, "The sign-in couldn't be saved on this PC. Try again.")
             return
-        if site.check_url:
+        if site.check_url and method != "app":  # the Browser's own session shows on the page that it works
             self._check(site, account_id)
             return
         self._busy.discard(site.key)

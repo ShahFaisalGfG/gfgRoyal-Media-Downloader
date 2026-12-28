@@ -63,6 +63,9 @@ _BROWSER_EXITED, _PAGE_EXITED = 0, 1
 _FOCUS_PROGRAMMATIC, _FOCUS_NEXT, _FOCUS_PREVIOUS = 0, 1, 2
 _LIGHT, _DARK = 1, 2
 _NAME_NOT_RESOLVED = 13
+_MENU_LINE = 3
+# What the runtime calls every entry an extension added to a page's menu, whatever its label is.
+_EXTENSION_ITEM = "extension"
 # What the runtime takes command-line switches from while it starts.
 _SWITCHES = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"
 # The runtime the options need at least, as Microsoft's own code states it.
@@ -610,6 +613,7 @@ class WebView:
             (61, "7de9898a-24f5-40c3-a2de-d4f458e69828", self._on_response),
             (73, "38059770-9baa-11eb-a8b3-0242ac130003", self._on_frame),
             (75, "efedc989-c396-41ca-83f7-07f845a55724", self._on_file),
+            (100, "04d3fe1d-ab87-42fb-a898-da241d35b63c", self._on_menu),
             (85, "5def109a-2f4b-49fa-b7f6-11c39e513328", lambda _view, _args: self._events.sounded(self.sounds)),
         ):
             _listen(view, slot, iid, run)
@@ -682,6 +686,11 @@ class WebView:
         event = _Com(args)
         if event.number(4, ctypes.c_int) != _PERMISSION_AUTOPLAY:
             event.call(7, (ctypes.c_int,), _PERMISSION_DENY)
+
+    def _on_menu(self, _view: int, args: int) -> None:
+        """The page's own menu, without what the ad blockers add to it: the app has its own settings for them."""
+        with _Com(args).get(3) as items:
+            _drop_extension_items(items)
 
     def _on_app_link(self, _view: int, args: int) -> None:
         _Com(args).call(7, (_BOOL,), True)
@@ -810,17 +819,18 @@ class WebView:
         with self._view.get(66) as manager, _Callback("5a4f5069-5c15-47c3-8646-f4de1c116670", listed) as handler:
             manager.call(5, (_STR, _PTR), "", handler)
 
-    def clear_data(self, done: Callable[[], None]) -> None:
-        """Forget everything the profile holds: sign-ins, site data, the cache, and history."""
+    def clear_data(self, done: Callable[[bool], None]) -> None:
+        """Forget everything the profile holds: sign-ins, site data, the cache, and history; done(whether it did)."""
         if self._view is None:
-            done()
+            done(False)
             return
         with self._view.get(105) as profile:
             newer = profile.query(_PROFILE2)
         if newer is None:
-            done()
+            done(False)
             return
-        with newer, _Callback("e9710a06-1d1d-49b2-8234-226f35846ae5", lambda _code, _none: done()) as handler:
+        with newer, _Callback("e9710a06-1d1d-49b2-8234-226f35846ae5",
+                              lambda code, _none: done(not _failure(code))) as handler:
             newer.call(12, (_PTR,), handler)
 
     # ── The profile's extensions ─────────────────────────────────────────────
@@ -999,6 +1009,26 @@ def _listen(target: _Com, slot: int, iid: str, run: Callable[[int, int], None]) 
     token = ctypes.c_int64()
     with _Callback(iid, run) as handler:
         target.call(slot, (_PTR, ctypes.POINTER(ctypes.c_int64)), handler, ctypes.byref(token))
+
+
+def _drop_extension_items(items: _Com) -> None:
+    """Take the entries of extensions out of a page's menu, and the line above them when nothing else follows it."""
+    kinds: list[int] = []
+    for index in reversed(range(items.number(3, ctypes.c_uint32))):
+        with _item(items, index) as entry:
+            name, kind = entry.text(3), entry.number(8, ctypes.c_int)
+        line = kind == _MENU_LINE
+        # Taken from the end, so a line with nothing or another line after it has lost its entries.
+        if name == _EXTENSION_ITEM or (line and (not kinds or kinds[-1] == _MENU_LINE)):
+            items.call(5, (ctypes.c_uint32,), index)
+        else:
+            kinds.append(kind)
+
+
+def _item(items: _Com, index: int) -> _Com:
+    out = ctypes.c_void_p()
+    items.call(4, (ctypes.c_uint32, _OUT), index, ctypes.byref(out))
+    return _Com(out.value or 0)
 
 
 def _header(headers: _Com, contains: int, read: int, name: str) -> str:

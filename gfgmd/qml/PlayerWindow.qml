@@ -63,6 +63,9 @@ AppWindow {
         player.play()
         playerWin.showControls()
     }
+    function showFailure() {
+        errorBox.text = "This video can't be played here. Try opening it in another player."
+    }
     function trackChoices(tracks) {
         var names = []
         for (var i = 0; i < tracks.length; ++i)
@@ -104,6 +107,15 @@ AppWindow {
         }
     }
 
+    // A video Qt can't decode on this PC gets its picture from the app's FFmpeg; the player then writes
+    // to a sink nobody sees.
+    VideoSink { id: spareSink }
+    Component.onCompleted: playerController.softwareVideo.attach(player, videoOut.videoSink, spareSink)
+    Connections {
+        target: playerController.softwareVideo
+        function onFailed() { playerWin.showFailure() }
+    }
+
     MediaPlayer {
         id: player
         videoOutput: videoOut
@@ -119,7 +131,7 @@ AppWindow {
                 player.position = playerWin._pendingSeek
                 playerWin._pendingSeek = 0
             }
-            if (player.mediaStatus === MediaPlayer.EndOfMedia) {
+            if (player.mediaStatus === MediaPlayer.EndOfMedia && !playerController.softwareVideo.holdsEnd()) {
                 playerController.savePosition(playerWin._path, player.duration, player.duration)
                 playerWin.showControls()
                 if (playerController.hasNextVideo) playerController.stepVideo(1)
@@ -128,7 +140,7 @@ AppWindow {
         // The player's own error text is for the log; the window says what to do instead.
         onErrorOccurred: function (error, errorString) {
             playerController.logPlaybackError(playerWin._path, errorString)
-            errorBox.text = "This video can't be played here. Try opening it in another player."
+            playerWin.showFailure()
         }
         onPlaybackStateChanged: playerWin.showControls()
         // Portrait videos (Shorts, TikToks, Reels) get a portrait window the first time they show.

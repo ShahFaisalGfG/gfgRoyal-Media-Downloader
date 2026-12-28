@@ -15,9 +15,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 
+from gfgmd.config.defaults import FormatDefaults
 from gfgmd.core.gpu import cut_args
 from gfgmd.core.options import DownloadOptions
 from gfgmd.core.platform import hide_folder
+from gfgmd.core.sites import site_by_key
 from gfgmd.core.sources import CHANNEL_TABS, Source
 from gfgmd.core.tools import ToolSet
 
@@ -100,6 +102,9 @@ MUSIC_TITLE_NOISE = r"(?i)\s*[(\[](?:official\s+(?:music\s+|lyrics?\s+)?(?:video
 ARTIST_SUFFIX = r"( - Topic|VEVO)$"
 # Facebook titles reels "9.9K views · 340 reactions | <caption>"; the counts don't belong in a file name.
 _FACEBOOK_COUNTS = r"^[\d.,]+[KMB]? (?:views|plays)(?: · [\d.,]+[KMB]? reactions)? \| "
+# On a page without its own support, yt-dlp numbers the videos' titles and IDs, even a page's only one:
+# "Harbour walk (1)", "page-1". Alone, it keeps the page's name.
+ONLY_VIDEO = r"%(playlist_index|)s%(extractor|)s@@%(id)s@@%(title)s:^html5@@.+-1@@(?P<title>.+) \(1\)$"
 # When the site names no artist, an "Artist - Song | labels" title gives the tags their artist and
 # title (meta_ fields change only the tags, not the file name). "%(artist|)s" is empty then, so the
 # text starts with "@@" and the pattern can match only in that case.
@@ -366,6 +371,8 @@ def media_args(source: Source, options: DownloadOptions, pieces: bool = False) -
     # A part or a chapter's file would carry the whole video's chapter marks, at the wrong times.
     if options.embed_chapters and not options.has_section and not options.split_chapters:
         args.append("--embed-chapters")
+    if site_by_key(source.site) is None:
+        args += ["--parse-metadata", ONLY_VIDEO]
     if source.site == "facebook":
         args += ["--replace-in-metadata", "title", _FACEBOOK_COUNTS, ""]
     if options.sponsorblock != "off" and source.site == "youtube":
@@ -392,7 +399,9 @@ def _audio_args(source: Source, options: DownloadOptions) -> list[str]:
     args = ["--extract-audio", "--audio-format", options.audio_format,
             "--replace-in-metadata", "title", MUSIC_TITLE_NOISE, ""]
     if not options.lossless_audio:
-        args += ["--audio-quality", f"{options.audio_quality}K"]
+        # yt-dlp counts Vorbis' levels from the best, 0, to 10.
+        args += ["--audio-quality", str(10 - FormatDefaults.VORBIS_LEVELS[options.audio_quality])
+                 if options.audio_format == "vorbis" else f"{options.audio_bitrate}K"]
     if options.embed_thumbnail:
         # WAV can't hold a cover, so the cover is saved beside it as "<name>.jpg". The empty template
         # leaves out the list's own cover, which yt-dlp would save in the list's folder; that file

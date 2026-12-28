@@ -4,7 +4,7 @@ import QtQuick
 // One choice of two or three in one outlined control (Video | Audio; This video | Whole playlist).
 // The chosen one sits on a tinted highlight that slides to a new choice. Screen readers hear radio
 // buttons; Left and Right move between them, as in a radio group. `options` holds {label, code,
-// icon}; `activated` fires for a new choice only.
+// icon}, and `name` for one without a label; `activated` fires for a new choice only.
 Item {
     id: choice
 
@@ -75,6 +75,7 @@ Item {
                 compact: choice.compact
                 text: segment.modelData.label
                 iconName: segment.modelData.icon || ""
+                toolTipText: segment.modelData.name || ""
                 checked: choice.value === segment.modelData.code
                 selectable: true
                 // The sliding highlight shows the choice; the button itself only takes the hover.

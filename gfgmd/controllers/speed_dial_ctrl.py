@@ -44,7 +44,7 @@ class SpeedDialController(QObject):
 
     @Property(int, notify=iconsChanged)
     def revision(self) -> int:
-        """Bumped whenever an icon arrives."""
+        """Bumped whenever a tile changes or an icon arrives."""
         return self._revision
 
     @Slot(str, result=str)
@@ -70,10 +70,26 @@ class SpeedDialController(QObject):
         self._changed()
         return True
 
+    @Slot(str, int, result=bool)
+    def holds(self, address: str, revision: int = 0) -> bool:  # noqa: ARG002 - revision drives QML re-evaluation
+        """Whether an open page has a tile."""
+        return bool(self._tiles_of(address))
+
     @Slot(str, str)
-    def addPage(self, address: str, title: str) -> None:
-        """Add an open page; a site's first page is named after the site."""
-        self.add(address, title if len(urlsplit(address).path) > 1 else "")
+    def togglePage(self, address: str, title: str) -> None:
+        """Add an open page, or take it off again; a site's first page is named after the site."""
+        there = self._tiles_of(address)
+        if not there:
+            self.add(address, title if len(urlsplit(address).path) > 1 else "")
+            return
+        for dial in there:
+            self._store.remove_dial(dial)
+        self.notice.emit("Removed from the speed dial.")
+        self._changed()
+
+    def _tiles_of(self, address: str) -> list[int]:
+        """The tiles that open a page."""
+        return [row["dialId"] for row in self._tiles.rows() if _page_key(row["address"]) == _page_key(address)] if address else []
 
     @Slot(int, str, str, result=bool)
     def change(self, dial: int, typed: str, title: str) -> bool:
@@ -108,3 +124,9 @@ class SpeedDialController(QObject):
     def shutdown(self) -> None:
         """Stop fetching icons."""
         self._icons.shutdown()
+
+
+def _page_key(address: str) -> tuple[str, str, str]:
+    """What tells one page from another: "http", "www.", and a last slash don't, nor does a place on the page."""
+    parts = urlsplit(address)
+    return host_of(address), parts.path.rstrip("/"), parts.query

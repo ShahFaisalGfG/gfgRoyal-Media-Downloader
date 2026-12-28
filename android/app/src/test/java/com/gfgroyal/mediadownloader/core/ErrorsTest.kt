@@ -45,6 +45,18 @@ class ErrorsTest {
         for (text in listOf("Sign in to confirm you're not a bot", "Private video", "getaddrinfo failed", "HTTP Error 429", "has been removed")) assertEquals(text, false, classify(text).passes)
     }
 
+    /** YouTube's signed-in streams can break off where anyone else's don't; a dropped connection is first tried again. */
+    @Test
+    fun aVideoIsTriedWithoutTheSignInWhereThatMayBeTheReason() {
+        for (text in listOf("Did not get any data blocks", "HTTP Error 403: Forbidden")) {
+            assertEquals(text, false, classify(text).signInMayCause(1))
+            assertEquals(text, true, classify(text).signInMayCause(2))
+        }
+        assertEquals(true, classify("Sign in to confirm you're not a bot").signInMayCause(1))
+        assertEquals(true, classify("The provided YouTube account cookies are no longer valid").signInMayCause(1))
+        for (text in listOf("Private video", "HTTP Error 429", "No space left on device")) assertEquals(text, false, classify(text).signInMayCause(3))
+    }
+
     /** Streams from other servers are tried for a server that refused or never answered, not for the site's own answers. */
     @Test
     fun onlyAFailedServerIsWorthOtherStreams() {

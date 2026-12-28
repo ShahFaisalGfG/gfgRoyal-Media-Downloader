@@ -44,6 +44,9 @@ private const val AT_ONCE = 6
 // Two lengths this close are one video's: a list counts whole pieces, a player what it decoded.
 private const val SAME_SECONDS = 1.5
 private const val SAME_SHARE = 0.01
+// How long an advert that doesn't say it is one lasts at most, and how many times that the video after it at least.
+private const val SHORT_CLIP = 90.0
+private const val MUCH_LONGER = 5
 
 private val LIST_TYPES = mapOf(
     "application/vnd.apple.mpegurl" to StreamKind.HLS, "application/x-mpegurl" to StreamKind.HLS,
@@ -79,10 +82,12 @@ data class PageRequest(val address: String, val kind: StreamKind, val extension:
 /**
  * A player on the page, as the page describes it: [playing] once it was started, [running] while it plays,
  * [shown] the part of the screen it takes, and [link] the page of the post it is in or, for a [preview], the page it leads to.
+ * An [advert] plays in front of the page's video.
  */
 data class PagePlayer(
     val source: String = "", val duration: Double = 0.0, val width: Int = 0, val height: Int = 0, val playing: Boolean = false,
     val running: Boolean = false, val shown: Int = 0, val link: String = "", val preview: Boolean = false,
+    val advert: Boolean = false,
 )
 
 /** The player Download takes: the one playing or, with none, one stopped part-way; the largest on the screen of several. */
@@ -120,6 +125,22 @@ class PageMedia(val videos: List<PageVideo> = emptyList(), val protected: Boolea
             val longer = videos.drop(1).any { if (it.duration > 0) it.playing || it.duration > first.duration else it.size >= first.size }
             return first.takeIf { videos.size == 1 || (it.playing && !longer) }
         }
+
+    /**
+     * The video to offer for [player], one of the page's [players]: the one it shows or, while an advert plays, the
+     * longest other one (or the only one of unknown length), null when that isn't there yet. On a site the app doesn't know, a short clip whose page has
+     * asked for one much longer video that no player shows is taken for an advert too ([known] sites load the next
+     * video of a feed that way).
+     */
+    fun meantBy(player: PagePlayer, players: List<PagePlayer>, known: Boolean): PageVideo? {
+        val others = videos.filter { it.duration > 0 && it.address != player.source && !sameLength(it.duration, player.duration) }
+        if (player.advert) return others.filter { it.duration > player.duration }.maxByOrNull { it.duration }
+            ?: videos.singleOrNull { it.duration == 0.0 && it.address != player.source }
+        val shown = shownBy(player)
+        if (known || player.link.isNotEmpty() || player.duration <= 0 || player.duration > SHORT_CLIP) return shown
+        val waiting = others.filter { it.duration > MUCH_LONGER * player.duration && players.none { other -> sameLength(other.duration, it.duration) } }
+        return waiting.singleOrNull() ?: shown
+    }
 
     /** The video [player] shows: the one at its address or of its length, or the only one when it tells no length. */
     fun shownBy(player: PagePlayer): PageVideo? = videos.firstOrNull { it.address == player.source }
@@ -215,7 +236,7 @@ fun readPlayers(answers: List<String>): Pair<List<PagePlayer>, String> {
 
 private fun readPlayer(told: JsonObject) = PagePlayer(told["source"].told(), told["duration"].count(), told["width"].count().toInt(),
     told["height"].count().toInt(), told["playing"].isTrue(), told["running"].isTrue(), told["shown"].count().toInt(),
-    told["link"].told().takeIf { it.startsWith("https://") || it.startsWith("http://") }.orEmpty(), told["preview"].isTrue())
+    told["link"].told().takeIf { it.startsWith("https://") || it.startsWith("http://") }.orEmpty(), told["preview"].isTrue(), told["advert"].isTrue())
 
 /** What a page tells by itself: that one of its videos was started or none is left, or that the button on one was pressed. */
 class PageWord(val playing: Boolean?, val pressed: PagePlayer?)
@@ -223,6 +244,34 @@ class PageWord(val playing: Boolean?, val pressed: PagePlayer?)
 fun readWord(text: String): PageWord {
     val told = runCatching { STRICT_JSON.parseToJsonElement(text) }.getOrNull().obj
     return PageWord(told?.get("playing")?.let { it.isTrue() }, told?.get("press").obj?.let(::readPlayer))
+}
+
+/**
+ * The lists that `page.js` found named in the page at [page], which was opened only to read it, and how long the
+ * page says its video is.
+ */
+fun readNamed(answers: List<String>, page: String): Pair<List<PageRequest>, Double> {
+    val parts = urlSplit(page)
+    val site = "${parts.scheme}://${parts.netloc}"
+    val told = answers.mapNotNull { runCatching { STRICT_JSON.parseToJsonElement(it) }.getOrNull().obj }
+    val named = told.flatMap { it["named"].array.orEmpty().take(MAX_READ) }.map { it.told() }.distinct().mapNotNull { address ->
+        val (kind, extension) = streamKind(address)?.takeIf { it.first != StreamKind.FILE } ?: return@mapNotNull null
+        PageRequest(address, kind, extension, "$site/", if (urlSplit(address).netloc != parts.netloc) site else "")
+    }
+    return named to (told.map { it["seconds"].count() }.firstOrNull { it > 0 } ?: 0.0)
+}
+
+/**
+ * The page's own video on a page opened only to read it, where nothing plays: the list of the length the page
+ * ([seconds]) or its player tells. When neither does, the only one it [asked] for, or names, that is too long for
+ * an advert or a trailer. Null leaves the page to yt-dlp.
+ */
+fun linkedVideo(media: PageMedia, players: List<PagePlayer>, seconds: Double, asked: Set<String>): PageVideo? {
+    val lists = media.videos.filter { it.kind != StreamKind.FILE && it.duration > 0 }
+    val length = if (seconds > 0) seconds else players.maxOfOrNull { it.duration } ?: 0.0
+    if (length > 0) return lists.filter { sameLength(it.duration, length) }.maxWithOrNull(compareBy({ it.address in asked }, { it.height }))
+    val long = lists.filter { it.duration > SHORT_CLIP }
+    return long.filter { it.address in asked }.ifEmpty { long }.singleOrNull()
 }
 
 private fun JsonElement?.isTrue(): Boolean = (this as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true

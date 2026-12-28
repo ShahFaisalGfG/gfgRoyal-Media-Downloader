@@ -7,11 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.BugReport
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.PrivacyTip
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gfgroyal.kit.AboutLink
 import com.gfgroyal.kit.AboutPage
+import com.gfgroyal.kit.GfgIcons
 import com.gfgroyal.kit.PillButton
 import com.gfgroyal.kit.PillKind
 import com.gfgroyal.mediadownloader.BuildConfig
@@ -38,13 +35,13 @@ fun AboutScreen(model: MainViewModel, contentPadding: PaddingValues, onBack: () 
         version = "Version ${BuildConfig.VERSION_NAME}",
         author = "Shah Faisal",
         links = listOf(
-            AboutLink(Icons.Outlined.PrivacyTip, "Privacy policy") { context.browse("$REPO_URL/blob/main/PRIVACY.md") },
+            AboutLink(GfgIcons.Privacy, "Privacy policy") { context.browse("$REPO_URL/blob/main/PRIVACY.md") },
             // The Android app's own list: it includes software the desktop app doesn't, under the GPL.
-            AboutLink(Icons.Outlined.Description, "Licences", "GPL-3.0") { context.browse("$REPO_URL/blob/main/android/THIRD_PARTY_NOTICES.md") },
-            AboutLink(Icons.Outlined.BugReport, "Report a problem") { context.browse("$REPO_URL/issues/new") },
-            AboutLink(Icons.Outlined.Code, "Source code") { context.browse(REPO_URL) },
+            AboutLink(GfgIcons.Document, "Licences", "GPL-3.0") { context.browse("$REPO_URL/blob/main/android/THIRD_PARTY_NOTICES.md") },
+            AboutLink(GfgIcons.Bug, "Report a problem") { context.browse("$REPO_URL/issues/new") },
+            AboutLink(GfgIcons.Code, "Source code") { context.browse(REPO_URL) },
         ),
-        back = Icons.AutoMirrored.Outlined.ArrowBack,
+        back = Icons.AutoMirrored.Rounded.ArrowBack,
         backLabel = "Back",
         onBack = onBack,
         contentPadding = contentPadding,

@@ -1,7 +1,9 @@
 """The app's own web requests: through the Preferences proxy, and HTTPS only."""
 
+import re
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import pytest
 
@@ -37,3 +39,12 @@ def test_only_https_is_opened_or_followed() -> None:
         web._HttpsOnly().redirect_request(request, None, 302, "Found", {}, "http://example.com/b.jpg")
     followed = web._HttpsOnly().redirect_request(request, None, 302, "Found", {}, "https://example.com/b.jpg")
     assert followed is not None and followed.full_url == "https://example.com/b.jpg"
+
+
+def test_the_requests_name_a_current_chromium_in_one_place() -> None:
+    """Sites refuse old versions (Codeberg did, so gallery-dl never installed), so nothing keeps a copy."""
+    version = re.search(r"Chrome/(\d+)\.0\.0\.0 Safari/537\.36$", web.USER_AGENT)
+    assert version and int(version.group(1)) >= max(web._CHROMIUM, web._installed_chromium())
+    package = Path(web.__file__).parents[1]
+    named = [path.name for path in package.rglob("*.py") if re.search(r"Chrome/\d", path.read_text(encoding="utf-8"))]
+    assert named == []

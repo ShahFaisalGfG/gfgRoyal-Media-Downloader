@@ -83,9 +83,7 @@ enum class PageAction(val label: String) {
     OPEN("Open"),
     RELOAD("Reload"),
     UPDATE("Update"),
-    /** Use the Browser's sign-in at the page's site for downloads. */
-    USE_SIGN_IN("Use"),
-    /** The same, once the user says they have signed in, where a site's cookies don't tell. */
+    /** Use the site's session for downloads, once the user says they have signed in, where its cookies don't tell. */
     SIGNED_IN("Done"),
 }
 
@@ -205,6 +203,11 @@ class BrowserTab(private val host: TabHost, id: Int, val private: Boolean, addre
             open != null && open.view.canGoBack() -> open.view.goBack()
             !state.blank -> showDial(pageBefore = false)
         }
+    }
+
+    /** Let the open page be zoomed, also when it forbids that. */
+    fun allowZoom() {
+        page?.allowZoom()
     }
 
     val canGoBack: Boolean get() = page?.view?.canGoBack() == true
@@ -409,7 +412,7 @@ class BrowserTab(private val host: TabHost, id: Int, val private: Boolean, addre
             PageAction.OPEN -> host.openBeside(this, notice.address)
             PageAction.RELOAD -> open(notice.address)
             PageAction.UPDATE -> if (!host.updateWebView()) say(PageNotice("No app store or browser to open"))
-            PageAction.USE_SIGN_IN, PageAction.SIGNED_IN -> host.useSignIn(this)
+            PageAction.SIGNED_IN -> host.useSignIn(this)
             null -> Unit
         }
     }
@@ -425,8 +428,29 @@ class BrowserTab(private val host: TabHost, id: Int, val private: Boolean, addre
         closeChoices()
         dismiss()
         wanted = player
-        if (player?.preview == true) offerLink(player)
-        else read()
+        when {
+            player?.preview != true -> read()
+            player.link.isNotEmpty() && siteByKey(siteOf(player.link)) == null -> readLinked(player.link)
+            else -> offerLink(player)
+        }
+    }
+
+    /** Offer the video of [link]'s page as its own player shows it, or else what yt-dlp reads there. */
+    private fun readLinked(link: String) {
+        change { it.copy(finding = true) }
+        reading = host.scope.launch {
+            val found = try {
+                LinkedPage(host, this@BrowserTab, link).read()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w(TAG, "a thumbnail's page couldn't be read: ${error.javaClass.name}")
+                null
+            }
+            change { it.copy(finding = false) }
+            if (!host.isFront(this@BrowserTab)) return@launch // Download is pressed again once it is
+            host.offer(if (found != null) Offer.Video(found.first.info, found.second, private, 0) else Offer.Link(link, private))
+        }
     }
 
     /** Ask the page for its players, read what it asked for with its session, and offer the video meant. */
@@ -435,9 +459,11 @@ class BrowserTab(private val host: TabHost, id: Int, val private: Boolean, addre
         change { it.copy(finding = true) }
         reading = host.scope.launch {
             var player = wanted
+            var around = emptyList<PagePlayer>()
             media = try {
                 val (players, image) = readPlayers(open.players())
                 player = player ?: currentPlayer(players)
+                around = players
                 if (siteOf(state.address) in READ_WHOLE) PageMedia() else look(open, players, image)
             } catch (error: CancellationException) {
                 throw error
@@ -446,23 +472,22 @@ class BrowserTab(private val host: TabHost, id: Int, val private: Boolean, addre
                 PageMedia()
             }
             change { it.copy(finding = false) }
-            if (host.isFront(this@BrowserTab)) offer(player)
+            if (host.isFront(this@BrowserTab)) offer(player, around)
         }
     }
 
     private suspend fun look(open: WebPage, players: List<PagePlayer>, image: String): PageMedia {
-        val now = state
-        val seen = Page(now.address, now.title, open.userAgent, private, image, players) { address ->
-            val parts = urlSplit(address)
-            cookiesFromHeader(open.cookies(address), parts.hostname, 0).map { it.copy(secure = parts.scheme == "https") }
-        }
+        val seen = pageOf(open, state.address, state.title, private, image, players)
         return readPage(seen, withPlayers(open.requests, seen), PageReader(seen, open::cookies))
     }
 
-    /** Show the video of [player] in the link sheet, or say what stands in the way; without one, what the page holds. */
-    private fun offer(player: PagePlayer?) {
+    /**
+     * Show the video of [player], one of the page's [players], in the link sheet, or say what stands in the way;
+     * without one, what the page holds.
+     */
+    private fun offer(player: PagePlayer?, players: List<PagePlayer>) {
         val found = media ?: PageMedia()
-        val video = if (player != null) found.shownBy(player) else found.clear
+        val video = if (player != null) found.meantBy(player, players, siteByKey(siteOf(state.address)) != null) else found.clear
         when {
             video != null -> show(video)
             player == null && found.videos.isNotEmpty() -> listVideos()
@@ -512,6 +537,13 @@ class BrowserTab(private val host: TabHost, id: Int, val private: Boolean, addre
         fun siteOf(address: String): String = resolveSite(urlSplit(address).hostname).key
     }
 }
+
+/** The page [open] shows, as its videos are read: with its User-Agent and its cookies. */
+internal fun pageOf(open: WebPage, address: String, title: String, private: Boolean, image: String, players: List<PagePlayer>): Page =
+    Page(address, title, open.userAgent, private, image, players) { asked ->
+        val parts = urlSplit(asked)
+        cookiesFromHeader(open.cookies(asked), parts.hostname, 0).map { it.copy(secure = parts.scheme == "https") }
+    }
 
 /** An address's server, as people name it. */
 fun hostOf(address: String): String = urlSplit(address).hostname.lowercase().removePrefix("www.")

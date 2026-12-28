@@ -28,6 +28,7 @@ from gfgmd.core.secure_dns import DnsError, DnsServer, check_server, chosen_serv
 from gfgmd.core.sources import check_search, source_from_url
 from gfgmd.services.context import AppContext
 from gfgmd.services.tasks import TaskRunner
+from gfgmd.system import desktop
 from gfgmd.utils.format import format_bytes
 from gfgmd.utils.languages import language_name
 from gfgmd.utils.logging import clear_logs, get_logs_dir, write_log
@@ -264,9 +265,9 @@ class PrefsController(QObject):
 
     @Slot()
     def openLogsFolder(self) -> None:
-        """Open the logs folder in File Explorer."""
+        """Open the logs folder in the file manager."""
         try:
-            os.startfile(get_logs_dir())  # type: ignore[attr-defined]
+            desktop.open_path(get_logs_dir())
         except OSError as error:
             write_log(f"Could not open the logs folder: {error}", "critical")
             self.saveFinished.emit(False, "Couldn't open the logs folder.")

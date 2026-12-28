@@ -27,8 +27,15 @@ object Http {
         fun header(name: String): String = connection.getHeaderField(name).orEmpty()
         private var finished = false
 
+        /** The body as text; null when it is longer than [limit] bytes, or no text, which its first zero byte tells. */
+        fun readText(limit: Int): String? = readLimited(limit) { chunk, size -> (0 until size).none { chunk[it] == 0.toByte() } }
+            ?.takeIf { it.size <= limit }?.toString(Charsets.UTF_8)
+
         /** At most [limit] + 1 bytes, so a caller can tell a body that was too large. */
-        fun readLimited(limit: Int): ByteArray = body.use { input ->
+        fun readLimited(limit: Int): ByteArray = checkNotNull(readLimited(limit) { _, _ -> true })
+
+        /** The same, or null as soon as [wanted] turns down what was just read. */
+        private fun readLimited(limit: Int, wanted: (ByteArray, Int) -> Boolean): ByteArray? = body.use { input ->
             val out = java.io.ByteArrayOutputStream()
             val buffer = ByteArray(16 * 1024)
             while (out.size() <= limit) {
@@ -37,6 +44,7 @@ object Http {
                     finished = true
                     break
                 }
+                if (!wanted(buffer, read)) return null
                 out.write(buffer, 0, read)
             }
             out.toByteArray()

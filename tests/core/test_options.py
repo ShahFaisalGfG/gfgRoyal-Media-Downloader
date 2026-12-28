@@ -47,3 +47,11 @@ def test_videos_at_once_is_one_to_four_and_saved_with_the_download() -> None:
             DownloadOptions(videos_at_once=wrong).validate()
     assert DownloadOptions.from_dict(DownloadOptions(videos_at_once=2).to_dict()).videos_at_once == 2
     assert DownloadOptions.from_dict({}).videos_at_once == 1  # a download saved before Videos at once
+
+
+def test_the_same_video_for_a_vault_is_another_choice() -> None:
+    """Else asking for it again without the vault, or with it, would save it where the first one went."""
+    options = DownloadOptions(max_height=720)
+    assert options.same_choices(DownloadOptions(max_height=720, lyrics=False))
+    assert not options.same_choices(DownloadOptions(max_height=1080))
+    assert not options.same_choices(DownloadOptions(max_height=720, vault="a1", vault_pin="fp"))

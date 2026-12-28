@@ -50,6 +50,10 @@ POSTPROCESS_ATTEMPTS = 2
 # A playlist's video that fails for a temporary reason this many attempts running is skipped, so one
 # video can't keep the whole list trying again forever.
 ITEM_ATTEMPTS = 3
+# A site that answers with the same one of these errors this many times running, with nothing saved in
+# between, is asked no more: without a limit on attempts, the download would hold its place forever.
+SAME_TROUBLE_ATTEMPTS = 10
+_MAY_NEVER_WORK = {"bot_check", "refused", "extractor_broken", "reload", "unknown"}
 # A video downloading without a byte or a new part for this long has stalled (its server stopped
 # answering); yt-dlp's own retries would hold the whole list for an hour.
 STALL_SECONDS = 90.0
@@ -361,6 +365,7 @@ class JobExecutor:
         skip_ids = list(spec.skip_ids)
         updated = False
         category_counts: dict[str, int] = {}
+        same_trouble, in_a_row = ("", 0), 0  # the last error and how much was saved by then
         # Videos whose download stalled, left out until the rest is done; those being tried again; and
         # how many times one was set aside in this run.
         deferred: list[str] = []
@@ -372,6 +377,9 @@ class JobExecutor:
         stall_counts: dict[str, int] = {}
         # A signed-in list's videos already downloaded once on their own without the sign-in.
         alone: set[str] = set()
+        # The sign-in the next attempt uses, and how one video failed with it before going on without.
+        auth = spec.auth
+        with_sign_in: list[Failure] = []
         shortcuts = self._shortcuts()
         while True:
             # Tries so far, this one included; a restart after setting a stalled video aside isn't one.
@@ -412,7 +420,7 @@ class JobExecutor:
             # One video with another way to get it left: a shortcut, or streams from other servers.
             self._impatient = not spec.source.is_collection and (bool(shortcut) or not self._switched)
             self._unanswered.clear()
-            command = download_command(spec.url, spec.source, options, tools, spec.paths, spec.auth,
+            command = download_command(spec.url, spec.source, options, tools, spec.paths, auth,
                                        deferred + list(controls.held) + skip_ids, urls=urls, folder=spec.folder,
                                        marker=self._marker, video_encoder=encoder, details=bool(details),
                                        quick=shortcut == "quick", pieces=self._pieces)
@@ -433,7 +441,7 @@ class JobExecutor:
                 # The graphics card may be what failed (a driver, another program holding the encoder):
                 # the processor encodes from here on.
                 self._encoder = ""
-            signed_in, single = spec.auth is not None, not spec.source.is_collection
+            signed_in, single = auth is not None, not spec.source.is_collection
             failures = [classify(event.text, self._video_id(str(event.data.get("id", ""))), signed_in, single)
                         for event in self._tracker.errors if not _harmless(event.text)]
             if spec.from_page:
@@ -500,6 +508,14 @@ class JobExecutor:
                     return result
                 if not failures:
                     code = 0  # the videos that failed were saved on their own
+            if code != 0 and single and not spec.from_page:
+                if auth is None and with_sign_in:
+                    failures, auth = with_sign_in, spec.auth  # the sign-in wasn't the reason
+                elif auth is not None and not with_sign_in and any(self._sign_in_may_cause(failure) for failure in failures):
+                    with_sign_in, auth = failures, None
+                    shortcuts = ["quick"] if quick_read(spec.source, spec.options, False) else []
+                    self._tracker.mark_stage("Trying without your sign-in")
+                    continue  # at once, no try counted
             if code == 0:
                 if deferred:
                     self._release(deferred, released)
@@ -549,6 +565,13 @@ class JobExecutor:
                     continue
             one_video = spec.source.is_collection and headline is not None and bool(headline.item_id)
             if key == "postprocess" and category_counts[key] >= POSTPROCESS_ATTEMPTS and not one_video:
+                result.state = "failed"
+                return result
+            # The connection comes back by itself; a site that refuses the same way every time doesn't change.
+            saved = len(self._saved)
+            in_a_row = in_a_row + 1 if (key, saved) == same_trouble else 1
+            same_trouble = (key, saved)
+            if key in _MAY_NEVER_WORK and in_a_row >= SAME_TROUBLE_ATTEMPTS:
                 result.state = "failed"
                 return result
             if self._out_of_retries(result) or self._wait_to_retry(wait, key, result):
@@ -649,6 +672,11 @@ class JobExecutor:
         self._push([("state", (item, "skipped" if failure.category.policy is Policy.SKIP else "failed",
                                failure.category.final)) for item, failure in retried.items() if item not in saved])
         return [failure for failure in failures if failure.item_id not in saved]
+
+    def _sign_in_may_cause(self, failure: Failure) -> bool:
+        """True when one video may download without the sign-in; what often passes by itself is first tried again."""
+        passes = failure.category.policy is Policy.RETRY or failure.category.key == "refused"
+        return failure.category.key in _SIGN_IN_MAY_CAUSE | {"cookies_stale"} and (self._retries > 0 or not passes)
 
     def _video_encoder(self, tools: ToolSet) -> str:
         """The graphics card encoder for an Exact cut, found the first time one is asked for ("" for
@@ -1020,7 +1048,7 @@ def _give_up_on_repeats(failures: list[Failure], counts: dict[str, int], progres
             else failure for failure in failures]
 
 
-# A signed-in list's video failures that a download without the sign-in can get past: a site can refuse
+# Failures of a signed-in download that one without the sign-in can get past: a site can refuse
 # a signed-in download of a video anyone can watch (YouTube's signed-in players can break off partway or
 # offer fewer formats).
 _SIGN_IN_MAY_CAUSE = frozenset({"network", "unknown", "bot_check", "refused", "reload", "extractor_broken", "format",
