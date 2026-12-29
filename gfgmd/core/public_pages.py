@@ -1,9 +1,7 @@
-"""Read a video yt-dlp can't read without an account from what its site serves to everyone: a Vimeo video
-from the player Vimeo makes for other sites, and a video on Reddit's own server (v.redd.it) from its list
-of streams.
+"""Read public video metadata and stream lists from Vimeo, direct Reddit videos, and xHamster mirrors.
 
-The app says who it is and sends no cookies. A Reddit post, which Reddit shows only to browsers and to
-accounts, is left to yt-dlp and the site's sign-in, and so is anything else a site refuses.
+The requests carry no cookies. A Reddit post is left to yt-dlp and the site's sign-in, and so is anything
+else a site refuses.
 """
 
 from __future__ import annotations
@@ -13,8 +11,9 @@ import re
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from html.parser import HTMLParser
 from typing import Any, Protocol
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from gfgmd.core import vimeo, web
 from gfgmd.core.analyze import AnalyzeError
@@ -25,6 +24,27 @@ from gfgmd.core.stream_lists import hls_formats, mpd_formats, mpd_seconds
 _TIMEOUT = 10.0
 _MAX_BYTES = 8 * 1024 * 1024
 _REDDIT_VIDEO = re.compile(r"^/(\w+)/?$")
+_MIRROR_HOSTS = {"allxh.blog", "www.allxh.blog", "xhopen.com", "www.xhopen.com"}
+_MIRROR_VIDEO = re.compile(r"/videos/([\w-]+)/?")
+
+
+class _VideoPage(HTMLParser):
+    """Read the browser's preloaded stream list and Open Graph metadata."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.playlists: set[str] = set()
+        self.metadata: dict[str, str] = {}
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        if tag == "link" and "preload" in (values.get("rel") or "").lower().split() and values.get("as") == "fetch":
+            href = values.get("href")
+            if href:
+                self.playlists.add(href)
+        if tag == "meta" and (name := values.get("property")) and name in {"og:title", "og:image"}:
+            if content := values.get("content"):
+                self.metadata[name] = content
 
 
 class Pages(Protocol):
@@ -70,9 +90,52 @@ def read_public(source: Source, url: str, pages: Pages) -> dict[str, Any] | None
     try:
         if source.site == "vimeo":
             return _read_vimeo(url, pages)
-        return _read_reddit_video(url, pages) if source.site == "reddit" else None
+        if source.site == "reddit":
+            return _read_reddit_video(url, pages)
+        return _read_mirror(url, pages)
     except OSError:
         return None
+
+
+def _read_mirror(url: str, pages: Pages) -> dict[str, Any] | None:
+    parts = urlsplit(url)
+    match = _MIRROR_VIDEO.fullmatch(parts.path)
+    if parts.scheme != "https" or parts.hostname not in _MIRROR_HOSTS or match is None:
+        return None
+    html = pages.text(url)
+    if not html:
+        return None
+    page = _VideoPage()
+    page.feed(html)
+    playlists = {address for href in page.playlists if (address := _mirror_playlist(url, href))}
+    if len(playlists) != 1:
+        return None
+    address = playlists.pop()
+    master = pages.text(address)
+    if not master or not master.lstrip().startswith("#EXTM3U"):
+        return None
+    if re.search(r"(?m)^#EXT-X-(?:SESSION-)?KEY:", master):
+        return None
+    formats = hls_formats(master, address, 0)
+    if not any(fmt.get("height") for fmt in formats):
+        return None
+    video_id = match.group(1)
+    return {"id": video_id, "title": page.metadata.get("og:title") or video_id,
+            "thumbnail": page.metadata.get("og:image", ""), "extractor": "generic", "extractor_key": "Generic",
+            "webpage_url": url, "formats": formats, "http_headers": {"Referer": url}}
+
+
+def _mirror_playlist(page: str, href: str) -> str:
+    try:
+        address = urljoin(page, href)
+        parts = urlsplit(address)
+    except ValueError:
+        return ""
+    host = parts.hostname or ""
+    if (parts.scheme == "https" and parts.username is None and parts.path.lower().endswith(".m3u8")
+            and (host == "cdnsolutions.media" or host.endswith(".cdnsolutions.media"))):
+        return address
+    return ""
 
 
 def _read_reddit_video(url: str, pages: Pages) -> dict[str, Any] | None:

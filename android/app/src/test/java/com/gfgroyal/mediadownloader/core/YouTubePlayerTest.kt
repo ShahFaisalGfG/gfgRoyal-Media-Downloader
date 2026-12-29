@@ -78,6 +78,10 @@ class YouTubePlayerTest {
         val listed = info["formats"].array!!.map { it as JsonObject }
         assertEquals(listOf("136", "398", "140-en", "251"), listed.map { it["format_id"].text() })
         assertEquals(listOf("mp4", "mp4", "m4a", "webm"), listed.map { it["ext"].text() })
+        val slowed = formats.replace("googlevideo.com/2", "googlevideo.com/2?itag=398&n=aBcDeFgH")
+        assertTrue("yt-dlp works out an address YouTube would slow down", !hasAddresses(infoFromPlayer(answer(formats = slowed), "dQw4w9WgXcQ")!!))
+        val harmless = formats.replace("googlevideo.com/2", "googlevideo.com/2?mn=sn-a&fvip=5")
+        assertTrue(hasAddresses(infoFromPlayer(answer(formats = harmless), "dQw4w9WgXcQ")!!))
     }
 
     private companion object {

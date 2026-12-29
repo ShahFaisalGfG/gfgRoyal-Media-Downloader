@@ -164,7 +164,7 @@ class Fake:
             with self.archive.open("a", encoding="utf-8") as handle:
                 handle.write(f"youtube {video_id}\n")
         line = json.dumps({"id": video_id, "title": title, "filepath": str(target), "height": height,
-                           "extractor_key": "Youtube", "playlist_index": data.get("playlist_index"),
+                           "webpage_url": f"https://www.youtube.com/watch?v={video_id}", "extractor_key": "Youtube", "playlist_index": data.get("playlist_index"),
                            "chapters": data.get("chapters")})
         if self.journal is not None:
             self.journal.parent.mkdir(parents=True, exist_ok=True)
@@ -240,7 +240,8 @@ def main() -> int:
         handle.write(json.dumps(args) + "\n")
     loaded = option(args, "--load-info-json")
     if loaded:
-        url = json.loads(Path(loaded[0]).read_text(encoding="utf-8"))["webpage_url"]
+        text = sys.stdin.buffer.read() if loaded[0] == "-" else Path(loaded[0]).read_bytes()
+        url = json.loads(text)["webpage_url"]
     elif "--" not in args:
         err("yt-dlp: error: You must provide at least one URL.")
         return 2
@@ -294,6 +295,13 @@ def main() -> int:
             for _ in range(600):
                 out("[download] Got error: Connection to rr2.fake.test timed out. Retrying (1/10)...")
                 time.sleep(0.1)
+            return 1
+        fake.video("aaaaaaaaaaa", "Clip")
+        return 0
+    if scenario == "not-for-mp4":
+        # A video of a kind only MKV holds, which ffmpeg refuses to put into an MP4.
+        if "mkv" not in option(args, "--remux-video"):
+            print("ERROR: Postprocessing: Conversion failed!", file=sys.stderr, flush=True)
             return 1
         fake.video("aaaaaaaaaaa", "Clip")
         return 0
@@ -406,9 +414,17 @@ def main() -> int:
                 fake.video(video_id, f"Episode {video_id}", {"n_entries": len(UNTITLED), "playlist_index": number})
         return 0
     if scenario == "lanes":
-        # A list of eight that downloads the videos --playlist-items picks, slowly enough that runs
-        # side by side overlap; each run notes when it started and ended, and what it took.
+        # A list of eight that downloads the videos --playlist-items picks. Runs sharing it ("2::3")
+        # wait until all of them have started, so they overlap however slowly the PC starts them; runs
+        # that go one after another end by the time limit, without overlapping. Each run notes when it
+        # started and ended, and what it took.
         started = time.time()
+        lane, shared, lanes = "".join(option(args, "--playlist-items")).partition("::")
+        if shared:
+            (state / f"lane-{lane}-of-{lanes}").touch()
+            give_up = time.monotonic() + 20
+            while len(list(state.glob(f"lane-*-of-{lanes}"))) < int(lanes) and time.monotonic() < give_up:
+                time.sleep(0.05)
         places = requested(args, len(LANES))
         fake.write_list("Lane List", LANES, places=places)
         out(f"[download] Downloading item 1 of {len(places)}")
@@ -416,8 +432,9 @@ def main() -> int:
             time.sleep(0.4)
             video_id, title = LANES[place - 1]
             fake.video(video_id, title, {"n_entries": len(LANES), "playlist_index": place})
-        with (state / "lane-runs.jsonl").open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps({"start": started, "end": time.time(), "places": places}) + "\n")
+        # One log per process: runs that end together would overwrite each other's lines in a shared one.
+        (state / f"lane-run-{os.getpid()}.json").write_text(
+            json.dumps({"start": started, "end": time.time(), "places": places}), encoding="utf-8")
         return 0
     if scenario == "clip":
         # Videos read one by one by their own links, as a list that names its videos by link only

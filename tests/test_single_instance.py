@@ -1,24 +1,29 @@
 # test_single_instance.py - one window per user session: delivery, buffering, busy windows, races
 
-import ctypes
 import json
-import msvcrt
 import os
 import subprocess
 import sys
 import threading
 import time
 import uuid
-from ctypes import wintypes
 
 import pytest
-from PySide6.QtCore import QByteArray
+from PySide6.QtCore import QByteArray, QMetaMethod
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
 
+from gfgmd.system import channel
 from gfgmd.utils import launch as launch_pipe
 from gfgmd.utils import single_instance
-from gfgmd.utils.single_instance import LaunchRequest, SingleInstance, hold_app_mutexes
+from gfgmd.utils.single_instance import LaunchRequest, SingleInstance
+
+if sys.platform == "win32":
+    from msvcrt import get_osfhandle as _handle_of
+else:
+    def _handle_of(descriptor: int) -> int:
+        """A pipe's descriptor is its handle on Linux."""
+        return descriptor
 
 _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -207,12 +212,20 @@ class TestLaunchRequest:
 
 
 class TestNames:
-    def test_pipe_and_mutex_names_belong_to_this_user_and_session(self, qapp):
-        sid = launch_pipe.own_sid()
-        instance = SingleInstance()
+    @pytest.mark.skipif(sys.platform != "win32", reason="a named pipe")
+    def test_the_pipe_belongs_to_this_user_and_session(self, qapp):
+        from gfgmd.system import channel_windows
+
+        sid = launch_pipe.own_account()
         assert sid.startswith("S-1-")
-        assert instance._pipe_name == f"gfgRoyal-Media-Downloader-{sid}-{launch_pipe.session_id()}"
-        assert instance._mutex_name == f"Local\\gfgRoyal-Media-Downloader-instance-{sid}"
+        assert SingleInstance()._address == f"gfgRoyal-Media-Downloader-{sid}-{channel_windows._session_id()}"
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="a socket file")
+    def test_the_socket_is_in_a_folder_closed_to_others(self, qapp):
+        address = SingleInstance()._address
+        about = os.stat(os.path.dirname(address))
+        assert (about.st_mode & 0o777, about.st_uid) == (0o700, os.geteuid())
+        assert os.path.basename(address) == "gfgRoyal-Media-Downloader.socket"
 
 
 class TestDelivery:
@@ -253,7 +266,7 @@ class TestDelivery:
         had stopped waiting opened its own window, and taking its request too would open the files twice."""
         window, files, _, _ = _window(make_instance)
         reading, writing = os.pipe()
-        sock = _FakeSocket(LaunchRequest("links", ("https://example.com/v",)), msvcrt.get_osfhandle(reading))
+        sock = _FakeSocket(LaunchRequest("links", ("https://example.com/v",)), _handle_of(reading))
         if not connected:
             os.close(writing)
         window._inboxes[sock] = bytearray()
@@ -264,12 +277,12 @@ class TestDelivery:
         if connected:
             os.close(writing)
 
-    def test_pipe_connected_sees_the_other_end_close(self):
+    def test_a_sender_that_hangs_up_is_seen(self):
         reading, writing = os.pipe()
-        handle = msvcrt.get_osfhandle(reading)
-        assert launch_pipe.pipe_connected(handle) is True
+        handle = _handle_of(reading)
+        assert channel.peer_waits(handle) is True
         os.close(writing)
-        assert launch_pipe.pipe_connected(handle) is False
+        assert channel.peer_waits(handle) is False
         os.close(reading)
 
     def test_simultaneous_launches_make_one_window(self, qapp, launch):
@@ -289,7 +302,7 @@ class TestFallbacks:
 
     def test_unanswered_launch_opens_its_own_window(self, make_instance, run_script, monkeypatch):
         sender = make_instance()
-        silent = run_script(_SILENT_WINDOW, sender._pipe_name)
+        silent = run_script(_SILENT_WINDOW, sender._address)
         assert silent.stdout is not None and silent.stdout.readline().strip() == "listening"
         monkeypatch.setattr(single_instance, "_ANSWER_MS", 300)
         assert sender.try_forward(LaunchRequest("encrypt", ("C:\\a.txt",))) is False
@@ -298,8 +311,8 @@ class TestFallbacks:
     def test_pipe_served_by_another_account_gets_nothing(self, qapp, make_instance, monkeypatch):
         sender = make_instance()
         squatter = QLocalServer()
-        assert squatter.listen(sender._pipe_name)
-        monkeypatch.setattr(single_instance, "pipe_server_sid", lambda handle: "S-1-5-21-1-2-3-1001")
+        assert squatter.listen(sender._address)
+        monkeypatch.setattr(single_instance.channel, "peer_account", lambda handle: "S-1-5-21-1-2-3-1001")
         try:
             assert sender.try_forward(LaunchRequest("encrypt", ("C:\\secret.txt",))) is False
             assert _pump_until(qapp, squatter.hasPendingConnections, timeout_s=5)
@@ -312,13 +325,16 @@ class TestFallbacks:
         window = make_instance()
         assert window.try_forward(LaunchRequest()) is False and window._server is not None
         sender = QLocalSocket()
-        sender.connectToServer(window._pipe_name)
+        sender.connectToServer(window._address)
         assert sender.waitForConnected(2000)
         window._server.waitForNewConnection(2000)
         (accepted,) = window._server.findChildren(QLocalSocket)
         assert accepted.state() == QLocalSocket.LocalSocketState.ConnectedState
         window.close()
         assert accepted.state() == QLocalSocket.LocalSocketState.UnconnectedState
+        # Handlers left on it can crash the process when the window is freed.
+        for signal in (accepted.readyRead, accepted.disconnected):
+            assert not accepted.isSignalConnected(QMetaMethod.fromSignal(signal))
         sender.abort()
 
     def test_close_frees_the_name_for_a_new_window(self, make_instance):
@@ -330,21 +346,21 @@ class TestFallbacks:
         assert second._server is not None and second._server.isListening()
 
 
-class TestMutexes:
-    def test_named_mutex_makes_a_second_holder_wait(self):
-        name = f"Local\\gfgmdTest-{uuid.uuid4().hex}"
+class TestMarks:
+    def test_a_held_name_makes_a_second_holder_wait(self):
+        name = f"gfgmdTest-{uuid.uuid4().hex}"
         order: list[str] = []
         entered, release = threading.Event(), threading.Event()
 
         def first():
-            with single_instance._named_mutex(name):
+            with channel.alone(name, 30_000):
                 order.append("first in")
                 entered.set()
                 release.wait(10)
                 order.append("first out")
 
         def second():
-            with single_instance._named_mutex(name):
+            with channel.alone(name, 30_000):
                 order.append("second in")
 
         holder = threading.Thread(target=first)
@@ -358,41 +374,6 @@ class TestMutexes:
         holder.join(10)
         waiter.join(10)
         assert order == ["first in", "first out", "second in"]
-
-    def test_app_mutexes_exist_for_the_installers(self, monkeypatch):
-        names = (f"gfgmdTestMutex-{uuid.uuid4().hex}", f"Global\\gfgmdTestMutex-{uuid.uuid4().hex}")
-        held: list[int] = []
-        monkeypatch.setattr(single_instance, "APP_MUTEXES", names)
-        monkeypatch.setattr(single_instance, "_app_mutexes", held)
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel32.OpenMutexW.restype = wintypes.HANDLE
-        kernel32.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
-        hold_app_mutexes()
-        try:
-            assert held  # the Global one may be refused in some sessions; the local one never is
-            handle = kernel32.OpenMutexW(0x00100000, False, names[0])  # SYNCHRONIZE
-            assert handle
-            kernel32.CloseHandle(handle)
-        finally:
-            for handle in held:
-                kernel32.CloseHandle(handle)
-
-    def test_a_second_window_opens_the_existing_mutexes(self, monkeypatch):
-        """A second window (or session) gets a handle too, and nothing is logged as refused."""
-        names = (f"gfgmdTestMutex-{uuid.uuid4().hex}",)
-        held: list[int] = []
-        logged: list[str] = []
-        monkeypatch.setattr(single_instance, "APP_MUTEXES", names)
-        monkeypatch.setattr(single_instance, "_app_mutexes", held)
-        monkeypatch.setattr(single_instance, "write_log", lambda message, *args, **kwargs: logged.append(message))
-        try:
-            hold_app_mutexes()
-            hold_app_mutexes()
-            assert len(held) == 2 and all(held)
-            assert logged == []
-        finally:
-            for handle in held:
-                ctypes.WinDLL("kernel32").CloseHandle(wintypes.HANDLE(handle))
 
 
 class TestStdlibSender:

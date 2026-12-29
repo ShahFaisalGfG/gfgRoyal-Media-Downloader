@@ -10,7 +10,7 @@
     System installs for all users into Program Files (needs admin rights); User installs for
     the current user into %LOCALAPPDATA%\Programs (no admin rights).
 .NOTES
-    Requirements: PowerShell 7.2+, the venv from requirements.txt, and Inno Setup 6
+    Requirements: PowerShell 7.2+, the venv from requirements.txt, Node.js 22, and Inno Setup 6
 #>
 
 param(
@@ -29,6 +29,7 @@ Enable-Venv
 Assert-BuildTools -Installer
 $Meta = Get-AppMeta
 
+New-Extension
 $null = New-AppBundle -Name $Meta.FileName -Mode onedir -DistPath "dist"
 New-ConsoleExes -BundleDir (Join-Path "dist" $Meta.FileName)
 

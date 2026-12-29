@@ -1,9 +1,10 @@
 """Cut Microsoft's Fluent System Icons down to the icons the gfgRoyal apps draw outlined, and filled
-while chosen (a page tab, a Preferences section, a chosen segment, a toggle that is on), and write the
-two small fonts and their MIT license into gfgmd/assets/fonts.
+while chosen (a page tab, a Preferences section, a chosen segment, a toggle that is on), with every
+other icon of the apps that run on Linux, which has no Segoe icon font, and write the two small fonts
+and their MIT license into gfgmd/assets/fonts.
 
-Media Downloader, gfgLock, gfgShield, and CC-Gen-Ultimate ship the same two files, so ICONS lists the
-selectable icons of all four; copy the written files into the other apps unchanged. Each app's
+Media Downloader, gfgLock, gfgShield, and CC-Gen-Ultimate ship the same two files, so the lists
+here cover all four; copy the written files into the other apps unchanged. Each app's
 Theme.qml maps its icon names to the glyphs this script prints (Theme.fluentIcons).
 
 Needs fontTools (pip install fonttools), which the app itself doesn't use. The sources come from a
@@ -75,7 +76,87 @@ ICONS = {
     "speaker": "speaker_2",
     "workflow": "text_bullet_list_ltr",
     "captions": "closed_caption",
+}
+# The rest of the icons in Media Downloader and gfgLock, drawn from these fonts on Linux only.
+LINUX_ICONS = {
+    "add": "add",
+    "remove": "subtract",
+    "delete": "delete",
+    "clear": "dismiss_circle",
+    "cancel": "dismiss",
+    "close": "dismiss",
+    "minimize": "subtract",
+    "maximize": "maximize",
+    "restore": "square_multiple",
     "info": "info",
+    "completed": "checkmark_circle",
+    "check": "checkmark",
+    "error": "error_circle",
+    "warning": "warning",
+    "refresh": "arrow_clockwise",
+    "back": "arrow_left",
+    "onward": "arrow_right",
+    "chevronDown": "chevron_down",
+    "chevronUp": "chevron_up",
+    "chevronRight": "chevron_right",
+    "openExternal": "open",
+    "home": "home",
+    "menu": "navigation",
+    "play": "play",
+    "pause": "pause",
+    "stop": "stop",
+    "folder": "folder",
+    "file": "document",
+    "grid": "grid",
+    "folderOpen": "folder_open",
+    "link": "link",
+    "paste": "clipboard_paste",
+    "copy": "copy",
+    "history": "history",
+    "account": "person",
+    "save": "save",
+    "print": "print",
+    "newFolder": "folder_add",
+    "search": "search",
+    "filter": "filter",
+    "calendar": "calendar_ltr",
+    "clock": "clock",
+    "live": "live",
+    "subtitles": "subtitles",
+    "power": "power",
+    "moon": "weather_moon",
+    "up": "arrow_up",
+    "downArrow": "arrow_down",
+    "skip": "next",
+    "fullscreen": "full_screen_maximize",
+    "exitFullscreen": "full_screen_minimize",
+    "volume": "speaker_2",
+    "mute": "speaker_mute",
+    "previous": "previous",
+    "next": "next",
+    "rewind": "rewind",
+    "forward": "fast_forward",
+    "lyrics": "text_quote",
+    "pin": "pin",
+    "heart": "heart",
+    "unpin": "pin_off",
+    "rotate": "arrow_rotate_clockwise",
+    "zoomIn": "zoom_in",
+    "zoomOut": "zoom_out",
+    "fitPage": "page_fit",
+    "slideshow": "slide_multiple_arrow_right",
+    "openFile": "document_arrow_right",
+    "fileImage": "image",
+    "fileVideo": "video",
+    "fileAudio": "music_note_2",
+    "fileApp": "app_generic",
+    "filePdf": "document_pdf",
+    "fileDocument": "document_text",
+    "fileArchive": "folder_zip",
+    "drive": "hard_drive",
+    "rename": "rename",
+    "import": "arrow_import",
+    "heartFilled": "heart",
 }
 
 
@@ -99,7 +180,7 @@ def glyphs(folder: str) -> dict[str, tuple[int, int]]:
         with open(os.path.join(folder, f"FluentSystemIcons-{style}.json"), encoding="utf-8") as handle:
             maps[style] = json.load(handle)
     found = {}
-    for name, fluent in ICONS.items():
+    for name, fluent in (ICONS | LINUX_ICONS).items():
         points = tuple(maps[style][f"ic_fluent_{fluent}_{SIZE}_{style.lower()}"] for style in STYLES)
         # QML strings spell a glyph as one \uXXXX escape, so it has to sit in the Basic Multilingual Plane.
         if max(points) > 0xFFFF:

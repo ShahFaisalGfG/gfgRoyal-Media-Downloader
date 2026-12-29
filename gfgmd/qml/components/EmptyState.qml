@@ -6,13 +6,21 @@ ColumnLayout {
     id: empty
 
     property string iconName: "download"
+    // Drawn in place of the font icon.
+    property Component iconComponent: null
     property string title: ""
     property string text: ""
 
     spacing: Theme.spaceSm
 
+    Loader {
+        Layout.alignment: Qt.AlignHCenter
+        visible: empty.iconComponent !== null
+        sourceComponent: empty.iconComponent
+    }
     Icon {
         Layout.alignment: Qt.AlignHCenter
+        visible: empty.iconComponent === null
         name: empty.iconName
         size: Theme.iconXl
         color: Theme.textMuted

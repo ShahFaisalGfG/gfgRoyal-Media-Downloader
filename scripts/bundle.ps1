@@ -16,6 +16,40 @@ stay in the "gfgRoyal Media Downloader data" folder next to gfgRoyal-Media-Downl
 Delete this file to keep them in %APPDATA% and %LOCALAPPDATA% instead.
 "@
 
+# Linux's side of the modules that have one per system. PyInstaller follows an import whichever
+# system it is under, and these would bring Qt WebEngine and Qt's Linux parts along
+# (tests/test_build_lists.py keeps the list complete).
+$OtherSystem = @(
+    "gfgmd.core.block_engine", "gfgmd.core.filter_lists", "gfgmd.core.keyring_linux",
+    "gfgmd.services.autostart_linux", "gfgmd.services.browsers_linux", "gfgmd.services.gfglock_linux",
+    "gfgmd.services.page_blocker", "gfgmd.services.page_place_linux", "gfgmd.services.update_linux",
+    "gfgmd.services.webengine", "gfgmd.system.channel_linux", "gfgmd.system.desktop_linux", "gfgmd.system.linux"
+)
+
+function Get-OtherSystemArgs {
+    <#
+    .SYNOPSIS
+        Returns the PyInstaller arguments that leave the Linux modules out.
+    #>
+    return $OtherSystem | ForEach-Object { "--exclude-module", $_ }
+}
+
+function New-Extension {
+    <#
+    .SYNOPSIS
+        Builds the companion extension into companion\.output\chrome-mv3, which the app hands to the browser.
+    #>
+    Write-Step "Building the browser extension"
+    $folder = Join-Path (Split-Path -Parent $PSScriptRoot) "companion"
+    if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { Fail "npm not found in PATH (Node.js 22 or later)" }
+    if (-not (Test-Path "$folder\node_modules")) {
+        npm --prefix $folder ci | Out-Host
+        if ($LASTEXITCODE -ne 0) { Fail "npm ci failed (exit $LASTEXITCODE)." }
+    }
+    npm --prefix $folder run build | Out-Host
+    if ($LASTEXITCODE -ne 0) { Fail "The extension's build failed (exit $LASTEXITCODE)." }
+}
+
 function New-VersionFile {
     <#
     .SYNOPSIS
@@ -44,7 +78,8 @@ function Get-PyInstallerArgs {
     param(
         [Parameter(Mandatory)] [string]$Name,
         [Parameter(Mandatory)] [ValidateSet("onedir", "onefile")] [string]$Mode,
-        [Parameter(Mandatory)] [string]$DistPath
+        [Parameter(Mandatory)] [string]$DistPath,
+        [string]$HostExe = ""
     )
     $root = Split-Path -Parent $PSScriptRoot
     $pyArgs = @(
@@ -67,12 +102,15 @@ function Get-PyInstallerArgs {
         "--runtime-hook", "$root\hooks\pyi_rth_qt_dll_dirs.py",
         "--add-data",  "$root\gfgmd\qml;gfgmd\qml",
         "--add-data",  "$root\gfgmd\assets;gfgmd\assets",
+        "--add-data",  "$root\companion\.output\chrome-mv3;extension",
         "--distpath",  $DistPath,
         "--workpath",  "$root\build\pyinstaller",
         "--specpath",  "$root\build\pyinstaller",
         "--noconfirm",
         "--clean"
     )
+    $pyArgs += Get-OtherSystemArgs
+    if ($HostExe) { $pyArgs += "--add-binary", "$((Resolve-Path $HostExe).Path);." }
     if ($Mode -eq "onefile") {
         # A one-file exe carries the licence texts inside; the installers and the portable .7z
         # ship them as files next to the app instead.
@@ -117,11 +155,14 @@ function New-AppBundle {
     .DESCRIPTION
         onedir builds <DistPath>\<Name>\<Name>.exe (used by the installers and the portable .7z);
         onefile builds <DistPath>\<Name>.exe. Earlier output of the same build is removed first.
+        Both carry the companion extension, which New-Extension builds; -HostExe puts its
+        native-messaging host inside a onefile exe, which has no folder to keep it beside itself.
     #>
     param(
         [Parameter(Mandatory)] [string]$Name,
         [Parameter(Mandatory)] [ValidateSet("onedir", "onefile")] [string]$Mode,
         [Parameter(Mandatory)] [string]$DistPath,
+        [string]$HostExe = "",
         # Local staging builds only: the test update server (http://127.0.0.1:<port>) and the
         # public key (PEM file) its manifests are signed with. Release builds never pass these.
         [string]$UpdateFeed = "",
@@ -154,7 +195,7 @@ PUBLIC_KEYS = ("""$key
 
     Write-Step "Running PyInstaller for $Name ($Mode, this may take several minutes)"
     $pyinstaller = (Get-Command pyinstaller -ErrorAction Stop).Source
-    $pyArgs = Get-PyInstallerArgs -Name $Name -Mode $Mode -DistPath $DistPath
+    $pyArgs = Get-PyInstallerArgs -Name $Name -Mode $Mode -DistPath $DistPath -HostExe $HostExe
     try {
         & $pyinstaller @pyArgs | Out-Host
         $exitCode = $LASTEXITCODE
@@ -209,6 +250,7 @@ function New-ConsoleExe {
         "--specpath",  "$root\build\pyinstaller",
         "--noconfirm", "--clean"
     )
+    $pyArgs += Get-OtherSystemArgs
     if ($Skill) {
         $skillDir = "$root\skills\$Name"
         if (-not (Test-Path "$skillDir\SKILL.md")) { Fail "The $Name skill is missing: $skillDir\SKILL.md" }
@@ -221,6 +263,16 @@ function New-ConsoleExe {
     if (-not (Test-Path $exe)) { Fail "Console exe not found: $exe" }
     Write-Host "   Built $exe ($(Get-SizeMb $exe) MB)" -ForegroundColor DarkGray
     return $exe
+}
+
+function New-HostExe {
+    <#
+    .SYNOPSIS
+        Builds the native-messaging host the browser starts for the companion extension; returns its path.
+    #>
+    param([Parameter(Mandatory)] [string]$BundleDir)
+    New-ConsoleExe -BundleDir $BundleDir -Name "gfgRoyal-Media-Downloader-host" -Entry "gfgmd\host_entry.py" `
+        -Description "$((Get-AppMeta).AppName) browser extension connector"
 }
 
 function New-ConsoleExes {
@@ -236,8 +288,7 @@ function New-ConsoleExes {
     $skill = & $cli skill show --json | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0 -or -not $skill.files.'SKILL.md') { Fail "gfgmd.exe doesn't carry its agent skill" }
     Write-Host "   $version, with its agent skill" -ForegroundColor DarkGray
-    New-ConsoleExe -BundleDir $BundleDir -Name "gfgRoyal-Media-Downloader-host" -Entry "gfgmd\host_entry.py" `
-        -Description "$app browser extension connector" | Out-Null
+    New-HostExe -BundleDir $BundleDir | Out-Null
 }
 
 function New-PortableArchive {

@@ -45,7 +45,7 @@ from gfgmd.core.spotify import SpotifyExecutor
 from gfgmd.core.sources import Source, as_link, canonical_url, single_video, source_from_url, video_link
 from gfgmd.core.tools import ToolSet, ToolsMissing, resolve_tools
 from gfgmd.utils import agent_skills
-from gfgmd.utils.format import (format_bytes, format_duration, format_time_left, format_views, format_wait,
+from gfgmd.utils.format import (format_bytes, format_duration, format_received, format_time_left, format_views, format_wait,
                                 media_noun)
 from gfgmd.utils.paths import cache_dir, default_audio_root, default_download_root, default_photo_root, tools_dir
 
@@ -375,7 +375,7 @@ class _Console:
         self.emit("progress", id=snap.item_id, title=snap.title, index=snap.item_index, count=snap.item_count,
                   stage=snap.stage, fraction=round(snap.item_fraction, 4), overall=round(snap.overall, 4),
                   downloaded=snap.downloaded, total=0 if snap.size_guessed else snap.total,
-                  speed=int(snap.speed), eta=snap.eta)
+                  approximate=snap.size_approx, speed=int(snap.speed), eta=snap.eta)
 
     def problem(self, message: str, item_id: str = "", title: str = "", category: str = "",
                 detail: str = "") -> None:
@@ -502,7 +502,7 @@ def _progress_line(snap: Snapshot, kind: str) -> str:
     if snap.total and not snap.size_guessed:
         parts.append(f"{snap.item_fraction * 100:.0f}% of {'~' if snap.size_approx else ''}{format_bytes(snap.total)}")
     elif snap.downloaded:
-        parts.append(format_bytes(snap.downloaded))
+        parts.append(format_received(snap.downloaded, 0))
     if snap.speed:
         parts.append(f"{format_bytes(int(snap.speed))}/s")
     if snap.eta >= 0:

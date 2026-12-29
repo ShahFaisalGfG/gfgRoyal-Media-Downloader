@@ -1,0 +1,10 @@
+# Lets the Browser close its pages into a sandbox of their own: Ubuntu 23.10 and later allow the user namespaces
+# that takes only to programs with a profile. Nothing else is limited.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile gfgmd /opt/gfgRoyal-Media-Downloader/{gfgRoyal-Media-Downloader,_internal/PySide6/Qt/libexec/QtWebEngineProcess} flags=(unconfined) {
+  userns,
+
+  include if exists <local/gfgmd>
+}

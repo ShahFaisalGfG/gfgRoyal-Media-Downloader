@@ -6,7 +6,7 @@ This page lists every setting in Preferences, the key it is saved under in `sett
 
 ## Where Settings Are Kept
 
-The installed app keeps `settings.json` and its logs in `%APPDATA%\gfgRoyal Media Downloader`, and everything large or tied to this PC (the library, the download tools, caches, sign-ins, and updates) in `%LOCALAPPDATA%\gfgRoyal Media Downloader`. The portable app keeps both in a `gfgRoyal Media Downloader data` folder beside its exe, and uses the installed locations when that folder can't be written. Running from source keeps `settings.json` next to the code, in `gfgmd\utils`, and the library and tools in `build\local`, so it never touches an installed copy.
+The installed app keeps `settings.json` and its logs in `%APPDATA%\gfgRoyal Media Downloader`, and everything large or tied to this PC (the library, the download tools, caches, sign-ins, and updates) in `%LOCALAPPDATA%\gfgRoyal Media Downloader`. The portable app keeps both in a `gfgRoyal Media Downloader data` folder beside its exe, and uses the installed locations when that folder can't be written. Running from source keeps `settings.json` next to the code, in `gfgmd\utils`, and the library and tools in `build\local`, so it never touches an installed copy. On Linux the folders are `~/.config/gfgRoyal-Media-Downloader` and `~/.local/share/gfgRoyal-Media-Downloader`.
 
 A setting missing from `settings.json`, or one with a value the app doesn't accept, takes its default, and when the file can't be read at all, the app uses the defaults and says so. **Reset to defaults** at the bottom of Preferences puts folders, quality, speed limits, the proxy, and the start time back to their defaults; your downloads, library, subscriptions, and sign-ins stay.
 
@@ -38,6 +38,7 @@ A setting missing from `settings.json`, or one with a value the app doesn't acce
 | Action, when downloads finish | `schedule.when_done` | `nothing` | Do nothing, quit the app (`quit`), sleep (`sleep`), hibernate (`hibernate`), or shut down (`shutdown`); the starting choice each time the app opens, which **When done** in the bottom bar changes for now |
 | Clear the list when the app closes | `downloads.clear_finished_on_exit` | On | Finished downloads leave the list when you quit; their files stay in the Library, and failed and unfinished downloads stay |
 | Keep the PC awake while downloading | `downloads.keep_awake` | On | Windows doesn't sleep or hibernate on its own while downloads run or wait to try again |
+| Remove originals (Vaults) | `vaults.remove_originals` | On | Files added to a vault in the Vaults tab move there: the originals go to the Recycle Bin once the vault has them |
 | Sponsor parts (SponsorBlock, YouTube) | `formats.sponsorblock` | `off` | Off, mark sponsor parts as chapters (`mark`), or cut them out (`remove`), for video and audio alike |
 | SponsorBlock categories | `formats.sponsorblock_categories` | `sponsor`, `selfpromo`, `interaction` | Which parts count: Sponsor, Self promotion, Interaction reminder, Intro (`intro`), Outro (`outro`), Preview or recap (`preview`), Filler (`filler`), and Non-music section (`music_offtopic`) |
 
@@ -83,7 +84,7 @@ These are the Smart Mode defaults for audio, and Download options start from the
 |---|---|---|---|
 | Downloads at once | `downloads.concurrent` | `0` (Automatic) | How many downloads run at the same time, 1 to 8; Automatic runs three, with at most two or three per site |
 | Parts at once | `downloads.fragments` | `0` (Automatic) | How many pieces of one video download at the same time: 1, 2, 4, 6, 8, 12, or 16; Automatic is 8, and **Test** under Best settings for this PC finds the fastest |
-| Attempts | `downloads.max_attempts` | `0` | Attempts after a temporary problem, waiting longer each time, up to five minutes; `0` keeps trying until the download finishes or you stop it |
+| Attempts | `downloads.max_attempts` | `0` | Attempts after a temporary problem, waiting longer each time, up to five minutes; `0` keeps trying until the download finishes or you stop it, except when the site answers with the same error ten times in a row |
 | Keep the PC responsive | `downloads.keep_responsive` | On | The download tools leave one processor thread free, and only one download at a time joins, converts, or writes into its files; applies to downloads that start after the change |
 
 ## Network
@@ -94,7 +95,11 @@ These are the Smart Mode defaults for audio, and Download options start from the
 | Limits by time of day | `network.limit_windows` | None | Each limit is saved as `{"start": "09:00", "end": "18:00", "limit_kib": 500}` |
 | Start downloads at | `schedule.queue_start` | Empty | New downloads wait until this time (24-hour, such as `02:00`); empty starts them right away |
 | Proxy | `network.proxy` | Empty | Only if your network needs one, such as `http://proxy:8080`; downloads, lyrics, thumbnails, and the download tools go through it (a SOCKS proxy: downloads only) |
+| DNS | `network.dns`, `network.dns_custom` | `auto` | Looks up site names for the Browser and downloads, encrypted: `cloudflare`, `google`, `quad9`, `adguard`, `mullvad`, or the `https://` address of a `custom` server; `auto` leaves it to Windows. With a proxy, the proxy does it |
 | Connect over IPv4 only | `network.force_ipv4` | Off | Try this if downloads are slow or fail to connect |
+| Search engine | `browser.search`, `browser.search_custom` | `duckduckgo` | For words typed in the Browser's address bar: `google`, `bing`, `duckduckgo`, `brave`, `startpage`, `ecosia`, or a `custom` address with `%s` for the words |
+| Block ads and trackers | `browser.block_ads` | On | With uBlock Origin Lite and Ghostery (their lists on Linux), on every page of the Browser |
+| Allowed sites | `browser.allowed_sites` | None | Where ads are allowed; the shield in the Browser adds one |
 
 ## Subscriptions
 
@@ -129,9 +134,11 @@ These values have no control in Preferences; the app saves them as you use it.
 | Key | Default | What it holds |
 |---|---|---|
 | `downloads.retry_delay` | `10` | Seconds before the first retry after a temporary problem; the wait doubles up to five minutes |
-| `downloads.vault`, `downloads.vault_name`, `downloads.vault_pin` | Empty | The gfgLock vault new downloads are sealed into (its id), its name, and its key's fingerprint, pinned when **Use for downloads** chose it; empty keeps downloads in the folders above |
+| `downloads.vault`, `downloads.vault_name`, `downloads.vault_pin` | Empty | The gfgLock vault new downloads are sealed into (its id), its name, and its key's fingerprint, pinned when **Save new downloads here** was turned on for it; empty keeps downloads in the folders above |
 | `player.volume`, `player.muted`, `player.speed` | `0.8`, `false`, `1.0` | The players' volume, mute, and speed |
 | `player.repeat`, `player.shuffle` | `off`, `false` | The music player's repeat (`off`, `all`, or `one`) and shuffle |
 | `player.video_width`, `player.video_height` | `960`, `540` | The video player window's size |
+| `vaults.list_grid`, `vaults.files_grid` | `false` | Whether the vaults, and an open vault's files, show as a grid |
+| `vaults.sort`, `vaults.show_hidden` | `name`, `false` | The order of an open vault's files (`name`, `date`, or `size`), and whether hidden ones show |
 | `tray.told_running` | `false` | Whether the app has said, on the first close to the tray, that it is still running there |
 | `install.connections` | Empty | The installer's connection choices as they were last applied, such as `OnlineLyrics=0;ToolUpdates=1;UpdateChecks=1` |

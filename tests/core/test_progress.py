@@ -1,8 +1,9 @@
 """Output parsing and the progress snapshot."""
 
 import json
-
 import time
+
+import pytest
 
 from gfgmd.core.progress import (PHASE_DOWNLOAD, PHASE_POST, PHASE_WAIT, ProgressTracker, listed_entries,
                                  parse_line, read_convert_progress, stage_of)
@@ -100,7 +101,7 @@ def test_a_stream_without_a_listed_size_shows_no_total() -> None:
 
 def test_the_total_shown_beside_the_quality_holds_through_the_download() -> None:
     """A size the list worked out from the bitrate stays the total (marked approximate) whatever yt-dlp
-    estimates as pieces arrive, which move the bar; only the server's exact size replaces it."""
+    estimates as pieces arrive; only the server's exact size replaces it."""
     tracker = ProgressTracker()
     tracker.feed("out", '@@gfgr:item {"id":"aaaaaaaaaaa","title":"Film"}')
     tracker.feed("out", '@@gfgr:parts [{"format_id":"401","filesize_approx":1000000},{"format_id":"251","filesize":200000}]')
@@ -114,12 +115,88 @@ def test_the_total_shown_beside_the_quality_holds_through_the_download() -> None
 
     assert [piece(done, estimate) for done, estimate in ((100000, 1050000), (200000, 2900000), (300000, 400000))] \
         == [1200000] * 3
-    assert tracker.snapshot().size_approx and round(tracker.snapshot().item_fraction, 4) == 0.0625  # 3 of 40 pieces
+    assert tracker.snapshot().size_approx and round(tracker.snapshot().item_fraction, 4) == 0.25  # as the row says: 0.3 of 1.2 MB
     tracker.feed("out", '@@gfgr:dl {"p":{"status":"downloading","downloaded_bytes":500000,"total_bytes":1100000},'
                         '"i":{"format_id":"401"}}')
     snap = tracker.snapshot()
     assert snap.total == 1300000 and not snap.size_approx  # an exact size replaces any guess
     assert piece(600000, 2000000) == 1300000  # and no estimate replaces it
+
+
+def stream(done: int, index: int, count: int, fmt: str = "hls-1080p", status: str = "downloading") -> str:
+    """A progress line for a stream that comes in pieces; once finished, yt-dlp says its size on disk."""
+    sizes = {"total_bytes": done} if status == "finished" else {"total_bytes_estimate": done * 3}
+    return "@@gfgr:dl " + json.dumps({"p": {"status": status, "downloaded_bytes": done, "fragment_index": index,
+                                            "fragment_count": count, **sizes}, "i": {"format_id": fmt}})
+
+
+def shown(tracker: ProgressTracker, line: str) -> tuple[int, int, bool]:
+    """Feed a line, and what the row then shows: the bytes in, the total, and whether it is an estimate."""
+    tracker.feed("out", line)
+    snap = tracker.snapshot()
+    return snap.downloaded, snap.total, snap.size_approx
+
+
+@pytest.mark.parametrize("sizes", ['"filesize_approx":180000000,"tbr":9999', '"filesize":null,"filesize_approx":null,"tbr":2400'])
+def test_a_combined_streams_size_is_on_the_video_itself(sizes: str) -> None:
+    """yt-dlp lists no parts for a stream with picture and sound in one ("parts NA"): its size, or the bitrate
+    and length it is worked out from, comes with the video. It holds until the file's own size is known."""
+    tracker = ProgressTracker()
+    tracker.feed("out", '@@gfgr:item {"id":"v","title":"Film","duration":600,"format_id":"hls-1080p",%s}' % sizes)
+    tracker.feed("out", "@@gfgr:parts NA")
+    totals = [shown(tracker, stream(done * 1_000_000, index, 100)) for done, index in ((2, 0), (47, 25), (130, 72), (158, 87))]
+    assert totals == [(done * 1_000_000, 180_000_000, True) for done in (2, 47, 130, 158)]
+    assert shown(tracker, stream(179_500_000, 100, 100, status="finished")) == (179_500_000, 179_500_000, False)
+    tracker.feed("out", '@@gfgr:file {"id":"v","filepath":"C:/x.mp4"}')
+    assert tracker.snapshot().stage == "Saved" and tracker.snapshot().overall == 1.0
+
+
+def test_a_highest_bitrate_is_corrected_once_the_pieces_show_it() -> None:
+    """A list that gives only a stream's highest bitrate makes the size far too large; the pieces tell."""
+    tracker = ProgressTracker()
+    tracker.feed("out", '@@gfgr:item {"id":"v","title":"Film","duration":600,"format_id":"hls-1080p","tbr":4800}')
+    totals = [shown(tracker, stream(int((index + 4) * 1_800_000), index, 100))[1] for index in (5, 15, 25, 40, 60, 90)]
+    assert totals == [360_000_000] * 2 + [180_000_000] * 4
+
+
+def test_a_total_a_little_off_moves_once_and_not_back() -> None:
+    """A real 908 second video in 227 pieces: its list's average bitrate makes 174 MB, and the file has 188."""
+    tracker = ProgressTracker()
+    tracker.feed("out", '@@gfgr:item {"id":"v","title":"Film","duration":908,"format_id":"hls-1080p","tbr":1535.005}')
+    totals = [shown(tracker, stream(int((index + 4) / 227 * 188_000_000), index, 227))[1] for index in range(0, 220)]
+    assert totals[0] == totals[150] == 174_223_067
+    assert len(set(totals)) == 2 and abs(totals[-1] - 188_000_000) < 1_000_000
+
+
+def test_the_share_done_goes_with_the_sizes_and_never_back() -> None:
+    """Large pieces arrive side by side: few are finished while most bytes are in."""
+    tracker = ProgressTracker()
+    tracker.feed("out", '@@gfgr:item {"id":"v","title":"Film","duration":100,"format_id":"hls-1080p","tbr":800}')
+    shares = []
+    for downloaded, index in ((8_000_000, 1), (9_900_000, 5), (10_100_000, 5), (12_000_000, 6)):
+        tracker.feed("out", stream(downloaded, index, 8))
+        shares.append(tracker.snapshot().item_fraction)
+    assert shares[0] == 0.8 and shares == sorted(shares) and shares[-1] <= 0.999
+
+
+def test_separate_streams_count_a_finished_one_as_it_is() -> None:
+    """The picture's estimate gives way to its size on disk, and the bar doesn't go back for it."""
+    tracker = ProgressTracker()
+    tracker.feed("out", '@@gfgr:item {"id":"v","title":"Film","duration":600,"format_id":"dash-v+dash-a","tbr":2600}')
+    tracker.feed("out", '@@gfgr:parts [{"format_id":"dash-v","tbr":2400},{"format_id":"dash-a","tbr":160}]')
+    assert shown(tracker, stream(90_000_000, 46, 100, "dash-v")) == (90_000_000, 192_000_000, True)
+    tracker.feed("out", stream(160_000_000, 97, 100, "dash-v"))
+    before = tracker.snapshot().item_fraction
+    assert shown(tracker, stream(165_000_000, 100, 100, "dash-v", "finished")) == (165_000_000, 177_000_000, True)
+    assert before <= tracker.snapshot().item_fraction < 1
+    assert shown(tracker, stream(12_500_000, 100, 100, "dash-a", "finished")) == (177_500_000, 177_500_000, False)
+
+
+def test_a_part_of_a_video_never_shows_the_whole_ones_size() -> None:
+    tracker = ProgressTracker()
+    tracker.feed("out", '@@gfgr:item {"id":"v","title":"Film","duration":60,"format_id":"18","filesize":900000000,'
+                        '"section_start":30,"section_end":90}')
+    assert shown(tracker, stream(5_000_000, 2, 10, "18")) == (5_000_000, 0, True)
 
 
 def test_an_exact_listed_size_holds_against_estimates() -> None:

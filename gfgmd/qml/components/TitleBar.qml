@@ -24,6 +24,13 @@ Rectangle {
     property bool nativeFrame: false
     property bool mica: false
     property alias actions: actionRow.data
+    // What takes the free part while middleShown, such as the Browser's tabs: see AppWindow.
+    property alias middle: middleArea.data
+    property bool middleShown: false
+    property real middleX: 0
+    property real middleClicked: 0
+    // The width that leaves the title; too little for a word of it hides it.
+    readonly property real _titleRoom: titleBar.middleShown ? titleBar.middleX - title.x - content.x - Theme.spaceSm : Infinity
     readonly property bool maximized: titleBar.nativeFrame ? titleBar.window.visibility === Window.Maximized
                                                            : titleBar._maximized
 
@@ -67,6 +74,10 @@ Rectangle {
                 buttons.push(Qt.rect(at.x, at.y, item.width, item.height))
             }
         }
+        if (middleArea.visible) {
+            var middle = middleArea.mapToItem(null, 0, 0)
+            buttons.push(Qt.rect(middle.x, middle.y, titleBar.middleClicked, middleArea.height))
+        }
         var maximize = Qt.rect(0, 0, 0, 0)
         if (maximizeButton.visible) {
             var m = maximizeButton.mapToItem(null, 0, 0)
@@ -76,6 +87,9 @@ Rectangle {
     }
     onWidthChanged: Qt.callLater(titleBar._report)
     onHeightChanged: Qt.callLater(titleBar._report)
+    onMiddleShownChanged: Qt.callLater(titleBar._report)
+    onMiddleXChanged: Qt.callLater(titleBar._report)
+    onMiddleClickedChanged: Qt.callLater(titleBar._report)
     Component.onCompleted: Qt.callLater(titleBar._report)
 
     Connections {
@@ -100,6 +114,7 @@ Rectangle {
     }
 
     RowLayout {
+        id: content
         anchors.fill: parent
         anchors.leftMargin: Theme.spaceMd
         spacing: Theme.spaceSm
@@ -115,8 +130,11 @@ Rectangle {
         }
 
         Text {
+            id: title
             textFormat: Text.PlainText
             Layout.fillWidth: true
+            Layout.maximumWidth: Math.max(0, titleBar._titleRoom)
+            opacity: titleBar._titleRoom < 80 ? 0 : 1
             text: titleBar.title
             color: Theme.text
             font.family: Theme.fontFamily
@@ -126,6 +144,8 @@ Rectangle {
             Accessible.role: Accessible.TitleBar
             Accessible.name: titleBar.title
         }
+
+        Item { Layout.fillWidth: true; visible: titleBar.middleShown }
 
         RowLayout {
             id: actionRow
@@ -162,6 +182,14 @@ Rectangle {
         }
     }
 
+    Item {
+        id: middleArea
+        visible: titleBar.middleShown
+        x: titleBar.middleX
+        width: Math.max(0, content.x + actionRow.x - x)
+        height: parent.height
+    }
+
     Rectangle {
         anchors.left: parent.left
         anchors.right: parent.right
@@ -188,9 +216,6 @@ Rectangle {
         focusPolicy: Qt.NoFocus
         Accessible.role: Accessible.Button
         Accessible.name: button.label
-        ToolTip.visible: button.hovered
-        ToolTip.text: button.label
-        ToolTip.delay: 800
 
         contentItem: MotionIcon {
             name: button.iconName

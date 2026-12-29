@@ -1,27 +1,25 @@
 # gfglock.py - gfgLock, which keeps vaults: finding any copy of it, asking it about vaults, and
 # downloading the right kind when there is none
 #
-# The Vault tab and "Save new downloads in a vault" work through gfgLock's command line, whatever
-# kind of gfgLock the PC has: an all-users or per-user install (found through the registry keys its
-# installers write), one on PATH, or the portable copy this app downloaded for itself. The portable
-# gfgLock is one exe without bin\gfglock.exe, so it is called as "gfgLock.exe cli ...".
+# The Vaults tab and "Save new downloads in a vault" work through gfgLock's command line, whatever
+# kind of gfgLock the PC has: an installed one (gfglock_windows.py, gfglock_linux.py), one on PATH, or
+# the portable copy this app downloaded for itself. The portable gfgLock is one program, so it is called
+# as "gfgLock.exe cli ..." (gfgLock.AppImage on Linux).
 #
-# Downloading gfgLock reuses this app's updater: gfgLock's own signed update.json (checked against
-# gfgLock's signing key) lists the installer files with their SHA-256 checksums. An installed copy
-# of this app gets the matching installer, run silently (an all-users one shows Windows'
-# administrator prompt once); a portable copy gets gfgLock's portable exe, kept in its own data.
+# Downloading gfgLock reuses this app's updater: gfgLock's own signed update list (checked against
+# gfgLock's signing key) names the files with their SHA-256 checksums. An installed copy of this app gets
+# the matching installer, run silently (an all-users one shows Windows' administrator prompt once); a
+# portable copy, and every copy on Linux, gets the portable gfgLock, kept in its own data.
 
 from __future__ import annotations
 
-import ctypes
 import json
 import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
-from ctypes import wintypes
-from dataclasses import dataclass
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -29,13 +27,14 @@ from gfgmd.config.defaults import GfgLockInfo
 from gfgmd.services import update_install
 from gfgmd.services.update_feed import FeedError, UpdateSource, fetch_release, is_newer, pick_package
 from gfgmd.services.update_install import DownloadCancel, InstallError, download_package
+from gfgmd.system import ON_WINDOWS, program_environment
 from gfgmd.utils import paths
 
 if sys.platform == "win32":
-    import winreg
+    from gfgmd.services.gfglock_windows import DRIVER, PORTABLE_NAME, installed, run_installer
+else:
+    from gfgmd.services.gfglock_linux import DRIVER, PORTABLE_NAME, installed, run_installer
 
-_INNO_APP_ID = "{B9A3F7D2-8C4E-4A5B-93C6-123456789ABC}_is1"
-_PORTABLE_NAME = "gfgLock.exe"
 _TIMEOUT_S = 120
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
@@ -50,7 +49,6 @@ class GfgLock:
 
     command: tuple[str, ...]
     version: str
-    window: str  # gfgLock.exe, for "Open gfgLock"
 
     @property
     def new_enough(self) -> bool:
@@ -61,65 +59,39 @@ class GfgLock:
 
 def portable_copy() -> Path:
     """Where this app keeps the portable gfgLock it downloaded."""
-    return paths.local_subdir("gfglock") / _PORTABLE_NAME
+    return paths.local_subdir("gfglock") / PORTABLE_NAME
 
 
-def _candidates() -> list[tuple[tuple[str, ...], str]]:
-    """(command line, window exe) for every gfgLock the PC may have, most likely first."""
-    found: list[tuple[tuple[str, ...], str]] = []
-
-    def installed(folder: str) -> None:
-        cli = os.path.join(folder, "bin", "gfglock.exe")
-        if os.path.isfile(cli):
-            found.append(((cli,), os.path.join(folder, "gfgLock.exe")))
-
-    if sys.platform == "win32":
-        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-            exe = _registry(root, r"SOFTWARE\gfgRoyal\gfgLock", "ExePath")
-            if exe:
-                installed(os.path.dirname(exe))
-            folder = _registry(root, rf"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{_INNO_APP_ID}",
-                               "InstallLocation")
-            if folder:
-                installed(folder)
+def _candidates() -> list[tuple[str, ...]]:
+    """The command line of every gfgLock the PC may have, most likely first."""
+    found = installed()
     on_path = shutil.which("gfglock")
     if on_path:
-        found.append(((on_path,), os.path.join(os.path.dirname(os.path.dirname(on_path)), "gfgLock.exe")))
+        found.append((on_path,))
     portable = portable_copy()
     if portable.is_file():
-        found.append(((str(portable), "cli"), str(portable)))
-    unique: dict[str, tuple[tuple[str, ...], str]] = {}
-    for command, window in found:
-        unique.setdefault(os.path.normcase(command[0]), (command, window))
+        found.append((str(portable), "cli"))
+    unique: dict[str, tuple[str, ...]] = {}
+    for command in found:
+        unique.setdefault(os.path.normcase(command[0]), command)
     return list(unique.values())
-
-
-def _registry(root: Any, key: str, value: str) -> str:
-    for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
-        try:
-            with winreg.OpenKey(root, key, 0, winreg.KEY_READ | view) as handle:
-                data, _ = winreg.QueryValueEx(handle, value)
-            if isinstance(data, str) and data:
-                return data.strip('"')
-        except OSError:
-            continue
-    return ""
 
 
 def find() -> GfgLock | None:
     """The newest gfgLock on this PC that answers its command line, or None."""
     best: GfgLock | None = None
-    for command, window in _candidates():
+    for command in _candidates():
         version = _version(command)
         if version and (best is None or is_newer(version, best.version)):
-            best = GfgLock(command, version, window)
+            best = GfgLock(command, version)
     return best
 
 
 def _version(command: tuple[str, ...]) -> str:
     try:
         result = subprocess.run([*command, "--version"], capture_output=True, text=True, timeout=30,
-                                creationflags=_NO_WINDOW)
+                                creationflags=_NO_WINDOW,
+                                env=program_environment())
     except (OSError, subprocess.TimeoutExpired):
         return ""
     words = (result.stdout or "").split()
@@ -128,15 +100,17 @@ def _version(command: tuple[str, ...]) -> str:
 
 # ── Asking gfgLock ────────────────────────────────────────────────────
 
-def run(lock: GfgLock, *arguments: str, password: str = "", timeout: float = _TIMEOUT_S) -> dict[str, Any]:
+def run(lock: GfgLock, *arguments: str, secrets: Sequence[str] = (), timeout: float = _TIMEOUT_S) -> dict[str, Any]:
     """Run `gfglock vault ...` with --json and return its answer; GfgLockError when it can't run.
 
-    A password goes to gfglock on stdin (--password-stdin), never on its command line.
+    Passwords and recovery keys go to gfglock on stdin (--password-stdin), one a line, never on its command line.
     """
-    command = [*lock.command, "vault", *arguments, "--json"] + (["--password-stdin"] if password else [])
+    # Its options come first, so a name after "--" can start with a hyphen.
+    command = [*lock.command, "vault", arguments[0], "--json", *(["--password-stdin"] if secrets else []), *arguments[1:]]
     try:
-        result = subprocess.run(command, input=(password + "\n") if password else None, capture_output=True, text=True,
-                                encoding="utf-8", errors="replace", timeout=timeout, creationflags=_NO_WINDOW)
+        result = subprocess.run(command, input="".join(f"{s}\n" for s in secrets) if secrets else None, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace", timeout=timeout, creationflags=_NO_WINDOW,
+                                env=program_environment())
     except subprocess.TimeoutExpired as error:
         raise GfgLockError("gfgLock didn't answer in time.") from error
     except OSError as error:
@@ -151,80 +125,103 @@ def run(lock: GfgLock, *arguments: str, password: str = "", timeout: float = _TI
     return answer if isinstance(answer, dict) else {}
 
 
-def vaults(lock: GfgLock) -> list[dict[str, Any]]:
-    """The vaults gfgLock knows: name, vault_id, folder, open, found, and takes_locked_files (False for a
-    sealed vault, which nothing can be added to without its password)."""
+def ask(lock: GfgLock, *arguments: str, secrets: Sequence[str] = (), timeout: float = _TIMEOUT_S) -> dict[str, Any]:
+    """`run` for a command that has to work: GfgLockError, in gfgLock's words, when it didn't."""
+    answer = run(lock, *arguments, secrets=secrets, timeout=timeout)
+    if not answer.get("ok"):
+        raise GfgLockError(str(answer.get("message") or "gfgLock couldn't do that."))
+    return answer
+
+
+@dataclass(frozen=True)
+class Overview:
+    """What `vault list` tells."""
+
+    # Each vault's name, vault_id, folder, open, found, takes_locked_files (False for a sealed vault, which
+    # nothing can be added to without its password), settings, and, while open, files, size, and seconds_left.
+    vaults: list[dict[str, Any]] = field(default_factory=list)
+    notices: list[str] = field(default_factory=list)  # what gfgLock would have said in its window
+    window: bool = False  # gfgLock's window is there, and warns before a vault locks itself
+    can_mount: bool = True  # what vaults open through (DRIVER) is installed
+
+
+def overview(lock: GfgLock) -> Overview:
+    """The vaults gfgLock knows, and what it has to say."""
     answer = run(lock, "list")
-    return [v for v in answer.get("vaults", []) if isinstance(v, dict)]
+    return Overview([v for v in answer.get("vaults", []) if isinstance(v, dict)], [str(n) for n in answer.get("notices", [])],
+                    bool(answer.get("window")), bool(answer.get("can_mount", answer.get("winfsp", True))))  # its name before Linux
+
+
+# The slowest a file is expected to be read, encrypted, and written (an external hard disk).
+_SEAL_BYTES_PER_S = 5_000_000
 
 
 def add(lock: GfgLock, vault: str, files: list[Path], into: str, pin: str) -> tuple[list[str], list[dict[str, Any]]]:
-    """Seal files into a vault (locked or not) and delete the originals; returns (added, failed)."""
+    """Seal files into a vault (locked or not) and delete the originals; returns (added, failed), a file whose
+    original couldn't be deleted in both. GfgLockError when the vault can't be used."""
     arguments = ["add", vault, *[str(f) for f in files], "--into", into, "--move"]
     if pin:
         arguments += ["--pin", pin]
-    answer = run(lock, *arguments)
+    answer = run(lock, *arguments, timeout=_TIMEOUT_S + sum(f.stat().st_size for f in files if f.exists()) / _SEAL_BYTES_PER_S)
     failed = [f for f in answer.get("failed", []) if isinstance(f, dict)]
+    if not answer.get("ok") and not failed:
+        raise GfgLockError(str(answer.get("message") or "gfgLock couldn't use that vault."))
     return [str(a) for a in answer.get("added", [])], failed
 
 
 def check(lock: GfgLock, vault: str, password: str) -> dict[str, Any]:
     """Check a vault's password (only its key is tried); its id, name, and key fingerprint, or GfgLockError."""
-    answer = run(lock, "check", vault, password=password)
-    if not answer.get("ok"):
-        raise GfgLockError(str(answer.get("message") or "That password doesn't open the vault."))
-    return answer
+    return ask(lock, "check", vault, secrets=(password,))
 
 
-# Unlocking may first start gfgLock (minimized) to hold the vault open, then runs Argon2id and mounts it.
+# Unlocking may first start gfgLock (without a window) to hold the vault open, then runs Argon2id and mounts it.
 _UNLOCK_TIMEOUT_S = 180
 
 
 def unlock(lock: GfgLock, vault: str, password: str) -> dict[str, Any]:
-    """Unlock a vault in gfgLock without showing its window; its state (open, mode, drive), or GfgLockError."""
-    answer = run(lock, "unlock", vault, password=password, timeout=_UNLOCK_TIMEOUT_S)
-    if not answer.get("ok"):
-        raise GfgLockError(str(answer.get("message") or "gfgLock couldn't unlock that vault."))
-    return answer
+    """Unlock a vault in gfgLock without showing its window; its state (see `files_of`), or GfgLockError.
+    With the password this app also sees the files of a vault that shows as no drive, until it locks or
+    the app ends; gfgLock keeps them from every other program."""
+    return ask(lock, "unlock", vault, "--share-with", str(os.getpid()), secrets=(password,), timeout=_UNLOCK_TIMEOUT_S)
 
 
-def lock_vault(lock: GfgLock, vault: str) -> dict[str, Any]:
-    """Ask gfgLock to lock a vault; it waits for files open for writing in other programs."""
-    answer = run(lock, "lock", vault)
-    if not answer.get("ok"):
-        raise GfgLockError(str(answer.get("message") or "gfgLock couldn't lock that vault."))
-    return answer
+def share(lock: GfgLock, vault: str, item: str) -> str:
+    """Let other programs open one file of an open vault (`item`: its path there, with /); where it is."""
+    return str(ask(lock, "share", vault, item).get("path") or "")
 
 
-def open_window(lock: GfgLock) -> None:
-    """Show gfgLock (on its own, as from the Start menu)."""
-    if not os.path.isfile(lock.window):
-        raise GfgLockError("gfgLock's window couldn't be found.")
-    _let_gfglock_come_forward()
-    subprocess.Popen([lock.window], close_fds=True, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+def problem_of(state: dict[str, Any]) -> str:
+    """Why a vault can't be used, in gfgLock's words, or ""."""
+    if state.get("found", True):
+        return ""
+    text = str(state.get("problem") or "folder missing")
+    return text[:1].upper() + text[1:]
 
 
-def create_window(lock: GfgLock) -> None:
-    """Open gfgLock's Create a vault dialog for a vault this app can save into while it is locked; the
-    recovery key is saved or printed there."""
-    _let_gfglock_come_forward()
-    answer = run(lock, "create", "--window", "--takes-locked-files")
-    if not answer.get("ok"):
-        raise GfgLockError(str(answer.get("message") or "gfgLock couldn't open its Create a vault dialog."))
+def files_of(state: dict[str, Any]) -> str:
+    """The folder an open vault's files are in: its drive, or gfgLock's private folder for a vault that
+    shows as none. "" when this app can't read them: it hasn't given the password (`needs_password`), or
+    only gfgLock's window can open them (no DRIVER)."""
+    return str(state.get("path") or state.get("drive") or "")
 
 
-def _let_gfglock_come_forward() -> None:
-    """Let gfgLock's window take the front, which Windows allows only when the app in front lets it
-    (gfgLock may already be running, started by something else)."""
-    if sys.platform == "win32":
-        ctypes.windll.user32.AllowSetForegroundWindow(-1)  # ASFW_ANY
+def needs_password(state: dict[str, Any]) -> bool:
+    """True for a vault this app sees the files of only once it gives the password, open or not."""
+    return not state.get("open") or state.get("mode") == "folder" and not files_of(state)
+
+
+def create(lock: GfgLock, name: str, password: str, folder: str = "") -> dict[str, Any]:
+    """Make a vault that takes files while locked, as downloads need; its vault_id, fingerprint, and the
+    recovery_key, which gfgLock tells only now."""
+    place = ["--folder", folder] if folder else []
+    return ask(lock, "create", "--takes-locked-files", *place, "--", name, secrets=(password,))
 
 
 # ── Getting gfgLock ───────────────────────────────────────────────────
 
 def package_kind() -> str:
     """The gfgLock package matching this copy: the same installer kind, or the portable exe."""
-    kind = update_install.detect_install_kind()
+    kind = update_install.detect_install_kind() if ON_WINDOWS else update_install.PORTABLE_EXE
     if kind in (update_install.SYSTEM, update_install.USER):
         return kind
     if kind == update_install.SOURCE:
@@ -255,15 +252,15 @@ def download_and_install(progress: Callable[[int, int], None], cancel: DownloadC
     except InstallError as error:
         raise GfgLockError(f"gfgLock couldn't be downloaded: {error}") from error
     if kind == update_install.PORTABLE_EXE:
-        target = portable_copy()
-        os.replace(files[0], target)
+        try:
+            update_install.make_runnable(files[0])
+            os.replace(files[0], portable_copy())
+        except OSError as error:
+            raise GfgLockError("gfgLock couldn't be replaced. Close it if it is open, then try again.") from error
     else:
-        log = os.path.join(folder, "install.log")
-        code = _run_and_wait(files[0], f'/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG="{log}"')
-        if code == 1223:
-            raise GfgLockError("gfgLock wasn't installed: the Windows administrator prompt was declined.")
-        if code != 0:
-            raise GfgLockError(f"gfgLock's installer stopped with code {code}. Its log is {log}.")
+        problem = run_installer(files[0], os.path.join(folder, "install.log"))
+        if problem:
+            raise GfgLockError(problem)
         for leftover in files:
             Path(leftover).unlink(missing_ok=True)
     lock = find()
@@ -272,40 +269,5 @@ def download_and_install(progress: Callable[[int, int], None], cancel: DownloadC
     return lock
 
 
-class _ShellExecuteInfo(ctypes.Structure):
-    _fields_ = [("cbSize", wintypes.DWORD), ("fMask", ctypes.c_ulong), ("hwnd", wintypes.HWND),
-                ("lpVerb", wintypes.LPCWSTR), ("lpFile", wintypes.LPCWSTR), ("lpParameters", wintypes.LPCWSTR),
-                ("lpDirectory", wintypes.LPCWSTR), ("nShow", ctypes.c_int), ("hInstApp", wintypes.HINSTANCE),
-                ("lpIDList", ctypes.c_void_p), ("lpClass", wintypes.LPCWSTR), ("hkeyClass", wintypes.HKEY),
-                ("dwHotKey", wintypes.DWORD), ("hIconOrMonitor", wintypes.HANDLE), ("hProcess", wintypes.HANDLE)]
-
-
-def _run_and_wait(program: str, parameters: str) -> int:
-    """Start an installer through the shell (which shows Windows' prompt when it needs administrator
-    rights), wait for it, and return its exit code (1223 when the prompt was declined)."""
-    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(_ShellExecuteInfo)]
-    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-    kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    info = _ShellExecuteInfo()
-    info.cbSize = ctypes.sizeof(info)
-    info.fMask = 0x00000040  # SEE_MASK_NOCLOSEPROCESS
-    info.lpVerb = "open"
-    info.lpFile = program
-    info.lpParameters = parameters
-    info.nShow = 0
-    if not shell32.ShellExecuteExW(ctypes.byref(info)):
-        return ctypes.get_last_error()
-    try:
-        kernel32.WaitForSingleObject(info.hProcess, 0xFFFFFFFF)
-        code = wintypes.DWORD()
-        kernel32.GetExitCodeProcess(info.hProcess, ctypes.byref(code))
-        return code.value
-    finally:
-        kernel32.CloseHandle(info.hProcess)
-
-
-__all__ = ["GfgLock", "GfgLockError", "add", "check", "create_window", "download_and_install", "find", "lock_vault",
-           "open_window", "package_kind", "portable_copy", "run", "unlock", "vaults"]
+__all__ = ["DRIVER", "GfgLock", "GfgLockError", "Overview", "add", "ask", "check", "create", "download_and_install", "files_of",
+           "find", "needs_password", "overview", "package_kind", "portable_copy", "problem_of", "run", "share", "unlock"]

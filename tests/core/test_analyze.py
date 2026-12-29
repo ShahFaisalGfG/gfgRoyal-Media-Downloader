@@ -8,6 +8,7 @@ import pytest
 from gfgmd.core import analyze as analyze_module
 from gfgmd.core.analyze import AnalyzeError, analyze, analyze_list, audio_tracks, chosen_size, estimate_size, items_spec, parse_info
 from gfgmd.core.options import DownloadOptions
+from gfgmd.core.progress import listed_entries
 from gfgmd.core.runner import run_to_completion
 from gfgmd.core.tools import ToolSet
 
@@ -24,6 +25,20 @@ def test_parse_playlist() -> None:
     assert (result.kind, result.title, result.uploader, result.selectable) == ("playlist", "List", "Me", True)
     assert [(e.id, e.index, e.thumbnail) for e in result.entries] == [("a", 1, "m"), ("b", 5, "")]
     assert result.entries[1].availability == "private"
+
+
+def test_a_podcasts_episodes_are_listed_though_the_feed_names_no_ids() -> None:
+    """yt-dlp leaves out their IDs; the one each file will get is in its link, or the link stands in for it."""
+    first = "https://pod.example/1.mp3#__youtubedl_smuggle=%7B%22force_videoid%22%3A+%22ep-1%22%7D"
+    info = {"_type": "playlist", "title": "A podcast", "extractor_key": "Generic", "entries": [
+        {"_type": "url_transparent", "url": first, "title": "Pilot"},
+        {"_type": "url_transparent", "url": "https://pod.example/2.mp3", "title": "Second"},
+        {"_type": "url_transparent", "url": "https://pod.example/3.mp3#t=5&__youtubedl_smuggle=nonsense", "title": "Third"}]}
+    ids = ["ep-1", "https://pod.example/2.mp3", "https://pod.example/3.mp3#t=5&__youtubedl_smuggle=nonsense"]
+    result = parse_info(info)
+    assert result.selectable and [(e.id, e.index, e.title) for e in result.entries] == [
+        (ids[0], 1, "Pilot"), (ids[1], 2, "Second"), (ids[2], 3, "Third")]
+    assert [(e["id"], e["index"]) for e in listed_entries(info)] == [(ids[0], 1), (ids[1], 2), (ids[2], 3)]
 
 
 def test_channel_tabs_are_not_selectable() -> None:
@@ -45,6 +60,12 @@ def test_parse_video_heights_subtitles_and_size() -> None:
     assert result.subtitle_langs == ["en"] and result.auto_subtitle_langs == ["de", "ur"]
     assert result.size_estimate == 2000 + 500
     assert estimate_size(info["formats"], DownloadOptions(kind="audio")) == 500
+
+
+def test_a_pages_only_video_has_the_pages_title() -> None:
+    video = {"id": "harbour-1", "title": "Harbour walk (1)", "formats": []}
+    assert parse_info({**video, "extractor": "html5"}).title == "Harbour walk"
+    assert parse_info({**video, "extractor": "generic"}).title == "Harbour walk (1)"
 
 
 @pytest.mark.parametrize(("indices", "spec"), [([1, 2, 3, 5], "1:3,5"), ([7], "7"), ([], ""), ([3, 1, 2, 2, 9, 10], "1:3,9:10")])
@@ -106,6 +127,15 @@ def test_a_list_read_that_fails_is_classified(fake_ytdlp: list[str], tmp_path: P
     assert error.value.failure.category.key == "private"
 
 
+def test_files_without_a_named_codec_are_offered_with_their_sizes() -> None:
+    info = {"id": "a", "title": "A", "formats": [
+        {"format_id": "480p", "height": 480, "ext": "mp4", "filesize": 90}, {"format_id": "1080p", "height": 1080, "ext": "mp4", "filesize": 270},
+        {"format_id": "sb0", "height": 90, "vcodec": "none", "acodec": "none"}]}
+    read = parse_info(info)
+    assert read.heights == [1080, 480]
+    assert [chosen_size(info["formats"], height) for height in read.heights] == [270, 90]
+
+
 def test_the_size_beside_a_quality_is_the_one_downloaded() -> None:
     """Plain files come before pieces and the preferred codec before larger files, with the sound that
     goes with them; a file that holds both counts alone."""
@@ -120,3 +150,5 @@ def test_the_size_beside_a_quality_is_the_one_downloaded() -> None:
     assert chosen_size(formats, 720) == 2500 and chosen_size(formats, 480) == 0
     both = [{"vcodec": "avc1", "acodec": "mp4a", "height": 720, "filesize": 7000}]
     assert chosen_size([*both, *sound], 720) == 7000 and chosen_size([{**both[0], "filesize": None}], 720) == 0
+    assert chosen_size([*both, *sound, video(480, "avc1.64", 1000)], 720) == 7000
+    assert chosen_size([video(720, "avc1.64", 3000)], 720) == 3000

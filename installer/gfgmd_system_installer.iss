@@ -6,11 +6,12 @@
 
 #define PathRoot "HKLM"
 #define PathKey "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
-#define HostScope "Machine"
 #include "common.iss"
 
 [Setup]
 PrivilegesRequired=admin
+; The browser extension's per-user connection is only removed, never made, by Setup.
+UsedUserAreasWarning=no
 DefaultDirName={autopf}\{#MyAppName}
 OutputBaseFilename={#MyFileName}_{#MyAppVersion}_system_installer
 

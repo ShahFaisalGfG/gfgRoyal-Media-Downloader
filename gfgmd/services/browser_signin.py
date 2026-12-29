@@ -26,24 +26,13 @@ import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 from gfgmd.core.auth import Cookie
 from gfgmd.core.platform import ProcessGroup
+from gfgmd.services.browsers import Browser, default_browser_key, installed_browsers
 from gfgmd.services.cdp import CdpError, CdpPipe
 
-if sys.platform == "win32":
-    import winreg
-
-# (key, label, exe, folders under Program Files or LocalAppData, engine, Windows ProgId prefixes)
-_BROWSERS = (
-    ("chrome", "Google Chrome", "chrome.exe", (r"Google\Chrome\Application",), "chromium", ("ChromeHTML",)),
-    ("edge", "Microsoft Edge", "msedge.exe", (r"Microsoft\Edge\Application",), "chromium", ("MSEdgeHTM",)),
-    ("brave", "Brave", "brave.exe", (r"BraveSoftware\Brave-Browser\Application",), "chromium", ("BraveHTML",)),
-    ("vivaldi", "Vivaldi", "vivaldi.exe", (r"Vivaldi\Application",), "chromium", ("VivaldiHTM",)),
-    ("firefox", "Mozilla Firefox", "firefox.exe", (r"Mozilla Firefox",), "firefox", ("FirefoxURL", "FirefoxHTML")),
-)
 # Offered first whenever it is installed: its sign-ins save reliably, while on some PCs a sign-in made
 # in Edge wasn't there when the app read the profile.
 FIRST_CHOICE = "chrome"
@@ -68,65 +57,11 @@ class SignInError(Exception):
     """The browser sign-in couldn't be started or its cookies couldn't be read; the message suits the log."""
 
 
-@dataclass(frozen=True)
-class Browser:
-    """An installed browser the app can open a sign-in window in."""
-
-    key: str
-    label: str
-    exe: str
-    engine: str = "chromium"  # or "firefox"
-
-
 def find_browsers() -> list[Browser]:
     """Installed browsers that support a separate profile: Chrome first, then the Windows default, then the rest."""
-    found: list[Browser] = []
-    for key, label, exe, folders, engine, _prog_ids in _BROWSERS:
-        path = _app_path(exe) or _known_path(folders, exe)
-        if path:
-            found.append(Browser(key, label, path, engine))
     default = default_browser_key()
-    return sorted(found, key=lambda browser: (browser.key != FIRST_CHOICE, browser.key != default))
-
-
-def default_browser_key() -> str:
-    """The key of the user's default web browser, or "" when it isn't one the app can open."""
-    if sys.platform != "win32":
-        return ""
-    path = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice"
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
-            prog_id, _ = winreg.QueryValueEx(key, "ProgId")
-    except OSError:
-        return ""
-    for browser_key, *_rest, prog_ids in _BROWSERS:
-        if isinstance(prog_id, str) and prog_id.startswith(prog_ids):
-            return browser_key
-    return ""
-
-
-def _app_path(exe: str) -> str:
-    if sys.platform != "win32":
-        return ""
-    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-        try:
-            with winreg.OpenKey(root, rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}") as key:
-                value, _ = winreg.QueryValueEx(key, "")
-            if isinstance(value, str) and os.path.isfile(value.strip('"')):
-                return value.strip('"')
-        except OSError:
-            continue
-    return ""
-
-
-def _known_path(folders: tuple[str, ...], exe: str) -> str:
-    bases = [os.environ.get(name, "") for name in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")]
-    for base in filter(None, bases):
-        for folder in folders:
-            candidate = os.path.join(base, folder, exe)
-            if os.path.isfile(candidate):
-                return candidate
-    return ""
+    usable = [browser for browser in installed_browsers() if browser.key not in ("opera", "operagx")]
+    return sorted(usable, key=lambda browser: (browser.key != FIRST_CHOICE, browser.key != default))
 
 
 def prepare_profile(browser: Browser, profile: Path) -> None:

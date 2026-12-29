@@ -6,7 +6,8 @@ licence, and the complete source for every one is available from the project lin
 
 The installers put this file in the `docs` folder of the install folder, the portable `.7z` next to
 `gfgRoyal-Media-Downloader.exe`, and the portable exe carries it inside itself. The app itself is
-pure Python and `ctypes`: it ships no native module of its own.
+pure Python and `ctypes`: it ships no native module of its own. `WebView2Loader.dll` is Microsoft's
+and is not open source; its licence allows shipping it with an app.
 
 | Component | Licence | Used for |
 |---|---|---|
@@ -15,7 +16,16 @@ pure Python and `ctypes`: it ships no native module of its own.
 | [Python](https://www.python.org/) 3.12 | PSF License 2.0, which also covers the libraries in Python's Windows build: bzip2, libffi, OpenSSL 3.0, SQLite, xz, zlib, expat, and mpdecimal | The app runtime, the library database, and HTTPS |
 | [PyInstaller](https://github.com/pyinstaller/pyinstaller) bootloader | GPL-2.0-or-later with the bootloader exception, which allows distributing it with any program | Starting the bundled app, `gfgmd.exe`, and the companion's host |
 | Microsoft Visual C++ runtime and Universal C Runtime | Microsoft's redistribution terms (see below) | Running the bundled runtime |
+| [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/) loader (`WebView2Loader.dll`, from the `Microsoft.Web.WebView2` 1.0.4443.33 package) | BSD-style, in `gfgmd/assets/webview2/LICENSE.txt` | Starting the WebView2 Runtime, which draws the Browser page. The runtime is part of Windows 11 and is not bundled |
 | [Fluent System Icons](https://github.com/microsoft/fluentui-system-icons), cut down to the icons the app draws | MIT, in `gfgmd/assets/fonts/LICENSE-FluentSystemIcons.txt` | The outlined and filled icons of page tabs, Preferences sections, chosen options, and toggles |
+
+The Linux packages also bundle these, and leave out the Microsoft components:
+
+| Component | Licence | Used for |
+|---|---|---|
+| [Qt WebEngine](https://doc.qt.io/qt-6/qtwebengine-index.html), with [Chromium](https://www.chromium.org/) | LGPL-3.0-only; Chromium's parts are under BSD, LGPL-2.1, and other licences, listed at <https://doc.qt.io/qt-6/qtwebengine-licensing.html> | The Browser page |
+| [adblock-rust](https://github.com/brave/adblock-rust) 0.14.0, built into `libblocker.so` with the Rust libraries it uses | MPL-2.0; its libraries are under MIT, Apache-2.0, BSD, MPL-2.0, and Unicode-3.0 licences, and `android/blocker/Cargo.lock` lists each one | Blocking ads and trackers in the Browser |
+| Libraries of Ubuntu 22.04 | Their own licences, in the `licenses/Linux` folder of the app | Running the programs above |
 
 ## Programs downloaded separately, not bundled
 
@@ -29,6 +39,10 @@ them and never includes or modifies them.
 | [FFmpeg](https://ffmpeg.org/) and ffprobe, yt-dlp's builds | GPL-3.0-or-later (these builds include GPL components) | <https://github.com/yt-dlp/FFmpeg-Builds/releases>, source at <https://ffmpeg.org/download.html> |
 | [Deno](https://deno.com/) | MIT | <https://github.com/denoland/deno/releases> |
 | [gallery-dl](https://github.com/mikf/gallery-dl) | GPL-2.0-only | <https://codeberg.org/mikf/gallery-dl/releases> |
+| [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home) | GPL-3.0-only | <https://github.com/uBlockOrigin/uBOL-home/releases> |
+| [uBlock Origin](https://github.com/gorhill/uBlock)'s lists and scripts, on Linux | GPL-3.0-only | <https://github.com/gorhill/uBlock/releases>, <https://github.com/uBlockOrigin/uAssetsCDN> |
+| [Ghostery's tracker database](https://github.com/ghostery/trackerdb), on Linux | CC-BY-NC-SA-4.0 | <https://github.com/ghostery/trackerdb/releases> |
+| [Ghostery](https://github.com/ghostery/ghostery-extension) | GPL-3.0-only | <https://github.com/ghostery/ghostery-extension/releases> |
 | [spotDL](https://github.com/spotDL/spotify-downloader) | MIT | <https://github.com/spotDL/spotify-downloader/releases> |
 
 ## Qt and PySide6 (LGPL-3.0)

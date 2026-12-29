@@ -57,6 +57,23 @@ class PlaybackTest {
         assertEquals(589_000, resumeFrom(589_000, 600_000))
     }
 
+    @Test
+    fun thePictureLeavesRoomForTheQueue() {
+        assertEquals(225f, pictureHeight(400f, 800f, 0f), 0.01f)
+        assertEquals(225f, pictureHeight(400f, 800f, 16f / 9), 0.01f)
+        assertEquals("a wider one keeps its bars", 225f, pictureHeight(400f, 800f, 2.39f), 0.01f)
+        assertEquals(300f, pictureHeight(400f, 800f, 4f / 3), 0.01f)
+        assertEquals("a tall one stops a little past half way", 440f, pictureHeight(400f, 800f, 9f / 16), 0.01f)
+        assertEquals("never past the window", 500f, pictureHeight(920f, 500f, 16f / 9), 0.01f)
+    }
+
+    @Test
+    fun aPhoneIsUprightOrOnItsSide() {
+        listOf(0, 30, 330, 359).forEach { assertEquals(true, heldUpright(it)) }
+        listOf(60, 90, 120, 240, 270, 300).forEach { assertEquals(false, heldUpright(it)) }
+        listOf(-1, 45, 180, 315).forEach { assertEquals(null, heldUpright(it)) }
+    }
+
     private fun item(id: Long, kind: String, uri: String = "content://x/$id", created: Long = id, title: String = "T$id", size: Long = id) =
         LibraryItem(id = id, jobId = 1, title = title, uri = uri, displayName = "$title.x", folder = "gfgRoyal/Audio", mime = "",
             size = size, kind = kind, createdAt = created)

@@ -1,7 +1,8 @@
 # player_ctrl.py - the built-in players: what plays, in what order, and what goes with it
 #
 # Qt Multimedia does the playing in QML (the video window's and the audio bar's MediaPlayer, with
-# the FFmpeg backend PySide6 ships, which decodes on the GPU when it can). This controller decides
+# the FFmpeg backend PySide6 ships, which decodes on the GPU when it can; services/software_video.py
+# shows the videos it can't). This controller decides
 # what they play: a video in the player window, a list of audio files in the bar, with shuffle and
 # repeat, or pictures in the photo viewer. It finds what goes with each file (subtitle and lyric files beside it, its cover, its title
 # and artist from the library), remembers where playback stopped, and keeps volume, speed, and the
@@ -13,6 +14,7 @@ import hashlib
 import os
 import random
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -24,12 +26,17 @@ from gfgmd.core.platform import hidden_window_flags
 from gfgmd.core.tools import ToolsMissing
 from gfgmd.models.list_model import DictListModel
 from gfgmd.services.context import AppContext
+from gfgmd.services.software_video import SoftwareVideo
 from gfgmd.services.tasks import TaskRunner
+from gfgmd.services.thumbnails import picture_in_memory
+from gfgmd.system import SYSTEM_NAME, desktop
 from gfgmd.utils.languages import language_name
 from gfgmd.utils.paths import file_url
 from gfgmd.utils.settings import load_settings, save_settings
 from gfgmd.utils.logging import write_log
 
+# The widest a cover is shown.
+COVER_WIDTH = 600
 QUEUE_ROLES = ("key", "path", "title", "artist", "current")
 REPEAT_MODES = ("off", "all", "one")
 SPEEDS = (0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
@@ -65,7 +72,7 @@ def _open_failure(error: Exception) -> str:
     if isinstance(error, FileNotFoundError):
         return MISSING_FILE
     if getattr(error, "winerror", None) == _NO_ASSOCIATION:
-        return "Windows has no program set up to play this file."
+        return f"{SYSTEM_NAME} has no program set up to play this file."
     return "Couldn't open the file in another player."
 
 
@@ -90,7 +97,13 @@ class PlayerController(QObject):
     def __init__(self, context: AppContext, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._context = context
+        # Tells the files nothing may be kept about: those of an open vault (the app passes
+        # VaultFilesController.holds).
+        self.is_private: Callable[[str], bool] = lambda _path: False
+        # Makes such a file one that another program may open, and says where (VaultFilesController.share).
+        self.share_private: Callable[[str], str] = lambda path: path
         self._runner = TaskRunner(1, self)
+        self._software_video = SoftwareVideo(context.tools, self)
         self._video = ""
         self._video_list: list[str] = []
         self._video_cues: list[Cue] = []
@@ -144,7 +157,7 @@ class PlayerController(QObject):
     @Slot(str, float, float)
     def savePosition(self, path: str, position_ms: float, duration_ms: float) -> None:
         """Remember where playback stopped; a file stopped near its end is forgotten, to start over next time."""
-        if not path:
+        if not path or self.is_private(path):
             return
         position, duration = position_ms / 1000.0, duration_ms / 1000.0
         if position < RESUME_MARGIN or (duration > 0 and duration - position < RESUME_MARGIN):
@@ -170,17 +183,36 @@ class PlayerController(QObject):
 
     @Slot(str)
     def openInSystem(self, path: str) -> None:
-        """Open a file in the program Windows uses for it (when the built-in player can't play it)."""
+        """Open a file in the program the system uses for it (when the built-in player can't play it)."""
+        if self.is_private(path):
+            self._runner.start(self.share_private, path, on_done=self._open_in_system, on_error=self.notice.emit)
+        else:
+            self._open_in_system(path)
+
+    def _open_in_system(self, path: str) -> None:
         try:
-            os.startfile(path)  # type: ignore[attr-defined]  # Windows only
-        except (AttributeError, OSError) as error:
-            write_log(f"Opening {path} in another player failed: {error}", "critical")
+            desktop.open_path(path)
+        except OSError as error:
+            write_log(f"Opening {self._log_name(path)} in another player failed: {self._log_detail(path, str(error))}",
+                      "critical")
             self.notice.emit(_open_failure(error))
 
     @Slot(str, str)
     def logPlaybackError(self, path: str, detail: str) -> None:
         """Log why a built-in player couldn't play a file; the player shows a plain message instead."""
-        write_log(f"Playing {path} failed: {detail or 'no details from the player'}", "critical")
+        write_log(f"Playing {self._log_name(path)} failed: {self._log_detail(path, detail)}", "critical")
+
+    def _log_name(self, path: str) -> str:
+        """A file as the log names it; one in a vault stays unnamed."""
+        return "a vault's file" if self.is_private(path) else path
+
+    def _log_detail(self, path: str, detail: str) -> str:
+        """What went wrong, for the log; left out for a vault's file, whose name it can hold."""
+        return "no details" if not detail or self.is_private(path) else detail
+
+    def release_matching(self, matches: Callable[[str], bool]) -> None:
+        """Let go of every file playing or shown that `matches` (those of a vault about to lock)."""
+        self.release_files([path for path in (self._video, *self._audio_paths, *self._photos) if path and matches(path)])
 
     def release_files(self, paths: list[str]) -> None:
         """Let go of files about to be deleted or moved, so Windows can move them.
@@ -330,6 +362,11 @@ class PlayerController(QObject):
         self._video, self._video_list = "", []
         self._video_captions, self._caption_index, self._video_cues = [], -1, []
         self.videoChanged.emit()
+
+    @Property(QObject, constant=True)
+    def softwareVideo(self) -> SoftwareVideo:
+        """Shows the videos Qt's player can't decode (see services/software_video.py)."""
+        return self._software_video
 
     @Property(str, notify=videoChanged)
     def videoPath(self) -> str:
@@ -486,7 +523,7 @@ class PlayerController(QObject):
     @Property(str, notify=coverChanged)
     def audioCover(self) -> str:
         """A local cover image for the current song: from its tags, or saved beside it."""
-        return file_url(self._cover)
+        return self._cover if self._cover.startswith("data:") else file_url(self._cover)
 
     @Property(int, notify=audioChanged)
     def audioIndex(self) -> int:
@@ -674,6 +711,8 @@ class PlayerController(QObject):
             ffmpeg = self._context.tools().ffmpeg
         except ToolsMissing:
             return ""
+        if self.is_private(path):
+            return picture_in_memory(ffmpeg, path, "audio", COVER_WIDTH)
         stat = media.stat()
         key = hashlib.sha256(f"{media}|{stat.st_mtime_ns}|{stat.st_size}".encode("utf-8")).hexdigest()[:24]
         target = self._context.cache_dir / "covers" / f"{key}.jpg"
@@ -681,7 +720,7 @@ class PlayerController(QObject):
             return str(target)
         target.parent.mkdir(parents=True, exist_ok=True)
         result = subprocess.run([ffmpeg, "-v", "error", "-y", "-i", str(media), "-map", "0:v:0", "-frames:v", "1",
-                                 "-vf", "scale='min(600,iw)':-2", str(target)],
+                                 "-vf", f"scale='min({COVER_WIDTH},iw)':-2", str(target)],
                                 capture_output=True, check=False, timeout=60, creationflags=hidden_window_flags())
         return str(target) if result.returncode == 0 and target.is_file() else ""
 
@@ -691,6 +730,7 @@ class PlayerController(QObject):
             self.coverChanged.emit()
 
     def shutdown(self) -> None:
+        self._software_video.shutdown()
         self._runner.shutdown(3000)
 
 

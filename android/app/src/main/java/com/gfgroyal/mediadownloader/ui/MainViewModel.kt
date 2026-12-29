@@ -1,48 +1,62 @@
 package com.gfgroyal.mediadownloader.ui
 
 import android.app.Application
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
-import kotlinx.coroutines.flow.mapLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import com.gfgroyal.mediadownloader.core.parseLrc
-import com.gfgroyal.mediadownloader.player.AudioState
-import com.gfgroyal.mediadownloader.player.AudioPlayer
 import androidx.lifecycle.viewModelScope
+import com.gfgroyal.mediadownloader.BuildConfig
 import com.gfgroyal.mediadownloader.MediaDownloaderApp
 import com.gfgroyal.mediadownloader.app
+import com.gfgroyal.mediadownloader.browser.Offer
 import com.gfgroyal.mediadownloader.core.Analysis
+import com.gfgroyal.mediadownloader.core.DownloadOptions
 import com.gfgroyal.mediadownloader.core.FIRST_RESULTS
 import com.gfgroyal.mediadownloader.core.FeedError
 import com.gfgroyal.mediadownloader.core.MIX_LIMIT
 import com.gfgroyal.mediadownloader.core.MORE_RESULTS
 import com.gfgroyal.mediadownloader.core.QuickInfo
-import com.gfgroyal.mediadownloader.core.Site
 import com.gfgroyal.mediadownloader.core.SearchResult
-import com.gfgroyal.mediadownloader.core.cleanQuery
-import com.gfgroyal.mediadownloader.core.isMix
-import com.gfgroyal.mediadownloader.core.isSearch
+import com.gfgroyal.mediadownloader.core.Site
 import com.gfgroyal.mediadownloader.core.Snapshot
 import com.gfgroyal.mediadownloader.core.Source
+import com.gfgroyal.mediadownloader.core.array
 import com.gfgroyal.mediadownloader.core.autoKind
+import com.gfgroyal.mediadownloader.core.browserMayHelp
+import com.gfgroyal.mediadownloader.core.chosenDns
+import com.gfgroyal.mediadownloader.core.cleanQuery
 import com.gfgroyal.mediadownloader.core.findLink
-import com.gfgroyal.mediadownloader.core.singleVideo
-import com.gfgroyal.mediadownloader.core.sourceFromUrl
-import com.gfgroyal.mediadownloader.core.videoLink
-import com.gfgroyal.mediadownloader.data.sidecarFiles
-import com.gfgroyal.mediadownloader.data.Job
-import com.gfgroyal.mediadownloader.data.LibraryItem
-import com.gfgroyal.mediadownloader.data.Preferences
+import com.gfgroyal.mediadownloader.core.isMix
+import com.gfgroyal.mediadownloader.core.isSearch
+import com.gfgroyal.mediadownloader.core.obj
+import com.gfgroyal.mediadownloader.core.pageSource
+import com.gfgroyal.mediadownloader.core.parseInfo
+import com.gfgroyal.mediadownloader.core.parseLrc
+import com.gfgroyal.mediadownloader.core.readFirst
 import com.gfgroyal.mediadownloader.core.resolveSite
 import com.gfgroyal.mediadownloader.core.siteByKey
+import com.gfgroyal.mediadownloader.core.sourceFromUrl
+import com.gfgroyal.mediadownloader.core.text
 import com.gfgroyal.mediadownloader.core.urlSplit
+import com.gfgroyal.mediadownloader.core.videoLink
+import com.gfgroyal.mediadownloader.data.Job
+import com.gfgroyal.mediadownloader.data.JobState
+import com.gfgroyal.mediadownloader.data.LibraryItem
+import com.gfgroyal.mediadownloader.data.Preferences
+import com.gfgroyal.mediadownloader.data.sidecarFiles
+import com.gfgroyal.mediadownloader.download.DownloadQueue
 import com.gfgroyal.mediadownloader.engine.AnalyzeError
+import com.gfgroyal.mediadownloader.engine.BlockerState
 import com.gfgroyal.mediadownloader.engine.PairedVault
 import com.gfgroyal.mediadownloader.engine.UpdateCheck
+import com.gfgroyal.mediadownloader.player.AudioPlayer
+import com.gfgroyal.mediadownloader.player.AudioState
+import java.io.IOException
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job as CoroutineJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,11 +65,14 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
 
 /** A song's lyrics: lines with times (from an .lrc), or plain text without them. */
 sealed interface SongLyrics {
@@ -63,8 +80,24 @@ sealed interface SongLyrics {
     data class Plain(val text: String) : SongLyrics
 }
 
-/** A download in the list: its stored state, its live progress while it runs, and the files it saved. */
-data class JobRow(val job: Job, val live: Snapshot?, val files: List<LibraryItem> = emptyList())
+/** A download in the list: its stored state, its live progress while it runs, the files it saved that are there, and [gone], how many are in the Trash. */
+data class JobRow(val job: Job, val live: Snapshot?, val files: List<LibraryItem> = emptyList(), val gone: Int = 0) : DownloadItem {
+    /** It finished, and nothing it saved is there any more: the Library's Trash has it. */
+    val deleted: Boolean get() = job.state == JobState.DONE && files.isEmpty() && gone > 0
+
+    val options: DownloadOptions? by lazy { runCatching { DownloadOptions.fromJson(job.optionsJson) }.getOrNull() }
+
+    /** The id of the vault it goes into, "" for none. */
+    val vault: String get() = options?.vault.orEmpty()
+
+    /** What it saves: "video", "audio", or "image". */
+    val kind: String get() = files.firstOrNull()?.kind ?: options?.kind ?: "video"
+
+    /** The link it can be downloaded from again: a song saved from a video has the video's. "" for a private download. */
+    val link: String get() = job.url.takeIf(::isWebLink) ?: files.singleOrNull()?.sourceUrl.orEmpty()
+}
+
+private fun isWebLink(url: String): Boolean = url.startsWith("https://") || url.startsWith("http://")
 
 /** The link in the sheet. */
 sealed interface LinkState {
@@ -85,13 +118,21 @@ sealed interface LinkState {
         val listError: String = "",
         /** The next videos of a mix are being read. */
         val loadingMore: Boolean = false,
+        /** From an open page of the Browser: the video's details, which it downloads from; [url] is that page. */
+        val info: JsonObject? = null,
+        /** From an Incognito page: [url] is "", and nothing of it is kept. */
+        val private: Boolean = false,
+        /** How many more videos that page has. */
+        val others: Int = 0,
+        /** Asked for by Download again, so what was downloaded before is downloaded all the same. */
+        val again: Boolean = false,
     ) : LinkState {
         /** The link is a video opened inside a playlist, so either may be meant. */
         val inList: Boolean get() = source.videoId.isNotEmpty()
     }
 
-    /** [signIn] is the site to sign in to, when an account there is what the link needs. */
-    data class Failed(val url: String, val message: String, val signIn: Site? = null) : LinkState
+    /** [signIn] is the site to sign in to, when an account there is what the link needs; [browse] when its page may still play. */
+    data class Failed(val url: String, val message: String, val signIn: Site? = null, val browse: Boolean = false) : LinkState
 }
 
 /** A search and the results found so far; [music] searches YouTube Music's songs. */
@@ -104,9 +145,9 @@ data class SearchState(
     val error: String = "",
 )
 
-/** What the user picked in the link sheet: [urls] are the ticked videos' own links; [vault] saves into the paired gfgLock vault. */
+/** What the user picked in the link sheet: [urls] are the ticked videos' own links; [vault] saves into the paired gfgLock vault; [again] when its file is here already. */
 data class Choice(val kind: String, val maxHeight: Int, val audioFormat: String, val items: String, val videoOnly: Boolean,
-                  val vault: Boolean, val urls: List<String> = emptyList())
+                  val vault: Boolean, val urls: List<String> = emptyList(), val again: Boolean = false)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val graph = application.app
@@ -114,11 +155,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val messages: SharedFlow<String> = graph.messages
 
     val prefs: StateFlow<Preferences> = graph.settings.flow
-    val jobs: StateFlow<List<JobRow>> = combine(graph.db.jobs().all(), graph.queue.live, graph.db.library().all()) { saved, live, files ->
+    private val openVaults = MutableStateFlow<Set<String>>(emptySet())
+    /** The vaults whose downloads are shown, since gfgLock had their password or fingerprint. */
+    val shownVaults: StateFlow<Set<String>> = openVaults.asStateFlow()
+    private val vaultTotals = VaultTotals()
+    private val rows = combine(graph.db.jobs().all(), graph.queue.live, graph.db.library().all(),
+        graph.queue.hiddenNames, openVaults) { saved, live, files, names, open ->
         val byJob = files.groupBy { it.jobId }
-        saved.map { JobRow(it, live[it.id], byJob[it.id].orEmpty().sortedBy { file -> file.id }) }
+        saved.map { job ->
+            // A private download's title is only here, and only until it is done; one for a vault has its name while the vault is shown.
+            val name = names[job.id]
+            val named = when {
+                name == null -> job
+                job.intoVault -> if (job.vault in open) job.copy(title = name.title.ifEmpty { job.title }, thumbnail = name.thumbnail) else job
+                job.isPrivate -> job.copy(title = name.title)
+                else -> job
+            }
+            val (gone, there) = byJob[job.id].orEmpty().sortedBy { file -> file.id }.partition { file -> file.missing }
+            JobRow(named, live[job.id], there, gone.size)
+        }.filterNot { it.deleted }
+    }
+    val jobs: StateFlow<List<DownloadItem>> = combine(rows, graph.queue.savedToVaults, openVaults, prefs) { rows, saved, open, prefs ->
+        vaultTotals.group(rows, prefs.vaultNames, saved, open)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-    val library: StateFlow<List<LibraryItem>> = graph.db.library().all()
+    val library: StateFlow<List<LibraryItem>> = graph.db.library().all().map { files -> files.filter { !it.missing } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    /** The files that were deleted or moved away and can be downloaded again. */
+    val trash: StateFlow<List<LibraryItem>> = graph.db.library().all().map { files -> files.filter { it.missing && it.sourceUrl.isNotEmpty() } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val link = MutableStateFlow<LinkState>(LinkState.Idle)
@@ -138,15 +202,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Links read or being read, so opening one again is instant.
     private val reads = LinkedHashMap<String, Deferred<Analysis>>()
 
-    // The failed downloads whose Sign in was tapped, by the site they wait for.
+    // The failed downloads whose Sign in was tapped, by the site they wait for, and the link that does.
     private val awaitingSignIn = mutableMapOf<Long, String>()
+    private var awaitingLink: LinkState.Failed? = null
 
     init {
         viewModelScope.launch { graph.queue.recover() }
         viewModelScope.launch { graph.signIns.saved.collect(::goOnAfterSignIn) }
         graph.updateToolsIfDue()
         // The app's own update check, once a day, as the desktop's: Settings shows what it found.
-        if (System.currentTimeMillis() - prefs.value.appCheckedAt > MediaDownloaderApp.DAY_MILLIS) checkAppUpdate(quiet = true)
+        if (!BuildConfig.FDROID && prefs.value.appAutoCheck && System.currentTimeMillis() - prefs.value.appCheckedAt > MediaDownloaderApp.DAY_MILLIS) checkAppUpdate(quiet = true)
     }
 
     /** A download's Sign in was tapped: it is tried again once its site is signed in. */
@@ -154,9 +219,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         awaitingSignIn[id] = site.key
     }
 
+    /** The link sheet's Sign in was tapped: the sheet makes room for the site, and opens again once that is signed in. */
+    fun leaveForSignIn() {
+        awaitingLink = link.value as? LinkState.Failed
+        closeLink()
+    }
+
     /** The site [key] was signed in to: read again the link that needed it, and run the downloads waiting for it. */
     private suspend fun goOnAfterSignIn(key: String) {
-        (link.value as? LinkState.Failed)?.takeIf { it.signIn?.key == key }?.let { readLink(it.url) }
+        (link.value as? LinkState.Failed ?: awaitingLink)?.takeIf { it.signIn?.key == key && it.url.isNotEmpty() }?.let {
+            awaitingLink = null
+            readLink(it.url)
+        }
         val ready = awaitingSignIn.filterValues { it == key }.keys.toList()
         ready.forEach { id ->
             awaitingSignIn.remove(id)
@@ -164,7 +238,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun say(message: String) = graph.say(message)
+    fun say(message: String) = graph.say(message)
 
     /** The kind Save as gives a link: Auto saves music sites' links as audio. */
     fun kindFor(url: String, saveAs: String = prefs.value.saveAs): String = if (saveAs == "auto") autoKind(url) else saveAs
@@ -225,14 +299,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         searching.value = null
     }
 
-    /** Queue a search result straight away: a song as audio, a video as Save as decides. */
+    /** Queue a search result straight away: a song as audio, a video as Save as decides. One that is here already opens its sheet, which says so. */
     fun downloadResult(result: SearchResult, fromMusic: Boolean) {
         val kind = if (fromMusic) "audio" else kindFor(result.url)
-        enqueue(result.url, prefs.value.options(kind), result.title, result.thumbnail)
+        val options = prefs.value.options(kind)
+        viewModelScope.launch {
+            val copy = savedCopy(result.url, options)
+            if (copy?.same == true) readLink(result.url, kind)
+            else enqueue(result.url, options, result.title, result.thumbnail, note = copy?.let { ". ${it.text}" }.orEmpty())
+        }
     }
 
-    /** Read a typed or pasted link's details for the link sheet. */
-    fun readLink(text: String) {
+    private suspend fun savedCopy(url: String, options: DownloadOptions): DownloadQueue.SavedCopy? {
+        val source = runCatching { sourceFromUrl(url) }.getOrNull() ?: return null
+        return graph.queue.savedCopy(url, source, options)
+    }
+
+    /** The file the sheet's link was saved as before, for what is picked there; null for none. */
+    suspend fun savedCopy(state: LinkState.Open, choice: Choice): DownloadQueue.SavedCopy? {
+        if (state.private) return null
+        val options = prefs.value.copy(saveToVault = choice.vault).options(choice.kind).copy(maxHeight = choice.maxHeight, audioFormat = choice.audioFormat)
+        val offered = state.analysis?.heights.orEmpty()
+        return when {
+            state.info != null -> graph.queue.savedCopy(state.url, state.source, options, offered, fromPage = true)
+            !state.inList -> graph.queue.savedCopy(state.url, state.source, options, offered)
+            choice.videoOnly -> graph.queue.savedCopy(videoLink(state.source, state.url), readFirst(state.source), options, offered)
+            else -> null
+        }
+    }
+
+    /** Download again: the link's sheet with its file's type picked, to keep or to change. */
+    fun downloadAgain(url: String, kind: String) = readLink(url, savedKind(kind), again = true)
+
+    /** Download deleted files again: one opens its link's sheet, and several are queued with the choices in Settings. */
+    fun downloadAgain(files: List<LibraryItem>) {
+        val links = files.distinctBy { it.sourceUrl to savedKind(it.kind) }
+        links.singleOrNull()?.let { return downloadAgain(it.sourceUrl, it.kind) }
+        add("Added ${links.size} to downloads") {
+            links.forEach { graph.queue.enqueue(it.sourceUrl, prefs.value.options(savedKind(it.kind)).copy(ignoreArchive = true), it.title, it.thumbnail) }
+            true
+        }
+    }
+
+    /** The kind to download a file of [kind] as: a post's pictures come with its videos. */
+    private fun savedKind(kind: String) = if (kind == "audio") "audio" else "video"
+
+    /** Read a typed or pasted link's details for the link sheet, to be saved as [kind] unless Save as decides; [again] for a file downloaded before. */
+    fun readLink(text: String, kind: String = "", again: Boolean = false) {
         val url = findLink(text).ifEmpty { text.trim() }
         val source = try {
             sourceFromUrl(url)
@@ -242,18 +355,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         reading?.cancel()
         listing?.cancel()
-        link.value = LinkState.Open(url, source, kindFor(url))
+        link.value = LinkState.Open(url, source, kind.ifEmpty { kindFor(url) }, again = again)
         val target = readTarget(source, url)
         reading = viewModelScope.launch {
             // The title shows in about a second while yt-dlp reads the rest.
             val quick = launch {
-                graph.analyzer.quickInfo(if (source.videoId.isEmpty()) source else singleVideo(source), target)
+                graph.analyzer.quickInfo(readFirst(source), target)
                     ?.let { info -> updateOpen(url) { it.copy(quick = info) } }
             }
             val (analysis, problem) = read(target)
             quick.cancel()
             if (analysis != null) updateOpen(url) { it.copy(analysis = analysis) }
-            else link.value = LinkState.Failed(url, problem.message, problem.signIn)
+            else link.value = LinkState.Failed(url, problem.message, problem.signIn, problem.browse)
+        }
+    }
+
+    /** What the Browser offers: a page's video, or the page's link to read. */
+    fun take(offer: Offer) {
+        when (offer) {
+            is Offer.Video -> showPageVideo(offer)
+            is Offer.Link -> if (offer.private) readPrivate(offer.url) else readLink(offer.url)
+            Offer.Forget -> if ((link.value as? LinkState.Open)?.private == true) closeLink()
+        }
+    }
+
+    private fun showPageVideo(offer: Offer.Video) {
+        closeLink()
+        val kind = kindFor(offer.page)
+        val read = parseInfo(offer.info, prefs.value.options(kind))
+        val url = if (offer.private) "" else offer.page
+        link.value = LinkState.Open(url, pageSource(offer.info["id"].text(), offer.page, offer.private),
+            // A file without a picture can only be saved as audio.
+            if (read.heights.isEmpty() && onlySound(offer.info)) "audio" else kind,
+            analysis = if (offer.private) read.copy(thumbnail = "") else read, info = offer.info, private = offer.private, others = offer.others)
+    }
+
+    private fun onlySound(info: JsonObject): Boolean = info["formats"].array.orEmpty().all { it.obj?.get("vcodec").text() == "none" }
+
+    /** Read the link of a page open in Incognito, without a sign-in and without keeping anything of it. */
+    private fun readPrivate(page: String) {
+        closeLink()
+        val source = try {
+            sourceFromUrl(page)
+        } catch (error: IllegalArgumentException) {
+            say(error.message.orEmpty())
+            return
+        }
+        val kind = kindFor(page)
+        link.value = LinkState.Open("", readFirst(source), kind, private = true)
+        reading = viewModelScope.launch {
+            try {
+                val info = graph.analyzer.readPrivate(readTarget(source, page), prefs.value.options(kind))
+                val read = parseInfo(info, prefs.value.options(kind))
+                updateOpen("") { it.copy(analysis = read.copy(thumbnail = ""), info = info) }
+            } catch (error: AnalyzeError) {
+                link.value = LinkState.Failed("", error.failure.whileReading)
+            } catch (error: IllegalArgumentException) {
+                link.value = LinkState.Failed("", error.message.orEmpty())
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.e(TAG, "reading a private page's link failed: ${error.javaClass.name}")
+                link.value = LinkState.Failed("", UNREADABLE)
+            }
         }
     }
 
@@ -294,7 +458,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun readTarget(source: Source, url: String): String = if (source.videoId.isEmpty()) url else videoLink(source, url)
 
     /** Why a link couldn't be read, and the site to sign in to when that is what it needs. */
-    private class Problem(val message: String = "", val signIn: Site? = null)
+    private class Problem(val message: String = "", val signIn: Site? = null, val browse: Boolean = false)
 
     /** A link's details, or null and why it can't be read. */
     private suspend fun read(url: String): Pair<Analysis?, Problem> = try {
@@ -302,13 +466,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     } catch (error: AnalyzeError) {
         reads.remove(url)
         val site = resolveSite(urlSplit(url).hostname)
-        null to Problem(error.failure.whileReading, site.takeIf { error.failure.needsSignIn && site.signsIn && siteByKey(site.key) != null })
+        null to Problem(error.failure.whileReading, site.takeIf { error.failure.needsSignIn && site.signsIn && siteByKey(site.key) != null },
+            browserMayHelp(site.key, error.failure.category.key))
     } catch (error: kotlinx.coroutines.CancellationException) {
         throw error
     } catch (error: Exception) {
         reads.remove(url)
         Log.e(TAG, "reading $url failed", error)
-        null to Problem("This link couldn't be read")
+        null to Problem(UNREADABLE)
     }
 
     /** The read of [url]: one already started, or a new one; the last few reads are kept. */
@@ -330,6 +495,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Queue the link in the sheet with what the user picked; it may still be being read. */
     fun download(state: LinkState.Open, choice: Choice) {
+        if (state.info != null) {
+            val options = prefs.value.copy(saveToVault = choice.vault).options(choice.kind)
+                .copy(maxHeight = choice.maxHeight, audioFormat = choice.audioFormat, ignoreArchive = choice.again)
+            add { graph.queue.addPageVideo(state.info, state.url, options, state.private) }
+            closeLink()
+            if (choice.vault) forgetPictures(state)
+            return
+        }
         val video = state.inList && choice.videoOnly
         val url = if (video) videoLink(state.source, state.url) else state.url
         val mix = !video && isMix(state.source)
@@ -337,21 +510,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val named = if (mix) choice.urls else emptyList()
         val items = if (named.isNotEmpty()) "" else choice.items.ifEmpty { if (mix) "1:$MIX_LIMIT" else "" }
         val options = prefs.value.copy(saveToVault = choice.vault).options(choice.kind)
-            .copy(maxHeight = choice.maxHeight, audioFormat = choice.audioFormat, items = items, listUrls = named)
+            .copy(maxHeight = choice.maxHeight, audioFormat = choice.audioFormat, items = items, listUrls = named, ignoreArchive = state.again || choice.again)
         val read = if (state.inList && !video) state.list else state.analysis
         val title = read?.title ?: if (state.inList && !video) "" else state.quick?.title.orEmpty()
         enqueue(url, options, title, read?.thumbnail?.ifEmpty { null } ?: state.quick?.thumbnail.orEmpty())
         closeLink()
+        if (choice.vault) forgetPictures(state)
     }
 
-    private fun enqueue(url: String, options: com.gfgroyal.mediadownloader.core.DownloadOptions, title: String = "", thumbnail: String = "") =
+    /** The sheet's pictures were kept on disk like any other; those of a download for a vault aren't. */
+    private fun forgetPictures(state: LinkState.Open) {
+        val shown = listOfNotNull(state.analysis, state.list)
+        val pictures = shown.flatMap { read -> read.entries.map { it.thumbnail } + read.thumbnail } +
+            state.quick?.thumbnail.orEmpty() + state.info?.get("thumbnail").text()
+        viewModelScope.launch(Dispatchers.IO) { pictures.filter { it.isNotEmpty() }.toSet().forEach(graph::forgetPicture) }
+    }
+
+    private fun enqueue(url: String, options: DownloadOptions, title: String = "", thumbnail: String = "", note: String = "") =
+        add(ADDED + note) {
+            graph.queue.enqueue(url, options, title, thumbnail)
+            true
+        }
+
+    /** Run [queue], which adds a download, and say [done]; false from it means that the download is listed already. */
+    private fun add(done: String = ADDED, queue: suspend () -> Boolean) =
         withStorage {
             adds.value = true
             // The app's own scope: the share sheet's screen may close before this is done.
             graph.scope.launch {
                 try {
-                    graph.queue.enqueue(url, options, title, thumbnail)
-                    say("Added to downloads")
+                    say(if (queue()) done else "Already in downloads")
                 } catch (error: IllegalArgumentException) {
                     say(error.message.orEmpty())
                 } finally {
@@ -411,20 +599,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun resume(id: Long) = viewModelScope.launch { graph.queue.resume(id) }
     fun cancel(id: Long) = viewModelScope.launch { graph.queue.cancel(id) }
     fun remove(id: Long) = viewModelScope.launch { graph.queue.remove(id) }
-    fun again(id: Long) = viewModelScope.launch { graph.queue.again(id) }
+    fun remove(ids: Collection<Long>) = viewModelScope.launch { ids.forEach { graph.queue.remove(it) } }
     fun clearFinished() = viewModelScope.launch { graph.queue.clearFinished() }
 
-    /** Delete a saved file from the phone and the library. */
-    fun deleteFile(item: LibraryItem) = viewModelScope.launch {
-        val gone = graph.saver.delete(Uri.parse(item.uri))
-        item.sidecarFiles.forEach { graph.saver.delete(Uri.parse(it.uri)) }
-        if (gone) {
-            graph.db.library().delete(item.id)
-            say("Deleted")
-        } else {
-            say("Couldn't delete. Use the Files app.")
-        }
+    // What a vault's card does to all of its downloads, also while the app is left.
+    fun pauseVault(id: String) = graph.scope.launch { graph.queue.pauseVault(id) }
+    fun resumeVault(id: String) = graph.scope.launch { graph.queue.resumeVault(id) }
+    fun removeVault(id: String) = graph.scope.launch { graph.queue.removeVault(id) }
+
+    /** gfgLock's check of who asks for the vault [id]'s downloads; its answer goes to [vaultConfirmed]. */
+    fun confirmIntent(id: String): Intent = graph.inbox.confirmIntent(id)
+
+    /** Show the vault [id]'s downloads if gfgLock was given its password or fingerprint. */
+    fun vaultConfirmed(id: String, confirmed: Boolean, data: Intent?) {
+        if (confirmed && id.isNotEmpty()) openVaults.update { it + id }
+        else graph.inbox.refusal(data).let { if (it.isNotEmpty()) say(it) }
     }
+
+    fun hideVault(id: String) {
+        openVaults.update { it - id }
+        // Their pictures were kept in memory only.
+        jobs.value.filterIsInstance<VaultRow>().filter { it.id == id }.flatMap { it.rows }.forEach { graph.dropPicture(it.job.thumbnail) }
+    }
+
+    /** The app was left: every vault's downloads are hidden until gfgLock is asked again. */
+    fun hideVaults() = openVaults.value.forEach(::hideVault)
+
+    /** Delete saved files and their subtitles and lyrics. */
+    fun deleteFiles(files: List<LibraryItem>) = viewModelScope.launch {
+        val kept = files.count { !graph.savedPlaces.delete(it) }
+        say(when {
+            kept > 0 -> "Couldn't delete ${if (files.size == 1) "it" else "$kept"}. Use the Files app."
+            files.size == 1 -> "Deleted"
+            else -> "Deleted ${files.size} files"
+        })
+    }
+
+    /** Those of [files] that can be read; the others need the user's permission first. */
+    suspend fun reach(files: List<LibraryItem>): List<LibraryItem> = files.mapNotNull { graph.savedPlaces.reach(it) }
+
+    /** The saved files with these [ids]. */
+    suspend fun files(ids: LongArray): List<LibraryItem> = graph.db.library().known().filter { it.id in ids }
+
+    /** Watch over the saved files, while the app shows. */
+    suspend fun watchFiles() = graph.savedPlaces.watch()
 
     /** The audio player's state: what plays, where, and the queue. */
     val audioState: StateFlow<AudioState> = graph.audioPlayer.state
@@ -456,28 +674,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Delete a finished download's files, then take it off the list once they are all gone. */
-    fun deleteDownload(jobId: Long, files: List<LibraryItem>) = viewModelScope.launch {
-        var kept = 0
-        for (item in files) {
-            val gone = graph.saver.delete(Uri.parse(item.uri))
-            item.sidecarFiles.forEach { graph.saver.delete(Uri.parse(it.uri)) }
-            if (gone) graph.db.library().delete(item.id) else kept++
-        }
-        if (kept == 0) {
-            graph.queue.remove(jobId)
-            say(if (files.size == 1) "Deleted" else "Deleted ${files.size} files")
-        } else {
-            say("Couldn't delete $kept. Use the Files app.")
-        }
-    }
+    /** Take files off the Library; they stay on the phone. */
+    fun forget(files: List<LibraryItem>) = viewModelScope.launch { graph.queue.unlist(files) }
 
-    fun forget(item: LibraryItem) = viewModelScope.launch { graph.db.library().delete(item.id) }
+    /** Take deleted files out of the Trash, and off Downloads. */
+    fun removeFromTrash(files: List<LibraryItem>) = viewModelScope.launch { graph.queue.forgetFiles(files) }
 
-    /** Save the sound of a saved video as a song, with the Settings audio choices. */
-    fun extractAudio(item: LibraryItem) = withStorage {
+    /** Save the sound of saved videos as songs, with the Settings audio choices. */
+    fun extractAudio(videos: List<LibraryItem>) = withStorage {
         viewModelScope.launch {
-            graph.queue.extractAudio(item, prefs.value.options("audio"))
+            videos.forEach { graph.queue.extractAudio(it, prefs.value.options("audio")) }
             say("Saving the audio")
         }
     }
@@ -491,11 +697,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** gfgLock's pairing screen, where the user picks a vault and types its password. */
     fun pairIntent(): Intent = graph.inbox.pairIntent()
 
-    /** Keep the vault gfgLock's pairing screen returned; new downloads then go into it. */
-    fun paired(data: Intent?) {
+    /** Keep the vault gfgLock's pairing screen returned; with [save], new downloads then go into it. */
+    fun paired(data: Intent?, save: Boolean = true) {
         val vault = graph.inbox.paired(data) ?: return
-        updatePrefs { it.copy(vaultId = vault.id, vaultName = vault.name, vaultFingerprint = vault.fingerprint, saveToVault = true) }
+        updatePrefs { it.copy(vaultId = vault.id, vaultName = vault.name, vaultFingerprint = vault.fingerprint, vaultNames = it.vaultNames + (vault.id to vault.name),
+            saveToVault = save) }
         say("Paired with ${vault.name}")
+    }
+
+    /** Move saved files into the paired vault, also while the app is left. */
+    fun moveToVault(files: List<LibraryItem>) {
+        if (files.isEmpty()) return
+        val vault = prefs.value.let { PairedVault(it.vaultId, it.vaultName, it.vaultFingerprint) }
+        say("Moving ${if (files.size == 1) "it" else "${files.size} files"} to ${vault.name}")
+        graph.scope.launch {
+            val done = graph.vaultMove.move(vault, files)
+            say(when {
+                done.problem.isNotEmpty() ->
+                    (if (done.moved > 0) "${done.moved} of ${files.size} moved to ${vault.name}. " else "") + done.problem.replaceFirstChar(Char::uppercase)
+                done.undeleted > 0 -> "In ${vault.name} now, but Android didn't allow taking ${if (done.undeleted == 1) "a file" else "${done.undeleted} files"} off the phone. Use the Files app."
+                else -> "Moved to ${vault.name}"
+            })
+        }
     }
 
     fun unpairVault() {
@@ -509,9 +732,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Open gfgLock (a vault's files are there, not in the phone's folders). */
     fun openGfgLockIntent(): Intent? = graph.inbox.openIntent()
 
-    fun signOut(site: Site) {
-        graph.signIns.signOut(site)
-        say("Signed out of ${site.label}")
+    /** Show the vault [id], or every vault with null, in gfgLock; its versions up to 0.1.0 can only be opened themselves. */
+    fun openVault(context: Context, id: String?) {
+        try {
+            context.startActivity(graph.inbox.vaultIntent(id))
+        } catch (error: ActivityNotFoundException) {
+            graph.inbox.openIntent()?.let(context::startActivity) ?: say("Requires gfgLock")
+        }
     }
 
     fun updatePrefs(change: (Preferences) -> Preferences) {
@@ -526,6 +753,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshToolsVersion() {
         if (tools.value.version.isNotEmpty() || tools.value.updating) return
         viewModelScope.launch { tools.update { it.copy(version = graph.ytdlp.version()) } }
+    }
+
+    /** Whether the DNS server is being tested. */
+    val testingDns: StateFlow<Boolean> get() = dnsTest.asStateFlow()
+    private val dnsTest = MutableStateFlow(false)
+
+    val blocker: StateFlow<BlockerState> get() = graph.blocker.flow
+
+    fun blockAds(on: Boolean) = graph.blocker.turn(on)
+
+    fun removeBlocker() = graph.blocker.remove()
+
+    fun blockAgain(site: String) = graph.blocker.allow(site, on = false, private = false)
+
+    /** Look for newer filter lists, and say how that went. */
+    fun updateBlocker() {
+        viewModelScope.launch {
+            val done = graph.blocker.update()
+            say(when {
+                done == null || (!done.changed && done.failures.isNotEmpty()) -> "Couldn't check for blocker updates. Check your connection and try again."
+                done.changed -> "The ad blocker is updated"
+                else -> "The ad blocker is up to date"
+            })
+        }
+    }
+
+    /** Ask the DNS server chosen in Settings for a site, and say how that went. */
+    fun testDns() {
+        val server = graph.settings.current.let { chosenDns(it.dns, it.dnsCustom) } ?: return
+        if (!dnsTest.compareAndSet(expect = false, update = true)) return
+        viewModelScope.launch {
+            try {
+                val took = withContext(Dispatchers.IO) { graph.secureDns.measure(server) }
+                say("The DNS server works ($took ms)")
+            } catch (error: IOException) {
+                Log.w(TAG, "the DNS server didn't answer", error)
+                say("The DNS server didn't answer")
+            } finally {
+                dnsTest.value = false
+            }
+        }
+    }
+
+    /** The answer to keeping yt-dlp up to date (F-Droid's build asks): a yes updates it now, and every day. */
+    fun answerToolUpdates(allowed: Boolean) {
+        graph.settings.update { it.copy(toolsAutoUpdate = allowed, toolsAsked = true) }
+        if (allowed) updateTools()
     }
 
     /** Update yt-dlp now (Settings > Download tools). */
@@ -602,6 +876,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private companion object {
         const val TAG = "MainViewModel"
         const val KEPT_READS = 4
+        const val ADDED = "Added to downloads"
+        const val UNREADABLE = "This link couldn't be read"
     }
 }
 

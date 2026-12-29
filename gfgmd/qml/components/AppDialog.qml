@@ -22,6 +22,8 @@ Dialog {
     modal: true
     focus: true
     anchors.centerIn: parent
+    leftPadding: Theme.spaceXl  // in line with the title
+    rightPadding: Theme.spaceXl
     // Fades in rising to its size, and fades out (still while motion is off).
     enter: Transition {
         NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motionMedium; easing.type: Theme.easeOut }

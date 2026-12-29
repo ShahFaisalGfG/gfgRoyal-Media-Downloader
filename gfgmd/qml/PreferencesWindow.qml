@@ -8,8 +8,8 @@ import QtQuick.Layouts
 import "components"
 
 // Preferences, saved as they are changed, in sections listed down the side (as in gfgLock). Theme is
-// previewed live and reconciled to the saved value when the window closes. showTools() opens it at
-// the Tools section (from the first-run card).
+// previewed live and reconciled to the saved value when the window closes. showSection(name) turns to a
+// section: Tools from the first-run card, Network from a page whose DNS server doesn't answer.
 AppWindow {
     id: prefsWin
 
@@ -40,7 +40,14 @@ AppWindow {
 
     function v(key) { prefsController.revision; return prefsController.value(key) }
     function save(key, value) { var update = {}; update[key] = value; prefsController.saveSettings(update) }
-    function showTools() { nav.currentIndex = prefsWin.sections.findIndex(section => section.name === "Tools") }
+    // Save a custom address, or say what is wrong with it; left empty, `box` goes back to what is in use.
+    function saveAddress(save, text, box) {
+        var wrong = text.trim().length > 0 ? save(text) : ""
+        if (wrong) prefsToast.show(wrong)
+        else if (text.trim().length === 0) box._sync()
+    }
+    // Not named show(): that would hide the window's own, which opens it.
+    function showSection(name) { nav.currentIndex = prefsWin.sections.findIndex(section => section.name === name) }
     // The subtitle languages saved as yt-dlp patterns ("en.*" is every kind of English), as plain codes.
     function subtitleCodes() {
         if (prefsWin.v("formats.subtitles") === "none") return []
@@ -72,6 +79,7 @@ AppWindow {
 
     Connections {
         target: prefsController
+        function onDnsTested(message) { if (prefsWin.visible) prefsToast.show(message) }
         function onSaveFinished(ok, message) {
             prefsWin._status = ok ? (message || "Saved.") : message
             prefsWin._failed = !ok
@@ -83,10 +91,11 @@ AppWindow {
             if (partsBox.currentValue !== prefsWin._partsBefore) partsBox.flash()
         }
     }
-    // While this window is the one in use, the app's notices show here (the main window shows them otherwise).
+    // While this window is open, the app's notices show here, else in the main window. `active` can't tell:
+    // it is also true for a hidden window while the window that owns it has the keyboard.
     Connections {
         target: appController
-        function onNotice(message) { if (prefsWin.active) prefsToast.show(message) }
+        function onNotice(message) { if (prefsWin.visible) prefsToast.show(message) }
     }
 
     ColumnLayout {
@@ -249,9 +258,9 @@ AppWindow {
                         title: "Startup"
 
                         SettingRow {
-                            label: "Start with Windows"
+                            label: "Start with " + appController.systemName
                             hint: "Opens in the tray."
-                            AppSwitch { checked: prefsWin.v("startup.start_with_windows"); accessibleName: "Start with Windows"; onToggled: prefsWin.save("startup.start_with_windows", checked) }
+                            AppSwitch { checked: prefsWin.v("startup.start_with_windows"); accessibleName: "Start with " + appController.systemName; onToggled: prefsWin.save("startup.start_with_windows", checked) }
                         }
                         SettingRow {
                             label: "Start in the tray"
@@ -354,6 +363,16 @@ AppWindow {
                             label: "Cut parts at the exact times"
                             hint: "Slower: the part is converted again."
                             AppSwitch { checked: prefsWin.v("formats.exact_cut"); accessibleName: "Cut parts at the exact times"; onToggled: prefsWin.save("formats.exact_cut", checked) }
+                        }
+                    }
+                    Card {
+                        Layout.fillWidth: true
+                        title: "Vaults"
+
+                        SettingRow {
+                            label: "Remove originals"
+                            hint: "Files you add to a vault move there."
+                            AppSwitch { checked: prefsWin.v("vaults.remove_originals"); accessibleName: "Remove originals"; onToggled: prefsWin.save("vaults.remove_originals", checked) }
                         }
                     }
                     Card {
@@ -617,7 +636,7 @@ AppWindow {
                         }
                         SettingRow {
                             label: "Keep the PC responsive"
-                            hint: "Leaves a processor thread free for Windows."
+                            hint: "Leaves a processor thread free for " + appController.systemName + "."
                             AppSwitch {
                                 checked: prefsWin.v("downloads.keep_responsive")
                                 accessibleName: "Keep the PC responsive"
@@ -803,9 +822,139 @@ AppWindow {
                             }
                         }
                         SettingRow {
+                            label: "DNS"
+                            hint: prefsWin.v("network.proxy") ? "The proxy looks sites up." : "For the Browser and downloads."
+                            fillControl: true
+                            enabled: !prefsWin.v("network.proxy")
+                            StyledComboBox {
+                                id: dnsBox
+                                Layout.fillWidth: true
+                                model: prefsController.options.dns
+                                value: prefsWin.v("network.dns")
+                                accessibleName: "DNS"
+                                onActivated: {
+                                    if (currentValue !== "custom") prefsWin.save("network.dns", currentValue)
+                                    else if (prefsController.saveCustomDns(prefsWin.v("network.dns_custom"))) dnsAddress.forceActiveFocus()
+                                }
+                            }
+                            AppButton {
+                                text: prefsController.testingDns ? "Testing" : "Test"
+                                Accessible.name: "Test the DNS server"
+                                enabled: !prefsController.testingDns && prefsWin.v("network.dns") !== "auto"
+                                onClicked: prefsController.testDns()
+                            }
+                        }
+                        SettingRow {
+                            label: "DNS server"
+                            fillControl: true
+                            visible: dnsBox.currentValue === "custom"
+                            enabled: !prefsWin.v("network.proxy")
+                            StyledTextField {
+                                id: dnsAddress
+                                Layout.fillWidth: true
+                                text: prefsWin.v("network.dns_custom")
+                                placeholderText: "https://dns.example/dns-query"
+                                accessibleName: "DNS server's address"
+                                onEditingFinished: prefsWin.saveAddress(prefsController.saveCustomDns, text, dnsBox)
+                            }
+                        }
+                        SettingRow {
                             label: "Connect over IPv4 only"
                             hint: "For slow or failing connections."
                             AppSwitch { checked: prefsWin.v("network.force_ipv4"); accessibleName: "Connect over IPv4 only"; onToggled: prefsWin.save("network.force_ipv4", checked) }
+                        }
+                    }
+                    Card {
+                        Layout.fillWidth: true
+                        title: "Browser"
+
+                        SettingRow {
+                            label: "Search engine"
+                            fillControl: true
+                            StyledComboBox {
+                                id: searchBox
+                                Layout.fillWidth: true
+                                model: prefsController.options.search
+                                value: prefsWin.v("browser.search")
+                                accessibleName: "Search engine"
+                                onActivated: {
+                                    if (currentValue !== "custom") prefsWin.save("browser.search", currentValue)
+                                    else if (prefsController.saveCustomSearch(prefsWin.v("browser.search_custom"))) searchAddress.forceActiveFocus()
+                                }
+                            }
+                        }
+                        SettingRow {
+                            label: "Search page"
+                            hint: "%s stands for the words."
+                            fillControl: true
+                            visible: searchBox.currentValue === "custom"
+                            StyledTextField {
+                                id: searchAddress
+                                Layout.fillWidth: true
+                                text: prefsWin.v("browser.search_custom")
+                                placeholderText: "https://site.example/?q=%s"
+                                accessibleName: "Search page's address"
+                                onEditingFinished: prefsWin.saveAddress(prefsController.saveCustomSearch, text, searchBox)
+                            }
+                        }
+                        SettingRow {
+                            label: "Block ads and trackers"
+                            hint: appController.onWindows ? "With uBlock Origin Lite and Ghostery." : "With the lists of uBlock Origin and Ghostery."
+                            AppSwitch { checked: prefsWin.v("browser.block_ads"); accessibleName: "Block ads and trackers"; onToggled: prefsWin.save("browser.block_ads", checked) }
+                        }
+                        SettingRow {
+                            label: "Blocker updates"
+                            hint: blockersController.versions || "Downloaded when the Browser first opens."
+                            AppButton {
+                                text: blockersController.updating ? "Checking" : "Check now"
+                                Accessible.name: "Check for blocker updates"
+                                enabled: !blockersController.updating
+                                onClicked: blockersController.checkNow()
+                            }
+                        }
+                        Repeater {
+                            model: blockersController.allowedSites
+                            delegate: SettingRow {
+                                id: allowedSite
+                                required property string modelData
+                                label: allowedSite.modelData
+                                hint: "Ads are allowed here."
+                                AppButton {
+                                    text: "Block"
+                                    Accessible.name: "Block ads on " + allowedSite.modelData
+                                    onClicked: blockersController.blockAgain(allowedSite.modelData)
+                                }
+                            }
+                        }
+                        SettingRow {
+                            label: "Videos in pages"
+                            hint: "H.264, HEVC, and AAC don't play here. They still download."
+                            visible: !appController.onWindows
+                        }
+                        SettingRow {
+                            label: "Browsing data"
+                            hint: "History, sign-ins, and site data from the Browser page."
+                            AppButton {
+                                text: "Clear"
+                                iconName: "delete"
+                                Accessible.name: "Clear browsing data"
+                                onClicked: clearDialog.open()
+                            }
+                        }
+                    }
+                    Card {
+                        Layout.fillWidth: true
+                        title: "Browser extension"
+
+                        SettingRow {
+                            label: "Chrome, Edge, Brave, Opera, and Vivaldi"
+                            hint: "Sends pages and sign-ins to the app."
+                            AppButton {
+                                text: "Install"
+                                iconName: "add"
+                                Accessible.name: "Install the browser extension"
+                                onClicked: extensionDialog.open()
+                            }
                         }
                     }
                 }
@@ -861,7 +1010,8 @@ AppWindow {
                                 StyledTextField {
                                     Layout.fillWidth: true
                                     text: prefsWin.v(customRow.modelData[1])
-                                    placeholderText: "C:\\Tools\\" + customRow.modelData[0].toLowerCase() + ".exe"
+                                    placeholderText: (appController.onWindows ? "C:\\Tools\\%1.exe" : "/usr/bin/%1")
+                                        .arg(customRow.modelData[0].toLowerCase())
                                     accessibleName: customRow.modelData[0] + " program file"
                                     onEditingFinished: prefsWin.save(customRow.modelData[1], text.trim())
                                 }
@@ -954,7 +1104,7 @@ AppWindow {
                     Card {
                         Layout.fillWidth: true
                         title: "Updates"
-                        description: updateController.canSelfUpdate ? "Only the app's name and version are sent to GitHub."
+                        description: updateController.canSelfUpdate ? "Nothing about you is sent to GitHub."
                             : "This copy can't update itself. It links to new versions."
 
                         SettingRow {
@@ -1078,8 +1228,33 @@ AppWindow {
         }
     }
 
+    AppDialog {
+        id: clearDialog
+        title: "Clear browsing data?"
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        defaultButton: Dialog.Cancel
+        width: 420
+        onAccepted: browserController.clearData()
+        Component.onCompleted: clearDialog.standardButton(Dialog.Ok).text = "Clear"
+        Text {
+            textFormat: Text.PlainText
+            width: parent.width
+            text: "Sites opened in Browser sign you out. The Sign-ins page stays as it is."
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.fontBody
+            color: Theme.text
+            wrapMode: Text.WordWrap
+        }
+    }
+
+    ExtensionDialog {
+        id: extensionDialog
+        width: Math.min(prefsWin.width - 2 * Theme.spaceXl, 520)
+    }
+
     FolderDialog {
         id: folderDialog
+        currentFolder: appController.documentsFolder
         // The setting the chosen folder is saved to: the video, audio, or pictures folder.
         property string key: "downloads.folder"
         title: folderDialog.key === "downloads.audio_folder" ? "Choose the audio folder"

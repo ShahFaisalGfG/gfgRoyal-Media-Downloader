@@ -53,6 +53,24 @@ class CookiesTest {
     }
 
     @Test
+    fun theBrowsersSessionIsComparedByItsAccountAlone() {
+        val web = cookiesFromHeader("SAPISID=s1; PREF=other", ".youtube.com", 0)
+        assertEquals(WebSession.NEW, compareSession(web, null, youtube))
+        assertEquals("only the page's settings differ", WebSession.SAME, compareSession(web, jar(), youtube))
+        assertEquals(WebSession.CHANGED, compareSession(cookiesFromHeader("SAPISID=s2", ".youtube.com", 0), jar(), youtube))
+        assertEquals("a sign-in that can't be read is replaced", WebSession.CHANGED, compareSession(web, emptyList(), youtube))
+        assertEquals(WebSession.NONE, compareSession(cookiesFromHeader("PREF=1", ".youtube.com", 0), jar(), youtube))
+    }
+
+    @Test
+    fun aGuestsCookiesAreNoAccount() {
+        val reddit = siteByKey("reddit")!!
+        assertEquals(WebSession.NONE, compareSession(cookiesFromHeader("token_v2=guest", ".reddit.com", 0), null, reddit))
+        assertEquals(WebSession.NEW, compareSession(cookiesFromHeader("token_v2=t; reddit_session=me", ".reddit.com", 0), null, reddit))
+        assertTrue(reddit.showsAccount && !siteByKey("soundcloud")!!.showsAccount && !siteByKey("pixiv")!!.showsAccount)
+    }
+
+    @Test
     fun webViewCookiesGetTheirSitesDomain() {
         val cookies = cookiesFromHeader("SAPISID=abc; PREF=f6=1&tz=x;  ; bad", ".youtube.com", future)
         assertEquals(listOf("SAPISID" to "abc", "PREF" to "f6=1&tz=x"), cookies.map { it.name to it.value })

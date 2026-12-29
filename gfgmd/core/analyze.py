@@ -11,7 +11,7 @@ from typing import Any, Callable, Iterable
 from gfgmd.core.command import Auth, analyze_command, list_command, run_marker
 from gfgmd.core.errors import Failure, classify
 from gfgmd.core.options import DownloadOptions
-from gfgmd.core.progress import is_container, parse_line, pick_thumbnail, title_from_url
+from gfgmd.core.progress import entry_id, is_container, parse_line, pick_thumbnail, title_from_url
 from gfgmd.core.runner import run_to_completion
 from gfgmd.core.tools import ToolSet
 
@@ -122,11 +122,14 @@ def parse_info(info: dict[str, Any], options: DownloadOptions | None = None) -> 
         result.entries = [entry for entry in (entry_from(data, position) for position, data in enumerate(entries, start=1))
                           if entry is not None]
         return result
+    if info.get("extractor") == "html5" and str(info.get("id")).endswith("-1"):
+        result.title = result.title.removesuffix(" (1)")  # a page's only video (command.ONLY_VIDEO)
     formats = [fmt for fmt in info.get("formats") or [] if isinstance(fmt, dict)]
     heights = set()
     for fmt in formats:
         width, height = fmt.get("width"), fmt.get("height")
-        if fmt.get("vcodec") not in (None, "none") and isinstance(height, int) and height > 0:
+        # Some sites (PeerTube's) name no codec: like yt-dlp, take a file for video unless it says it has none.
+        if fmt.get("vcodec") != "none" and isinstance(height, int) and height > 0:
             heights.add(min(height, width) if isinstance(width, int) and width > 0 else height)
     result.heights = sorted(heights, reverse=True)
     result.audio_tracks = audio_tracks(formats)
@@ -159,13 +162,15 @@ def chapters_of(info: dict[str, Any]) -> list[Chapter]:
 
 
 def entry_from(entry: dict[str, Any], position: int) -> Entry | None:
-    """One listed video as an Entry (`position` is its place when yt-dlp doesn't number it); None without an ID."""
-    if not entry.get("id"):
+    """One listed video as an Entry (`position` is its place when yt-dlp doesn't number it); None when nothing
+    tells it from the others."""
+    known = entry_id(entry)
+    if not known:
         return None
     url = str(entry.get("url") or entry.get("webpage_url") or "")
     return Entry(
-        id=str(entry["id"]),
-        title=str(entry.get("title") or title_from_url(url) or entry["id"]),
+        id=known,
+        title=str(entry.get("title") or title_from_url(url) or known),
         index=int(entry.get("playlist_index") or position),
         duration=_number(entry.get("duration")),
         url=url,
@@ -202,21 +207,12 @@ def audio_tracks(formats: list[dict[str, Any]]) -> list[AudioTrack]:
 
 
 def estimate_size(formats: list[dict[str, Any]], options: DownloadOptions) -> int:
-    """Roughly how many bytes the chosen quality takes: the best fitting video plus the best audio."""
-    def size(fmt: dict[str, Any]) -> int:
-        return int(_number(fmt.get("filesize")) or _number(fmt.get("filesize_approx")))
-    audio = [size(fmt) for fmt in formats if fmt.get("vcodec") == "none" and fmt.get("acodec") not in (None, "none")]
-    best_audio = max(audio, default=0)
-    if options.kind == "audio":
-        return best_audio
-    cap = options.max_height or 100_000
-    videos = [fmt for fmt in formats if fmt.get("vcodec") not in (None, "none") and isinstance(fmt.get("height"), int)]
-    fitting = [fmt for fmt in videos if min(int(fmt["height"]), int(fmt.get("width") or fmt["height"])) <= cap]
-    if not fitting:
-        return best_audio
-    best_height = max(min(int(fmt["height"]), int(fmt.get("width") or fmt["height"])) for fmt in fitting)
-    top = [size(fmt) for fmt in fitting if min(int(fmt["height"]), int(fmt.get("width") or fmt["height"])) == best_height]
-    return max(top, default=0) + best_audio
+    """Estimate the chosen download size from the available formats."""
+    if options.kind == "video":
+        return chosen_size(formats, options.max_height or 100_000, options.codec_profile)
+    return max((int(_number(fmt.get("filesize")) or _number(fmt.get("filesize_approx")))
+                for fmt in formats if fmt.get("vcodec") == "none" and fmt.get("acodec") not in (None, "none")),
+               default=0)
 
 
 # The order each choice of video format takes a quality's streams in (command.SORT_PROFILES).
@@ -227,8 +223,8 @@ _CODEC_ORDER = {"balanced": ("avc", "h264", "hev", "hvc", "h265", "vp9", "vp09",
 
 def chosen_size(formats: list[dict[str, Any]], height: int, profile: str = "balanced") -> int:
     """How many bytes a download of one quality takes, by the rule the download follows (format_selector,
-    format_sort): the best picture-only stream up to that height with its sound, or, where a site has
-    none, the best file that holds both. Plain files come before pieces, then the preferred codec."""
+    format_sort): rank all fitting video, including files with audio. At equal resolutions, prefer
+    picture-only streams. Add the audio size only when the chosen video needs it."""
     def size(fmt: dict[str, Any]) -> int:
         return int(_number(fmt.get("filesize")) or _number(fmt.get("filesize_approx")))
 
@@ -243,19 +239,19 @@ def chosen_size(formats: list[dict[str, Any]], height: int, profile: str = "bala
         order = _CODEC_ORDER[profile]
         return next((place for place, name in enumerate(order) if codec.startswith(name)), len(order))
 
-    videos = [fmt for fmt in formats if fmt.get("vcodec") not in (None, "", "none") and 0 < shorter(fmt) <= height]
-    silent = [fmt for fmt in videos if fmt.get("acodec") == "none"]
-    if not videos:
-        return 0
-    video = min(silent or videos, key=lambda fmt: (-shorter(fmt), in_pieces(fmt), rank(str(fmt["vcodec"])),
-                                                   -_number(fmt.get("fps")), -size(fmt)))
-    if not silent or not size(video):
-        return size(video)
-    sounds = [fmt for fmt in formats if fmt.get("vcodec") == "none" and fmt.get("acodec") not in (None, "", "none")
-              and not str(fmt.get("format_id") or "").endswith("-drc")]
-    sound = min(sounds, key=lambda fmt: (in_pieces(fmt), not str(fmt["acodec"]).startswith("mp4a"), -size(fmt)),
+    sounds = [fmt for fmt in formats if fmt.get("vcodec") == "none" and fmt.get("acodec") not in (None, "", "none")]
+    sound = min(sounds, key=lambda fmt: ("drc" in str(fmt.get("format_id") or ""), in_pieces(fmt),
+                                         not str(fmt["acodec"]).startswith("mp4a"), -size(fmt)),
                 default=None)
-    return size(video) + (size(sound) if sound else 0)
+    videos = [fmt for fmt in formats if fmt.get("vcodec") != "none" and 0 < shorter(fmt) <= height]
+    if sound is None:
+        # A quick page read can list only picture streams. Their sizes are still useful in the preview.
+        videos = [fmt for fmt in videos if fmt.get("acodec") != "none"] or videos
+    video = min(videos, key=lambda fmt: (-shorter(fmt), fmt.get("acodec") != "none", in_pieces(fmt), rank(str(fmt.get("vcodec"))),
+                                        -_number(fmt.get("fps")), -size(fmt)), default=None)
+    if video is None or not size(video):
+        return 0
+    return size(video) + (size(sound) if sound is not None and video.get("acodec") == "none" else 0)
 
 
 def items_spec(indices: Iterable[int]) -> str:

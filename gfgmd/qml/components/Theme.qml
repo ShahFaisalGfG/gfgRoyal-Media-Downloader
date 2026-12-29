@@ -35,12 +35,15 @@ QtObject {
     readonly property var iconMotions: ({
         download: "dip", downArrow: "dip", "import": "dip",
         chevronRight: "right", next: "right", forward: "right", skip: "right", openExternal: "right",
-        previous: "left", rewind: "left",
+        previous: "left", rewind: "left", back: "left", onward: "right",
         up: "lift", folder: "lift", folderOpen: "lift", chevronUp: "lift",
         sync: "spin", refresh: "spin", repeatAll: "spin", repeatOne: "spin", rotate: "spin",
         settings: "turn", repair: "turn", close: "quarter", cancel: "quarter", clear: "quarter",
         play: "pulse", pause: "pulse", stop: "pulse", bell: "pulse"
     })
+
+    // A web page (the Browser page's) covers part of the main window: popups there need their own windows.
+    property bool overWebPage: false
 
     // ── Surfaces ─────────────────────────────────────────────────────────────
     // Windows 11's neutral greys. On Windows 11 the window itself is Mica (ui/window_chrome.py) and
@@ -92,6 +95,9 @@ QtObject {
     readonly property color warning:    dark ? "#e0b341" : "#8a5a00"
     readonly property color warningSoft: dark ? "#332a16" : "#fbf2dd"
     readonly property color focusRing:   dark ? "#fda4af" : "#be123c"
+    // The groups of the Browser's tabs, the same as on Android, and the text on them.
+    readonly property list<color> tabSetColors: ["#e8629a", "#9b7bea", "#4f9cf0", "#45b483", "#e6a33a", "#e5645c"]
+    readonly property color onTabSet: "#141414"
     // Smart Mode's lit bulb: a golden glass, with its edge, base, and rays in a deeper gold that
     // stands out from the warm tint (warningSoft) behind it.
     readonly property color bulbLit:     dark ? "#ffcc33" : "#f5b800"
@@ -132,11 +138,16 @@ QtObject {
     // ── Typography (pixel sizes) ─────────────────────────────────────────────
     // Windows 11's Segoe UI Variable in its optical sizes, as Windows draws its own text: Text for
     // body text, Small for captions and chips (open and sturdy at 10 to 12 px), Display for titles
-    // (tighter at 18 px and up). Windows 10 has plain Segoe UI for all three.
+    // (tighter at 18 px and up). Windows 10 has plain Segoe UI for all three, and Linux its
+    // desktop's own font.
     readonly property bool _variableFont: Qt.fontFamilies().indexOf("Segoe UI Variable Text") >= 0
-    readonly property string fontFamily: _variableFont ? "Segoe UI Variable Text" : "Segoe UI"
-    readonly property string fontFamilySmall: _variableFont ? "Segoe UI Variable Small" : "Segoe UI"
-    readonly property string fontFamilyDisplay: _variableFont ? "Segoe UI Variable Display" : "Segoe UI"
+    readonly property bool _windows: Qt.platform.os === "windows"
+    readonly property string _plainFont: _windows ? "Segoe UI" : Qt.application.font.family
+    readonly property string fontFamily: _variableFont ? "Segoe UI Variable Text" : _plainFont
+    readonly property string fontFamilySmall: _variableFont ? "Segoe UI Variable Small" : _plainFont
+    // For a key or a code that is read letter by letter.
+    readonly property string fontFamilyFixed: _windows ? "Consolas" : "monospace"
+    readonly property string fontFamilyDisplay: _variableFont ? "Segoe UI Variable Display" : _plainFont
     // Windows 11's type ramp: caption 12, body 14, subtitle, title.
     readonly property int fontCaption: 12
     readonly property int fontBody: 14
@@ -172,6 +183,8 @@ QtObject {
     readonly property int thumbLargeWidth: 128
     readonly property int thumbLargeHeight: 72
     readonly property int thumbSmallWidth: 112
+    // The narrowest a card in a grid gets; the cards of a row share what is left.
+    readonly property int cardWidth: 200
     readonly property int thumbSmallHeight: 63
 
     // ── Scroll bars (AppScrollBar) ───────────────────────────────────────────
@@ -198,6 +211,7 @@ QtObject {
     readonly property int focusTipTimeout: 5000
 
     // ── Icons (Segoe Fluent Icons on Windows 11, MDL2 Assets on Windows 10) ──
+    readonly property bool segoeIcons: _windows
     readonly property string iconFont: Qt.fontFamilies().indexOf("Segoe Fluent Icons") >= 0
         ? "Segoe Fluent Icons" : "Segoe MDL2 Assets"
     readonly property var icons: ({
@@ -213,11 +227,12 @@ QtObject {
         settings: "\uE713",
         info: "\uE946",
         completed: "\uE930",
-        checkMark: "\uE73E",
         check: "\uE73E",
         error: "\uEA39",
         warning: "\uE7BA",
         refresh: "\uE72C",
+        back: "\uE72B",
+        onward: "\uE72A",
         sync: "\uE895",
         download: "\uE896",
         chevronDown: "\uE70D",
@@ -226,6 +241,7 @@ QtObject {
         openExternal: "\uE8A7",
         more: "\uE712",
         globe: "\uE774",
+        home: "\uE80F",
         video: "\uE714",
         audio: "\uE8D6",
         menu: "\uE700",
@@ -234,6 +250,8 @@ QtObject {
         pause: "\uE769",
         stop: "\uE71A",
         folder: "\uE8B7",
+        file: "\uE7C3",
+        grid: "\uF0E2",
         folderOpen: "\uE838",
         link: "\uE71B",
         paste: "\uE77F",
@@ -245,6 +263,11 @@ QtObject {
         lock: "\uE72E",
         unlock: "\uE785",
         shield: "\uEA18",
+        hide: "\uED1A",
+        view: "\uE890",
+        save: "\uE74E",
+        print: "\uE749",
+        newFolder: "\uE8F4",
         search: "\uE721",
         filter: "\uE71C",
         calendar: "\uE787",
@@ -274,6 +297,8 @@ QtObject {
         forward: "\uEB9D",
         lyrics: "\uE8E4",
         pin: "\uE718",
+        heart: "\uEB51",
+        heartFilled: "\uEB52",
         unpin: "\uE77A",
         photo: "\uE91B",
         rotate: "\uE7AD",
@@ -315,6 +340,80 @@ QtObject {
         shuffle: ["\uEF36", "\uEF36"],
         repeatAll: ["\uF171", "\uF171"],
         repeatOne: ["\uEF33", "\uEF33"],
-        shield: ["\uF6BE", "\uF6C7"]
+        hide: ["\uE5F5", "\uE602"],
+        shield: ["\uF6BE", "\uF6C7"],
+        // The rest are drawn from here on Linux only.
+        add: ["\uF109", "\uF109"],
+        remove: ["\uEBD0", "\uEBCA"],
+        delete: ["\uF34C", "\uF34C"],
+        clear: ["\uF36D", "\uF36D"],
+        cancel: ["\uF369", "\uF369"],
+        close: ["\uF369", "\uF369"],
+        minimize: ["\uEBD0", "\uEBCA"],
+        maximize: ["\uE7EB", "\uE7F9"],
+        restore: ["\uEB96", "\uEB9F"],
+        info: ["\uF4A3", "\uF4AA"],
+        completed: ["\uF298", "\uF298"],
+        check: ["\uF294", "\uF294"],
+        error: ["\uF3F1", "\uF3F0"],
+        warning: ["\uF869", "\uF881"],
+        refresh: ["\uF13D", "\uF13D"],
+        back: ["\uF15B", "\uF15B"],
+        onward: ["\uF181", "\uF181"],
+        chevronDown: ["\uF2A3", "\uF2A3"],
+        chevronUp: ["\uF2B6", "\uF2B6"],
+        chevronRight: ["\uF2B0", "\uF2B0"],
+        openExternal: ["\uF582", "\uF58C"],
+        more: ["\uE824", "\uE832"],
+        home: ["\uF480", "\uF487"],
+        menu: ["\uF560", "\uF56A"],
+        play: ["\uF605", "\uF60F"],
+        pause: ["\uF5A1", "\uF5AB"],
+        stop: ["\uF72A", "\uF742"],
+        folder: ["\uF418", "\uF41C"],
+        file: ["\uF378", "\uF378"],
+        grid: ["\uF462", "\uF466"],
+        folderOpen: ["\uF42E", "\uF432"],
+        link: ["\uF4E4", "\uF4EE"],
+        paste: ["\uF2D5", "\uF2D5"],
+        copy: ["\uF32B", "\uF32B"],
+        history: ["\uF47E", "\uF485"],
+        account: ["\uF5BD", "\uF5C7"],
+        lock: ["\uE78F", "\uE79D"],
+        unlock: ["\uE795", "\uE7A3"],
+        view: ["\uE5F2", "\uE5FF"],
+        save: ["\uF67F", "\uF689"],
+        print: ["\uF62A", "\uF634"],
+        newFolder: ["\uF41C", "\uF420"],
+        search: ["\uF68F", "\uF699"],
+        filter: ["\uF406", "\uF405"],
+        calendar: ["\uE24E", "\uE262"],
+        clock: ["\uF2DD", "\uF2DD"],
+        live: ["\uF4F0", "\uF4FA"],
+        subtitles: ["\uEBCC", "\uEBC6"],
+        power: ["\uF60E", "\uF618"],
+        moon: ["\uF87D", "\uF895"],
+        up: ["\uF19B", "\uF19B"],
+        downArrow: ["\uF148", "\uF148"],
+        skip: ["\uF569", "\uF573"],
+        import: ["\uF159", "\uF159"],
+        fullscreen: ["\uE684", "\uE691"],
+        exitFullscreen: ["\uE687", "\uE694"],
+        volume: ["\uEB42", "\uEB4B"],
+        mute: ["\uEB4A", "\uEB53"],
+        previous: ["\uF628", "\uF632"],
+        next: ["\uF569", "\uF573"],
+        rewind: ["\uF674", "\uF67E"],
+        forward: ["\uF3FE", "\uF3FD"],
+        lyrics: ["\uF800", "\uF819"],
+        pin: ["\uF601", "\uF60B"],
+        heart: ["\uF479", "\uF47D"],
+        heartFilled: ["\uF479", "\uF47D"],
+        unpin: ["\uF603", "\uF60D"],
+        rotate: ["\uF185", "\uF185"],
+        zoomIn: ["\uF8C4", "\uF8DC"],
+        zoomOut: ["\uF8C6", "\uF8DE"],
+        fitPage: ["\uF58F", "\uF599"],
+        slideshow: ["\uEB1E", "\uEB27"]
     })
 }

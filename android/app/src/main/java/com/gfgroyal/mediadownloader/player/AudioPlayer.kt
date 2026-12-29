@@ -12,6 +12,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.gfgroyal.mediadownloader.data.LibraryItem
 import com.gfgroyal.mediadownloader.data.playQueue
+import com.gfgroyal.mediadownloader.ui.FilePictures
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -26,8 +27,8 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** A song in the queue: its Library item (below zero for one another app opened), its title, and its cover's address. */
-data class QueuedSong(val id: Long, val title: String, val artwork: String)
+/** A song in the queue: its Library item (below zero for one another app opened), its title, its cover's address, and its own. */
+data class QueuedSong(val id: Long, val title: String, val artwork: String, val uri: String)
 
 /** What the audio player is doing, for the mini player, the player screen, and the playing list row. */
 data class AudioState(
@@ -64,6 +65,9 @@ class AudioPlayer(private val context: Context, private val library: suspend () 
     val state: StateFlow<AudioState> = current.asStateFlow()
     private var controller: MediaController? = null
     private var ticker: Job? = null
+
+    /** Where each queued song is: the session gives its items back without their addresses. */
+    private var places: Map<Long, String> = emptyMap()
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = publish(player)
@@ -102,6 +106,7 @@ class AudioPlayer(private val context: Context, private val library: suspend () 
         scope.launch {
             try {
                 val player = connect()
+                places = songs.associate { it.id to it.uri }
                 player.setMediaItems(songs.map(::mediaItem), index, 0)
                 player.prepare()
                 player.play()
@@ -150,6 +155,7 @@ class AudioPlayer(private val context: Context, private val library: suspend () 
     fun stop() = with {
         it.stop()
         it.clearMediaItems()
+        FilePictures.forget()
     }
 
     private fun with(action: (MediaController) -> Unit) {
@@ -161,7 +167,7 @@ class AudioPlayer(private val context: Context, private val library: suspend () 
         val meta = player.mediaMetadata
         val queue = (0 until player.mediaItemCount).mapNotNull { at ->
             val song = player.getMediaItemAt(at)
-            song.mediaId.toLongOrNull()?.let { QueuedSong(it, song.mediaMetadata.title?.toString().orEmpty(), song.mediaMetadata.artworkUri?.toString().orEmpty()) }
+            song.mediaId.toLongOrNull()?.let { QueuedSong(it, song.mediaMetadata.title?.toString().orEmpty(), song.mediaMetadata.artworkUri?.toString().orEmpty(), places[it].orEmpty()) }
         }
         // The same picture keeps its bytes, so the screen doesn't load it again.
         val art = meta.artworkData?.let { data -> current.value.artworkData?.takeIf { it.contentEquals(data) } ?: data }

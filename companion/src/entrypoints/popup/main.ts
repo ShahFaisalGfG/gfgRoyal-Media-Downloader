@@ -112,7 +112,7 @@ async function main(): Promise<void> {
     return;
   }
   const reply = await ask({ type: 'ping' });
-  setStatus(reply.ok ? 'ok' : 'error', reply.ok ? `Connected to the app (version ${reply.version ?? ''}).` : reply.message ?? NOT_INSTALLED);
+  setStatus(reply.ok ? 'ok' : 'error', reply.ok ? 'Connected to the app.' : reply.message ?? NOT_INSTALLED);
 }
 
 void main();

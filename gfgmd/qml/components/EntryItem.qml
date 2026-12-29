@@ -16,6 +16,7 @@ Rectangle {
     signal menuRequested(int jobId, string itemId)
     // Play this saved video, with the rest of its playlist queued after it.
     signal playRequested(int jobId, string path)
+    signal downloadAgainRequested(string url, string kind)
 
     required property int index
     required property int jobId
@@ -37,14 +38,17 @@ Rectangle {
     required property bool canResumeItem
     required property bool canFirstItem
     required property bool canRetryItem
+    required property bool deleted
+    required property bool canRedownload
+    required property bool inVault
     property bool current: false
 
     readonly property bool _active: entry.entryState === "active"
     readonly property string _noun: MediaKind.noun(entry.kind)
     readonly property color _tone: {
         switch (entry.entryState) {
-        case "done":     return Theme.success
-        case "archived": return Theme.success
+        case "done":
+        case "archived": return entry.deleted ? Theme.textMuted : Theme.success
         case "failed":   return Theme.danger
         case "skipped":
         case "deferred": return Theme.warning
@@ -54,8 +58,8 @@ Rectangle {
     }
     readonly property string _icon: {
         switch (entry.entryState) {
-        case "done":     return "completed"
-        case "archived": return "history"
+        case "done":     return entry.deleted ? "delete" : "completed"
+        case "archived": return entry.deleted ? "delete" : "history"
         case "failed":   return "error"
         case "skipped":  return "skip"
         case "deferred": return "clock"
@@ -85,7 +89,7 @@ Rectangle {
     RowLayout {
         anchors.fill: parent
         // Indented under its download's thumbnail, so the rows read as that download's.
-        anchors.leftMargin: Theme.spaceSm + Theme.indent
+        anchors.leftMargin: Theme.spaceSm + (entry.inVault ? 2 : 1) * Theme.indent
         anchors.rightMargin: Theme.spaceSm
         spacing: Theme.spaceSm
 
@@ -103,8 +107,10 @@ Rectangle {
             Layout.preferredWidth: Theme.thumbSmallWidth
             Layout.preferredHeight: Theme.thumbSmallHeight
             source: entry.thumbnail
+            secret: entry.inVault
             kind: entry.kind
             duration: entry.duration
+            opacity: entry.deleted ? 0.75 : 1
             playable: entry.lastFile.length > 0
             onPlayRequested: entry.playRequested(entry.jobId, entry.lastFile)
         }
@@ -121,7 +127,7 @@ Rectangle {
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontBody
                 // Not saved and not on its way: dimmed.
-                color: ["pending", "held", "skipped"].indexOf(entry.entryState) >= 0 ? Theme.textMuted : Theme.text
+                color: entry.deleted || ["pending", "held", "skipped"].indexOf(entry.entryState) >= 0 ? Theme.textMuted : Theme.text
                 wrapMode: Text.Wrap
                 maximumLineCount: 2
                 elide: Text.ElideRight
@@ -209,6 +215,14 @@ Rectangle {
             iconName: "refresh"
             toolTipText: "Try this " + entry._noun + " again"
             onClicked: queueController.retryEntry(entry.jobId, entry.itemId)
+        }
+        AppButton {
+            visible: entry.canRedownload && entry.deleted
+            kind: "ghost"
+            compact: true
+            iconName: "download"
+            toolTipText: "Download again"
+            onClicked: entry.downloadAgainRequested(entry.url, entry.kind)
         }
         AppButton {
             kind: "ghost"

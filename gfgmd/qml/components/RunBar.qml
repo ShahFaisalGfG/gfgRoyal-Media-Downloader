@@ -1,16 +1,13 @@
 // qmllint disable unqualified
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 
-// The window's footer: what the queue is doing, overall progress and speed, pause or resume all,
-// what to do when everything is finished, and (between downloads) the app's update notice.
+// The footer of the Downloads page: what the queue is doing and its speed, pause or resume all, what to do
+// when everything is finished, and (between downloads) the app's update notice.
 Rectangle {
     id: bar
 
     property var updates: null
-    // Whether the Downloads page shows: its rows have progress bars of their own.
-    property bool onDownloads: false
 
     readonly property bool _busy: queueController.runningCount > 0
     // Too narrow for every button's text.
@@ -64,14 +61,6 @@ Rectangle {
                 Accessible.role: Accessible.StaticText
                 Accessible.name: text
             }
-            ProgressBar {
-                Layout.fillWidth: true
-                visible: bar._busy && !bar.onDownloads
-                from: 0
-                to: 1
-                value: queueController.progress
-                Accessible.name: "Overall progress"
-            }
             UpdateNotice {
                 Layout.fillWidth: true
                 controller: bar.updates
@@ -108,7 +97,7 @@ Rectangle {
         }
 
         AppButton {
-            visible: bar.onDownloads && queueController.finishedCount > 0
+            visible: queueController.finishedCount > 0
             kind: "ghost"
             text: "Clear finished"
             iconName: "clear"

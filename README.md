@@ -8,7 +8,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D4.svg)](#download--install)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011%20%7C%20Linux-0078D4.svg)](#download--install)
 [![Tests](https://github.com/ShahFaisalGfG/gfgRoyal-Media-Downloader/actions/workflows/tests.yml/badge.svg)](.github/workflows/tests.yml)
 
 </div>
@@ -31,6 +31,7 @@ It grew out of YouTube Video Downloader, an earlier command-line script. Version
 - [Download & Install](#download--install)
 - [Quick Start](#quick-start)
 - [Search](#search)
+- [Browser](#browser)
 - [Video and Audio Formats](#video-and-audio-formats)
 - [Lyrics](#lyrics)
 - [Extract Audio](#extract-audio)
@@ -41,7 +42,7 @@ It grew out of YouTube Video Downloader, an earlier command-line script. Version
 - [Shorts, Reels, and Other Sites](#shorts-reels-and-other-sites)
 - [Signing In to Sites](#signing-in-to-sites)
 - [Subscriptions](#subscriptions)
-- [Vault](#vault)
+- [Vaults](#vaults)
 - [Scheduling and When-Done](#scheduling-and-when-done)
 - [Live Streams](#live-streams)
 - [Companion Browser Extension](#companion-browser-extension)
@@ -76,6 +77,7 @@ It grew out of YouTube Video Downloader, an earlier command-line script. Version
 - 🎵 **Music your way**: MP3 at 320 kbps by default, or 64 to 256 kbps, M4A, Opus, OGG, lossless FLAC or WAV, or the site's own stream; the thumbnail becomes a square album cover, and artist and title go in the tags
 - 🎤 **Synced lyrics**: songs get a timed `.lrc` file from the site's captions, or from LRCLIB when the length matches, and plain lyrics in the file's tags
 - 🔎 **Search**: type words in the search box to search YouTube, or YouTube Music's songs with Audio chosen, and download one result or several
+- 🌐 **Browser**: open a page, watch its video, and choose **Download** without leaving the app, up to the quality the page's own player uses, with tabs, a speed dial, and ads and trackers blocked; **Incognito** leaves no history, cookies, or sign-ins behind
 - ✂️ **Parts and chapters**: download only part of a video by its times or one of its chapters, or save one file per chapter (an album video becomes one song each, numbered and tagged)
 - 🖼️ **Pictures**: a post's pictures saved with its videos (Instagram, X, Reddit, Pinterest, TikTok, Facebook, Tumblr, Bluesky), a post with pictures only, picture sites (pixiv, DeviantArt, Imgur, ArtStation, Flickr), and direct links to pictures
 - 🟢 **Spotify**: playlists, albums, and songs, each song found on YouTube and saved as "Artist - Title" with Spotify's title, artists, album, track number, and cover
@@ -85,13 +87,13 @@ It grew out of YouTube Video Downloader, an earlier command-line script. Version
 - 🗂️ **A full queue**: several downloads at once, per-site limits, pause, resume, retry, reorder, and progress on the taskbar; a playlist, channel, or subscription lists every video under it, each saved, waiting, or downloading, and **Videos at once** downloads up to four of one list's videos side by side
 - ⏯️ **Resumable**: partial files continue, finished videos are skipped through per-playlist archives, and interrupted downloads resume when the app starts again
 - 🔁 **Knows when to retry**: dropped connections retry with growing waits; a video whose server stops answering waits while the rest of its playlist downloads; a signed-in playlist's video that fails with the sign-in is downloaded once more without it; private, removed, or region-locked videos are skipped instead of retried forever; a sign-in request or a full disk stops and tells you why
-- 🔑 **Website sign-ins**: one click opens the site in your own browser; sign in and click Done, and your private playlists, Watch later, Liked videos, and members-only or age-restricted videos download; sign-ins stay encrypted on your PC
-- 🛡️ **Vault**: save new downloads straight into a gfgLock vault, an encrypted space with its own password, even while it is locked; the app keeps no record of them
+- 🔑 **Website sign-ins**: sign in to a site in the app's Browser, and downloads use it by themselves: your private playlists, Watch later, Liked videos, and members-only or age-restricted videos download; sign-ins stay encrypted on your PC
+- 🛡️ **Vaults**: encrypted spaces with their own passwords, made and opened inside the app through gfgLock; new downloads can go straight into one, even while it is locked, and the app keeps no record of them
 - 🔔 **Subscriptions**: watch channels and playlists and download new uploads on a schedule, without downloading anything twice
 - 🕑 **Scheduling**: start the queue at a set time, limit the speed by time of day, and sleep or shut down the PC when everything is done
 - 🔴 **Live streams**: record from the start, or wait for a scheduled stream or premiere and record it when it begins
 - 🧩 **Companion extension**: send the page you are watching to the app, or sign a site in, from Chrome, Edge, Opera, Brave, or Vivaldi
-- 🗄️ **Library**: every finished download, searchable, in **All**, **Videos**, **Audio**, and **Pictures** tabs that count what each holds, with each playlist, channel, and post grouped in its own order, and Play or View, Play all, show in folder, extract audio, download again, and Recycle Bin
+- 🗄️ **Library**: every finished download, searchable, in **All**, **Videos**, **Audio**, and **Pictures** tabs that count what each holds, as a list or a grid, with each playlist, channel, and post grouped in its own order, and Play or View, Play all, show in folder, extract audio, download again, move to a vault, and Recycle Bin; a **Trash** tab lists deleted files, to download again
 - ⌨️ **Command line**: `gfgmd` keeps the original script's options and exit codes for scripts and scheduled tasks
 - 🎨 **Built for everyday use**: light and dark themes, buttons and switches that ease between states (still when Windows' Animation effects is off), keyboard shortcuts, tooltips on icon buttons and the choices that need explaining, tray icon, notifications, and in-app updates
 
@@ -135,11 +137,15 @@ It installs for your account; add `--scope machine` for every account on the PC.
 | `gfgRoyal-Media-Downloader_<version>_system_installer.exe` | You want it for every account on the PC |
 | `gfgRoyal-Media-Downloader_<version>_portable.exe` | You want one file that runs from anywhere and keeps its data beside itself |
 | `gfgRoyal-Media-Downloader_<version>_portable.7z` | The same, unpacked, with `gfgmd.exe` included |
-| `gfgRoyal-Media-Downloader-Companion_<version>_chrome.zip` | The companion browser extension (see [below](#companion-browser-extension)) |
+| `gfgRoyal-Media-Downloader-Companion_<version>_chrome.zip` | The companion browser extension as a zip; the app carries it and [sets it up](#companion-browser-extension), so you don't need this file |
 
 The Windows files are signed as the [Code signing policy](#code-signing-policy) describes, and the installers show the [privacy policy](PRIVACY.md) before they install.
 
-Windows 10 version 1809 or later, 64-bit. On first start the app offers to download its tools from their official releases: yt-dlp, FFmpeg, and Deno, which every download needs, and gallery-dl and spotDL, for pictures and long Spotify playlists (about 350 MB in all). Or choose **Use the installed tools** if you installed them yourself with winget. The app works without gallery-dl and spotDL: while either is missing, the same card on Downloads offers it, and one **Download tools** gets every missing tool (**Not now** hides the offer until the app starts again).
+Windows 10 version 1809 or later, 64-bit. On first start the app downloads its tools by itself from their official releases: yt-dlp, FFmpeg, and Deno, which every download needs, and gallery-dl and spotDL, for pictures and long Spotify playlists (about 350 MB in all, on mobile data too). Downloads shows how far they are. Without an internet connection it shows **Download tools** instead, and starts as soon as the PC is online; **Use the installed tools** takes the ones you installed yourself with winget.
+
+### Linux
+
+A `.deb` for Ubuntu, Debian, and Linux Mint and an AppImage for other distributions are on the same page. [gfgRoyal Media Downloader on Linux](docs/linux.md) covers installing them, what the Browser plays there, and where the files are.
 
 ### Updating
 
@@ -166,6 +172,24 @@ Drag links from the browser onto the window to queue them, or drop a `.txt` file
 Type words in the round search box (**Ctrl+K**) and press **Search** inside it: the results show where Download options open, each with its thumbnail, title, channel, length, and views. With **Audio** chosen under **Save as** it searches YouTube Music's songs; otherwise, YouTube. **Download** on a result follows Smart Mode (at once, or Download options first); tick several and **Download selected** takes them all. **More results** shows up to 50, Esc closes the results, and a search made in the last ten minutes comes back at once. Words pasted into the box search too.
 
 From the command line, `gfgmd search WORDS` lists the results with their links (`--music` for songs, `--limit N` for how many).
+
+---
+
+## Browser
+
+The **Browser** page (**Ctrl+2**) opens web pages inside the app, for watching a video first, or when a link offers less than its page does:
+
+1. Type an address, or words to search the web, and play the video.
+2. Click **Download** under the video. Download options open with its qualities.
+3. It downloads in **Downloads** like any other video.
+
+- **Tabs** work as in any browser, in groups too, and come back after a restart. **Ctrl+H** opens the history. A new tab shows your **speed dial**; the heart in the address bar adds the open page to it.
+- **Ads and trackers are blocked** by uBlock Origin Lite and Ghostery (on Linux, by their lists), which keep themselves up to date. The shield beside the address allows a site's ads.
+- Preferences > Network has the **search engine** and the **DNS** server, which downloads use too.
+
+**Open in Browser** appears when a link holds no video the app can use, or only a low quality. **Incognito** keeps a separate session that is deleted when you leave it; a download started there goes on, and only the saved file stays. Preferences > Network > **Browsing data** clears Normal's history, sign-ins, and site data.
+
+A site you sign in to in Normal is signed in for downloads too. Copy-protected videos can't be downloaded. More in the [user guide](docs/user-guide.md#browser).
 
 ---
 
@@ -247,10 +271,10 @@ Paste a link from any site yt-dlp supports: YouTube Shorts, TikToks, Instagram R
 
 Some videos need an account: your own private playlists, Watch later, and Liked videos, members-only and age-restricted videos on YouTube, and most posts on Instagram and Facebook. When a link or a download needs a sign-in, it stops with a **Sign in** button instead of retrying, and continues by itself once you have signed in. If a video of a signed-in playlist fails to download with the sign-in, the app downloads it once more by its own link without it, into the playlist's folder.
 
-1. On the **Sign-ins** page, click **Sign in** next to the site. The site's sign-in page opens in Google Chrome (or your default browser) in a window of its own, so your everyday browsing isn't touched.
-2. Sign in there, then click **Done** in the app. It closes that window and saves the sign-in.
+1. On the **Sign-ins** page, click **Sign in** next to the site. Its sign-in page opens in a tab of the Browser.
+2. Sign in there. The tab closes by itself, and downloads use the sign-in.
 
-A YouTube sign-in then offers **Watch later**, **Liked videos**, and **Your playlists** to download from. **Other ways to sign in** (in the site's ⋯ menu) signs in with another browser window, the companion extension, Firefox, or a `cookies.txt` file. Sign-ins are saved encrypted for your Windows account, and **Sign out** in the same menu deletes the sign-in from this PC. More in the [user guide](docs/user-guide.md#other-ways-to-sign-in) and in [how sign-ins are kept](docs/how-it-works.md#sign-ins).
+Signing in while you browse in Normal does the same. A YouTube sign-in offers **Watch later**, **Liked videos**, and **Your playlists** to download from. **Other ways to sign in** (in the site's ⋯ menu) signs in with another browser window, the companion extension, Firefox, or a `cookies.txt` file. Sign-ins are saved encrypted for your Windows account, and **Sign out** in the same menu deletes the sign-in from this PC. More in the [user guide](docs/user-guide.md#other-ways-to-sign-in) and in [how sign-ins are kept](docs/how-it-works.md#sign-ins).
 
 ---
 
@@ -262,19 +286,23 @@ Checks run while the app is open or in the tray; turn on **Start with Windows** 
 
 ---
 
-## Vault
+## Vaults
 
-A vault is a virtual encrypted partition made by [gfgLock](https://github.com/ShahFaisalGfG/gfgLock), a free encryption app by the same developer: it keeps files encrypted with its own password, and unlocked in gfgLock it opens as a drive in File Explorer. The **Vault** tab (**Ctrl+5**) saves your downloads into one.
+A vault is a virtual encrypted partition made by [gfgLock](https://github.com/ShahFaisalGfG/gfgLock), a free encryption app by the same developer: its files stay encrypted until it is unlocked with its own password. The **Vaults** tab (**Ctrl+6**) makes, opens, and manages them inside this app; gfgLock works in the background, without its window.
 
-1. Without gfgLock, the tab offers **Download**: it gets the gfgLock that matches this copy of the app (the installer for your account, the one for every account, or the portable exe kept with this app's data), checks its publisher signature and SHA-256 checksum, and installs it with no further questions. Installing for every account shows Windows' administrator prompt once. A gfgLock you already have, of any kind, is found and used instead.
-2. Click **Create vault**: gfgLock opens to make a vault that takes your downloads while it is locked, and to save its recovery key. Then click **Use for downloads** on its card in the Vault tab and type the vault's password. The password is checked by gfgLock and not kept; it makes sure downloads only go into a vault you can open, and the key it opens is the one pinned.
-3. From then on, each finished download, with its subtitles and lyrics, is sealed into the vault's Videos, Music, or Pictures folder, even while the vault is locked (it joins at the next unlock). The vault's card says **New downloads are saved here**, and the Library keeps no title, path, or thumbnail of these downloads. **Stop using for downloads** on that card saves downloads in your folders again, with no password.
+1. **Get gfgLock.** Without it, the tab offers **Download**: it gets the gfgLock that matches this copy of the app (the installer for your account, the one for every account, or the portable exe kept with this app's data), checks its publisher signature and SHA-256 checksum, and installs it with no further questions. Installing for every account shows Windows' administrator prompt once. A gfgLock you already have, of any kind, is found and used instead.
+2. **Create vault.** Choose a name and a password, then save the recovery key, the only way in without the password. **Save new downloads here** sends your downloads into the vault from then on.
+3. **Open it.** Click the vault's card and type its password. Its files show here as a list or a grid, with search, sorting, and previews; play, view, add, export, rename, or delete them. With **Show as a drive** on, its drive opens in File Explorer too.
+
+A vault's **⋯** menu has **Force lock**, **Extend by 1 hour**, **Change password**, **Recover access**, **Vault settings**, **Remove from list**, and **Delete vault**. Its settings hold **Save new downloads here**, **Show as a drive**, **Auto-lock**, and **Close open files when locking**. A vault locks after an hour without use, with a notice two minutes before, and when this app closes.
+
+### Downloads into a vault
+
+With **Save new downloads here** on, each finished download, with its subtitles and lyrics, is sealed into the vault's Videos, Music, or Pictures folder, even while the vault is locked (it joins at the next unlock). In **Downloads** they are one card with the vault's name, how many are saved, and their percentage and speed together. **Unlock** on the card asks for the vault's password and lists them with their titles, thumbnails, and own progress, until the vault locks. Pause, resume, and remove work on a locked card too. Notifications say only **Vault download**, and once the files are in the vault, the download leaves the list, and the Library keeps nothing of it. Turning it on asks for the vault's password, which gfgLock checks and nobody keeps: downloads only go into a vault you can open, and only while its key stays the same.
 
 While a vault download runs, its files are kept in a private folder inside this app's data folder, left out of Windows Search, and never in your Videos or Music folders; once sealed, they are deleted from it. They are on the disk unencrypted only for that time, as any download is until it finishes.
 
-**Unlock** asks for the vault's password in this app and hands it to gfgLock, which opens the vault as a drive without showing its window (gfgLock starts minimized if it isn't running). **Lock** locks it again; files still open for writing are waited for. A vault whose header was replaced gets no downloads until you choose it again.
-
-The tab lists only vaults that take files while locked. A vault created in gfgLock itself is **Sealed**: nothing can be put into it without its password, so downloads can't go into it. When gfgLock has sealed vaults, **Use a sealed vault from gfgLock** at the bottom of the tab shows the steps: unlock the vault in gfgLock, choose **Allow adding files while locked** in its **More actions**, and come back. A chosen vault that is sealed later stops receiving downloads, and the app says so.
+Vaults made here always accept files while they are locked, as downloads need. A vault made in gfgLock is **Sealed** instead: it opens here like any other, but nothing goes into it without its password. To save downloads in one, unlock it and turn on **Accept files while locked** in its **Vault settings**. Only gfgLock can seal a vault again; one that is sealed later stops receiving downloads, and the app says so.
 
 ## Scheduling and When-Done
 
@@ -299,7 +327,13 @@ The companion adds a toolbar button and a right-click entry to Chrome, Edge, Ope
 - **Download this page**, or right-click a link or video: the app downloads it with your Video or Audio defaults, or opens Download options for it when Smart Mode is off.
 - **Sign this site in to the app**: sends that site's cookies to the app. The extension asks for permission to read that one site's cookies on that click and gives the permission back right after.
 
-The installers connect the extension to the app. Until the extension is in the Chrome Web Store, load it from the release's zip: unzip it, open `chrome://extensions`, turn on Developer mode, and choose **Load unpacked**.
+To add it:
+
+1. In **Preferences > Network > Browser extension**, choose **Install**, pick a browser, and choose **Continue**. The app connects the browser and opens its extensions page.
+2. Turn on **Developer mode** there.
+3. Choose **Load unpacked** and pick the folder the app shows.
+
+Repeat step 3 in each browser profile where you want it. App updates bring the extension up to date; the browser picks the new version up when it next starts. The portable versions set it up the same way.
 
 ---
 
@@ -334,7 +368,7 @@ A video downloaded before isn't downloaded twice: its entry reads **Already down
 | Ctrl+Shift+O | Open Download options for the link |
 | Space | Pause or resume the selected download |
 | Ctrl+Shift+P | Pause or resume every download |
-| Ctrl+1 to Ctrl+5 | Downloads, Library, Subscriptions, Sign-ins, Vault |
+| Ctrl+1 to Ctrl+6 | Downloads, Browser, Library, Subscriptions, Sign-ins, Vaults |
 | Ctrl+, | Preferences |
 | Ctrl+Q | Quit (closing the window keeps the app in the tray; asks first while downloading) |
 
@@ -350,8 +384,8 @@ In the players, Space or K plays or pauses, J and L go back or ahead 10 seconds,
 
 ## Privacy and Security
 
-- **No accounts, no telemetry, no ads.** The app contacts the sites you download from, GitHub and Codeberg (for its own updates and the tools), LRCLIB for lyrics, YouTube's search when you search, Spotify's public pages for Spotify links, and nothing else. The [privacy policy](PRIVACY.md) lists each connection; the installers let you turn off the ones the app makes on its own, and Preferences turns them off at any time.
-- **Sign-ins stay on your PC**, encrypted for your Windows account, and are never written to logs.
+- **No accounts, no telemetry, no ads.** The app contacts the sites you download from, GitHub and Codeberg (for its own updates and the tools), LRCLIB for lyrics, YouTube's search when you search, Spotify's public pages for Spotify links, the pages you open in Browser (and the search engine you chose there), the DNS server you choose, if any, and nothing else. The [privacy policy](PRIVACY.md) lists each connection; the installers let you turn off the ones the app makes on its own, and Preferences turns them off at any time.
+- **Sign-ins stay on your PC**, encrypted for your Windows account (on Linux, with your desktop's keyring), and are never written to logs.
 - **Verified downloads.** The download tools must match their published checksums, and app updates must carry the release signature.
 - **No administrator rights** are needed to run the app or to install it for your account.
 
@@ -368,7 +402,7 @@ Releases are built from this repository by GitHub Actions and signed through Sig
 - Committers and reviewers: [Shah Faisal](https://github.com/ShahFaisalGfG)
 - Approvers: [Shah Faisal](https://github.com/ShahFaisalGfG)
 
-Privacy policy: see [PRIVACY.md](PRIVACY.md). This program connects only to the sites you use, GitHub, Codeberg, and LRCLIB, as that page describes.
+Privacy policy: see [PRIVACY.md](PRIVACY.md). This program connects only to the sites and searches you use, GitHub, Codeberg, and LRCLIB, as that page describes.
 
 ---
 
@@ -378,6 +412,7 @@ Privacy policy: see [PRIVACY.md](PRIVACY.md). This program connects only to the 
 |---|---|
 | **Sign-in needed** / **This is private. Sign in with an account that can see it** | Sign in to the site on the Sign-ins page; waiting downloads and the link you opened continue on their own |
 | **This is private** / **removed** / **isn't available in your country** | The video is skipped; the rest of the playlist continues |
+| **The video's link has expired** | Click **Open in Browser**, play the video, and click **Download**: the same download goes on |
 | **The drive is full** | Downloads pause; free some space or choose another folder, then **Resume all** |
 | **The site wants to check that you aren't a bot** | The app updates its download tools and tries again; signing in to the site usually ends these checks |
 | **The download tools are missing or damaged** | Click **Update tools** on the download (it installs them all again), or **Download tools** in Preferences > Tools when they're missing; **Previous version** after a bad update |
@@ -412,6 +447,7 @@ The app is Python 3.12 and PySide6, with an engine that drives yt-dlp, FFmpeg, D
 
 - [Development](docs/development.md): running from source, tests, builds, and signing releases
 - [How it works](docs/how-it-works.md): the download tools, links, quality and speed, where files go, and privacy and security
+- [Linux](docs/linux.md): what is different there
 - [Settings](docs/settings.md): every setting, its key in `settings.json`, and its default
 - [Command line](docs/command-line.md), with the [command reference](skills/gfgmd/references/commands.md) and the [JSON events](skills/gfgmd/references/json-events.md)
 - [Changelog](docs/changelog.md)

@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from gfgmd.controllers import subscriptions_ctrl
-from gfgmd.controllers.analyze_ctrl import AnalyzeController
+from gfgmd.controllers.analyze_ctrl import AnalyzeController, _Read
 from gfgmd.controllers.library_ctrl import LibraryController
 from gfgmd.controllers.prefs_ctrl import PrefsController
 from gfgmd.controllers.queue_ctrl import QueueController
@@ -21,12 +21,13 @@ from gfgmd.core.archive import archive_path, read_archive_ids
 from gfgmd.core.auth import Cookie, format_netscape
 from gfgmd.core.options import DownloadOptions
 from gfgmd.core.runner import run_to_completion
-from gfgmd.core.sources import source_from_url
+from gfgmd.core.sources import Source, source_from_url
 from gfgmd.core.tools import ToolSet
 from gfgmd.services.context import AppContext
 from gfgmd.services import recycle as recycle_module
 from gfgmd.services.notifier import Notifier
 from gfgmd.services.tool_manager import ToolManager
+from gfgmd.system import TRASH
 from gfgmd.utils.settings import get_default_settings, load_settings, save_settings
 
 TOOLS = ToolSet("FAKE-YT-DLP", "ffmpeg", "ffprobe", "deno")
@@ -55,8 +56,8 @@ def paused_queue(qapp, context):
 
 
 def fake_runner(prefix):
-    def run(command, on_line, stop=None, env=None, cwd=None, max_line_bytes=1024 * 1024):
-        return run_to_completion(prefix + command[1:], on_line, stop, max_line_bytes=max_line_bytes)
+    def run(command, on_line, stop=None, env=None, cwd=None, max_line_bytes=1024 * 1024, feed=b""):
+        return run_to_completion(prefix + command[1:], on_line, stop, max_line_bytes=max_line_bytes, feed=feed)
     return run
 
 
@@ -261,6 +262,26 @@ def test_the_quick_title_shows_while_the_details_are_read(qapp, context, paused_
     controller.shutdown()
 
 
+def test_a_link_read_in_incognito_is_remembered_nowhere(qapp, context, paused_queue, fake_ytdlp, tmp_path):
+    """The Browser page's Incognito reads a page's link without the sign-in Downloads would use for it."""
+    signins = SignInsController(context)
+    signins.receive_cookies("instagram", [Cookie(".instagram.com", "/", "sessionid", "s", expires=FUTURE)])
+    controller, calls, link = AnalyzeController(context, paused_queue), [], "https://www.instagram.com/reel/abc/"
+    runner = counting_runner(fake_ytdlp + ["--paths", str(tmp_path)], calls)
+    with patch.object(analyze_module, "run_to_completion", runner):
+        controller.read_private(link)
+        assert wait_for(qapp, lambda: controller.ready)
+        assert controller.private and (controller.link, controller.url, controller.title) == ("", "", "Clip")
+        controller.addToQueue({"kind": "video"})
+        job = context.store.jobs()[0]
+        assert job["title"] == "Private download" and "instagram" not in json.dumps(job)
+        controller.analyze(link)
+        assert wait_for(qapp, lambda: len(calls) == 2 and controller.ready)  # nothing was kept from the first
+    assert ["--cookies" in call for call in calls] == [False, True]
+    controller.shutdown()
+    signins.shutdown()
+
+
 def _video_page(_url, _body):
     """YouTube's page for a 720p video."""
     def video(height, size):
@@ -390,15 +411,15 @@ def test_the_link_box_knows_a_link_by_its_form(qapp):
     assert not app.validLink("hello there") and not app.validLink("ftp://example.com/x") and not app.validLink("")
 
 
-def test_controls_stop_moving_when_windows_animations_are_off(qapp):
-    """Theme.motion follows Windows' Animation effects, read again when a window regains focus."""
+def test_controls_stop_moving_when_the_systems_animations_are_off(qapp):
+    """Theme.motion follows the system's animation setting, read again when a window regains focus."""
     from gfgmd.controllers import app_ctrl
-    with patch.object(app_ctrl, "_system_animations", return_value=True):
+    with patch.object(app_ctrl.desktop, "animations_on", return_value=True):
         app = app_ctrl.AppController()
     assert app.animations
     changes = []
     app.animationsChanged.connect(lambda: changes.append(app.animations))
-    with patch.object(app_ctrl, "_system_animations", return_value=False):
+    with patch.object(app_ctrl.desktop, "animations_on", return_value=False):
         app.detectTheme()
         app.detectTheme()
     assert changes == [False] and not app.animations
@@ -425,13 +446,11 @@ def test_library_filters_and_recycle_bin(qapp, context, tmp_path):
     library = LibraryController(context)
     assert library.total == 2
     # The tabs, All first, each with its count under today's search and site.
-    assert [tab["label"] for tab in library.categories] == ["All 2", "Videos 1", "Audio 1", "Pictures 0"]
+    assert [tab["label"] for tab in library.categories] == ["All 2", "Videos 1", "Audio 1", "Pictures 0", "Vaults", "Trash 0"]
     assert library.model.get(0)["facts"][0]["text"] in ("MP4", "MP3")
     library.setFilters("lecture", "", "")
-    assert [tab["label"] for tab in library.categories] == ["All 1", "Videos 1", "Audio 0", "Pictures 0"]
-    assert library.total == 1 and library.model.get(0)["missing"] is False and library.model.get(0)["format"] == "MP4"
-    library.setFilters("", "audio", "")
-    assert library.model.get(0)["missing"] is True
+    assert [tab["label"] for tab in library.categories] == ["All 1", "Videos 1", "Audio 0", "Pictures 0", "Vaults", "Trash 0"]
+    assert library.total == 1 and library.model.get(0)["format"] == "MP4"
     with patch.object(recycle_module, "to_recycle_bin", return_value=True) as recycle:
         library.setFilters("", "", "")
         lecture = next(library.model.get(i) for i in range(library.model.count) if library.model.get(i)["title"] == "Lecture one")
@@ -440,7 +459,7 @@ def test_library_filters_and_recycle_bin(qapp, context, tmp_path):
     assert library.total == 1
 
 
-def test_library_keeps_a_file_windows_could_not_move(qapp, context, tmp_path):
+def test_library_keeps_a_file_that_could_not_be_moved(qapp, context, tmp_path):
     """The players let go first; a file still held elsewhere stays listed and the notice names it."""
     first, second = tmp_path / "first.mp4", tmp_path / "second.mp4"
     ids = []
@@ -464,7 +483,7 @@ def test_library_keeps_a_file_windows_could_not_move(qapp, context, tmp_path):
     assert released == [[str(first), str(second)]]
     assert not first.exists() and second.exists()
     assert [record["filepath"] for record in context.store.history()] == [str(second)]
-    assert notices == ["Couldn't move \"second.mp4\" to the Recycle Bin. Close it in other programs and try again."]
+    assert notices == ["Couldn't move \"second.mp4\" to the " + TRASH + ". Close it in other programs and try again."]
 
 
 def test_library_recycle_bin_removes_the_folders_it_empties(qapp, context, tmp_path):
@@ -528,6 +547,24 @@ def test_library_groups_a_playlists_files_in_order(qapp, context):
     library.setFilters("third", "", "")
     rows = [library.model.get(i) for i in range(library.model.count)]
     assert [(row["rowType"], row["title"]) for row in rows] == [("group", "Road Trip"), ("file", "Third")]
+
+
+def test_the_trash_lists_what_is_gone_and_forgets_it_on_request(qapp, context):
+    """Files that are gone, and only those, with their links once each by kind; a private one's name isn't shown."""
+    store = context.store
+    ids = [store.add_history(f"C:/x/{name}.mp3", kind=kind, title=name, url=url, thumbnail="", size=5, duration=60.0)
+           for name, kind, url in (("a", "audio", "https://fake.test/a"), ("b", "audio", "https://fake.test/a"),
+                                   ("c", "video", "https://fake.test/c"), ("d", "video", ""), ("e", "video", "https://fake.test/e"))]
+    store.set_missing(ids[:4], True)
+    library = LibraryController(context)
+    assert {tab["code"]: tab["label"] for tab in library.categories}["trash"] == "Trash 3" and library.total == 1
+    library.setFilters("", "trash", "")
+    assert sorted(library.allIds()) == ids[:3] and library.model.get(0)["facts"]
+    assert library.linksOf(ids[:4]) == {"audio": ["https://fake.test/a"], "video": ["https://fake.test/c"]}
+    told = []
+    library.trashChanged.connect(lambda: told.append(True))
+    library.removeFromTrash(ids[:2])
+    assert library.allIds() == [ids[2]] and told == [True] and store.history_record(ids[4]) is not None
 
 
 def test_library_works_out_the_groups_of_older_files(qapp, context):
@@ -869,3 +906,53 @@ def test_subscriptions_leave_spotify_and_picture_sites_out(qapp, context, paused
         assert "can't be followed" in subs.linkProblem(link)
         assert subs.add(link, {}, 24, False, True) is False
     assert context.store.subscriptions() == []
+
+
+# ── Videos from the Browser page ──────────────────────────────────────────
+
+def test_a_video_of_unknown_quality_offers_only_its_best(qapp, context, paused_queue):
+    controller = AnalyzeController(context, paused_queue)
+    assert len(controller.heightOptions) > 1
+    controller.show_page_video({"id": "a1b2c3d4e5", "title": "Film", "formats": [
+        {"format_id": "file", "url": "https://cdn.fake.test/v.mp4", "ext": "mp4", "vcodec": "avc1", "acodec": "mp4a"}]},
+        "https://fake.test/watch/7", False)
+    assert [option["code"] for option in controller.heightOptions] == [0]
+
+
+def test_a_pages_video_opens_download_options_with_its_qualities(qapp, context, paused_queue):
+    info = {"id": "a1b2c3d4e5", "title": "Film", "duration": 24, "thumbnail": "https://fake.test/still.jpg",
+            "formats": [{"format_id": str(height), "url": "https://cdn.fake.test/v", "vcodec": "avc1", "acodec": "mp4a",
+                         "height": height, "width": height * 16 // 9} for height in (720, 1080)]}
+    controller = AnalyzeController(context, paused_queue)
+    controller.show_page_video(info, "https://fake.test/watch/7", False)
+    assert controller.ready and controller.complete and not controller.suggestsBrowser
+    assert (controller.title, controller.url, controller.thumbnail) == ("Film", "https://fake.test/watch/7", info["thumbnail"])
+    assert [option["code"] for option in controller.heightOptions] == [0, 720]
+    assert controller.addToQueue({"kind": "video", "max_height": 720}) and not controller.hasResult
+    assert context.store.jobs()[0]["origin"] == "page"
+    controller.show_page_video(info, "https://fake.test/watch/7", True)
+    assert (controller.private, controller.url, controller.link, controller.thumbnail) == (True, "", "", "")
+    assert controller.siteLabel == "Incognito" and controller.addToQueue({"kind": "video"})
+    assert [job["origin"] for job in context.store.jobs()] == ["page", "private"]
+    controller.shutdown()
+
+
+@pytest.mark.parametrize(("site", "heights", "limit", "error", "offered"), [
+    ("videos.test", [480], 0, "", True), ("videos.test", [720], 0, "", False), ("videos.test", [720], 1080, "", True),
+    ("vimeo", [480], 0, "", False), ("vimeo", [480], 1080, "", True), ("youtube", [480], 1080, "", False),
+    ("videos.test", [], 0, "unsupported", True), ("videos.test", [], 0, "network", False),
+    ("videos.test", [], 0, "", True), ("vimeo", [], 0, "", False),
+])
+def test_open_in_browser_is_offered_when_the_link_gave_too_little(qapp, context, paused_queue, site, heights, limit,
+                                                                   error, offered):
+    settings = load_settings()
+    settings["formats"]["max_height"] = limit
+    save_settings(settings)
+    controller = AnalyzeController(context, paused_queue)
+    result = None if error else analyze_module.Analysis("video", "Film", "generic", "", heights=heights)
+    controller._current = _Read("https://videos.test/1", Source("page", "x", site), ("", 0), False,
+                                finished_at=1.0, result=result, error=error, error_key=error)
+    assert controller.suggestsBrowser is offered
+    controller._current.url = "https://videos.test/film.mp4"
+    assert result is None or heights or not controller.suggestsBrowser  # a file's own link has no page to open
+    controller.shutdown()

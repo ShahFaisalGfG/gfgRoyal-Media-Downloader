@@ -36,7 +36,8 @@ class ExtractTest {
     @Test
     fun formatsBitratesAndTheOriginalSound() {
         assertEquals("mp3" to listOf("-c:a", "libmp3lame", "-b:a", "192k"), audioEncoding(audio { copy(audioFormat = "mp3", audioQuality = 192) }, "aac"))
-        assertEquals("ogg" to listOf("-c:a", "libvorbis", "-b:a", "320k"), audioEncoding(audio { copy(audioFormat = "vorbis") }, "aac"))
+        assertEquals("ogg" to listOf("-c:a", "libvorbis", "-q:a", "9"), audioEncoding(audio { copy(audioFormat = "vorbis") }, "aac"))
+        assertEquals("opus" to listOf("-c:a", "libopus", "-b:a", "256k"), audioEncoding(audio { copy(audioFormat = "opus") }, "aac"))
         assertEquals("flac" to listOf("-c:a", "flac"), audioEncoding(audio { copy(audioFormat = "flac") }, "aac"))
         assertEquals("opus" to listOf("-c:a", "copy"), audioEncoding(audio { copy(audioFormat = "best") }, "opus"))
         assertEquals("flac" to listOf("-c:a", "flac"), audioEncoding(audio { copy(audioFormat = "best") }, "eac3"))

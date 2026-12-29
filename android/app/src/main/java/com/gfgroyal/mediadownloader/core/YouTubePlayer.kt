@@ -84,8 +84,15 @@ fun infoFromPlayer(data: JsonObject, videoId: String): JsonObject? {
     }
 }
 
-/** True when every stream in [info] has its address, so a download can start from it. */
-fun hasAddresses(info: JsonObject): Boolean = info["formats"].array.orEmpty().let { formats -> formats.isNotEmpty() && formats.all { it.obj?.get("url").truthy() } }
+/**
+ * True when every stream in [info] has an address a download can start from. YouTube slows an address with
+ * an "n" value to a crawl until its player's code has worked that value out, which is left to yt-dlp.
+ */
+fun hasAddresses(info: JsonObject): Boolean = info["formats"].array.orEmpty().map { it.obj?.get("url").text() }.let { urls ->
+    urls.isNotEmpty() && urls.all { it.isNotEmpty() && !UNSOLVED.containsMatchIn(it) }
+}
+
+private val UNSOLVED = Regex("[?&]n=")
 
 private val SONG = Regex("Provided to YouTube by [^\\n]+\\n+([^\u00b7\\n]+)\u00b7([^\\n]+)\\n+([^\\n]+)")
 

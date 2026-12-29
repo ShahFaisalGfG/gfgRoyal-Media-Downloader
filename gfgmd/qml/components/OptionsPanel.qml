@@ -27,6 +27,14 @@ Rectangle {
     property bool _subtitlesEdited: false
     // The highest quality asked for: a video offered only lower shows as Best, and keeps the limit.
     property int heightLimit: 0
+    // Open in Browser, when the page may hold a better video than the link gave.
+    property bool offerBrowser: true
+    // Asked for by Download again, so what was downloaded before is downloaded all the same.
+    property bool again: false
+    // The file this link was saved as before, while it is there; "same" when these choices would give it again.
+    readonly property var saved: panel.visible && analyzeController.hasResult && !panel.many
+        ? analyzeController.savedCopy(panel.options()) : ({})
+    readonly property bool haveIt: panel.saved.same === true
     // Advanced stays open or closed for the session.
     property bool advancedOpen: false
 
@@ -55,8 +63,16 @@ Rectangle {
     signal closed()
     // The link was added to the queue with these choices.
     signal queued()
+    signal browserRequested(string url)
 
     function _pref(key) { return prefsController.value(key) }
+
+    function openSaved() {
+        playerController.playFrom(panel.saved.path, [panel.saved.path])
+        analyzeController.clear()
+        panel.queued()
+        panel.closed()
+    }
 
     // Fill the controls from the Video and Audio defaults in Preferences.
     function reset() {
@@ -78,6 +94,7 @@ Rectangle {
         exactCut.checked = panel._pref("formats.exact_cut")
         savePhotos.checked = panel._pref("downloads.save_photos")
         atOnceBox.value = 1
+        vaultSwitch.checked = true
         partStart.text = ""
         partEnd.text = ""
         panel._resetEmbeds()
@@ -138,7 +155,7 @@ Rectangle {
         var languages = panel.many ? codes.map(code => code + ".*") : codes
         var automatic = panel.many ? autoSubs.checked
             : codes.some(code => tracks.some(track => track.code === code && track.kind !== "creator"))
-        return {
+        var chosen = {
             "kind": audio ? "audio" : "video",
             "max_height": panel.heightLimit,
             // Several audio tracks need MP4 or MKV; a WebM choice becomes MKV.
@@ -167,7 +184,13 @@ Rectangle {
             "split_chapters": (chaptersRow.visible || !analyzeController.complete) && !panel.partSet && splitSwitch.checked,
             "save_photos": savePhotos.checked,
             "videos_at_once": atOnceRow.visible ? atOnceBox.currentValue : 1,
+            "ignore_archive": panel.again,
         }
+        if (!vaultSwitch.checked) {
+            chosen["vault"] = ""
+            chosen["vault_pin"] = ""
+        }
+        return chosen
     }
 
     // A chapter's times as the Part fields take them.
@@ -234,7 +257,7 @@ Rectangle {
     Shortcut {
         sequences: ["Ctrl+Return", "Ctrl+Enter"]
         enabled: panel.visible && downloadButton.enabled
-        onActivated: downloadButton.clicked()
+        onActivated: panel.haveIt ? panel.openSaved() : downloadButton.clicked()
     }
     FocusScroll { flickable: scroller }
 
@@ -347,6 +370,22 @@ Rectangle {
                             text: analyzeController.startsText ? "Starts " + analyzeController.startsText : "Scheduled"
                             iconName: "clock"
                             tone: "warning"
+                        }
+                    }
+                    RowLayout {
+                        visible: panel.saved.path !== undefined
+                        spacing: Theme.spaceSm
+                        StatusBadge {
+                            text: panel.saved.text || ""
+                            iconName: "completed"
+                            tone: "success"
+                        }
+                        AppButton {
+                            visible: !panel.haveIt
+                            kind: "ghost"
+                            compact: true
+                            text: "Open"
+                            onClicked: panel.openSaved()
                         }
                     }
                     Spinner { running: analyzeController.busy; size: 24 }
@@ -591,6 +630,19 @@ Rectangle {
                         accessibleName: atOnceRow.label
                     }
                 }
+                // The vault chosen in Vaults for new downloads; off keeps this one in the download folders.
+                FormRow {
+                    Layout.fillWidth: true
+                    visible: vaultController.chosenName !== ""
+                    label: "Save to vault"
+                    hint: vaultController.chosenName
+                    labelWidth: Theme.labelWidth
+                    AppSwitch {
+                        id: vaultSwitch
+                        checked: true
+                        accessibleName: "Save to the vault " + vaultController.chosenName
+                    }
+                }
                 // A post on Instagram, X, Reddit, ...: its pictures save after its videos.
                 FormRow {
                     Layout.fillWidth: true
@@ -818,6 +870,7 @@ Rectangle {
                 Layout.fillWidth: true
                 visible: analyzeController.isPlaylist && analyzeController.selectable
                 model: analyzeController.entries
+                kind: analyzeController.songsOnly ? "audio" : "video"
             }
 
             Text {
@@ -855,13 +908,27 @@ Rectangle {
         }
         Item { Layout.fillWidth: true; visible: analyzeController.ready }
         AppButton {
-            id: downloadButton
+            visible: panel.offerBrowser && analyzeController.suggestsBrowser
+            text: "Open in Browser"
+            iconName: "globe"
+            toolTipText: "The page may have a higher quality"
+            onClicked: panel.browserRequested(analyzeController.link)
+        }
+        AppButton {
+            visible: panel.haveIt
             kind: "primary"
+            text: "Open"
+            iconName: "play"
+            onClicked: panel.openSaved()
+        }
+        AppButton {
+            id: downloadButton
+            kind: panel.haveIt ? "secondary" : "primary"
             enabled: analyzeController.ready
             text: analyzeController.liveStatus === "is_upcoming" ? "Wait and record"
-                : analyzeController.liveStatus === "is_live" ? "Record" : "Download"
+                : analyzeController.liveStatus === "is_live" ? "Record" : panel.haveIt ? "Download again" : "Download"
             iconName: analyzeController.liveStatus ? "live" : "download"
-            onClicked: if (analyzeController.addToQueue(panel.options())) {
+            onClicked: if (analyzeController.addToQueue(Object.assign(panel.options(), {"ignore_archive": panel.again || panel.haveIt}))) {
                 panel.queued()
                 panel.closed()
             }

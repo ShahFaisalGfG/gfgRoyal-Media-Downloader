@@ -19,6 +19,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -39,17 +40,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Lyrics
-import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Repeat
-import androidx.compose.material.icons.outlined.RepeatOne
-import androidx.compose.material.icons.outlined.Shuffle
-import androidx.compose.material.icons.outlined.SkipNext
-import androidx.compose.material.icons.outlined.SkipPrevious
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -70,10 +66,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -87,11 +86,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
 import com.gfgroyal.kit.ArtworkBackdrop
-import com.gfgroyal.kit.SCREEN_EDGE
+import com.gfgroyal.kit.GfgIcons
 import com.gfgroyal.kit.GfgTheme
 import com.gfgroyal.kit.GlassSurface
 import com.gfgroyal.kit.PillButton
 import com.gfgroyal.kit.PillKind
+import com.gfgroyal.kit.SCREEN_EDGE
 import com.gfgroyal.kit.TintedCard
 import com.gfgroyal.mediadownloader.core.currentLine
 import com.gfgroyal.mediadownloader.player.AudioState
@@ -109,7 +109,7 @@ private fun SquareCover(cover: Any?, modifier: Modifier, corner: Int = 12) {
         if (cover != null && cover != "") {
             AsyncImage(cover, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         } else {
-            Icon(Icons.Outlined.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(GfgIcons.Music, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -134,10 +134,10 @@ fun MiniPlayer(state: AudioState, model: MainViewModel, onOpen: () -> Unit) {
                 }
             }
             IconButton(onClick = model.audio::toggle) {
-                Icon(if (state.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, contentDescription = if (state.playing) "Pause" else "Play")
+                Icon(if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = if (state.playing) "Pause" else "Play")
             }
-            IconButton(onClick = model.audio::next) { Icon(Icons.Outlined.SkipNext, contentDescription = "Next song") }
-            IconButton(onClick = model.audio::stop) { Icon(Icons.Outlined.Close, contentDescription = "Stop and close the player") }
+            IconButton(onClick = model.audio::next) { Icon(Icons.Rounded.SkipNext, contentDescription = "Next song") }
+            IconButton(onClick = model.audio::stop) { Icon(Icons.Rounded.Close, contentDescription = "Stop and close the player") }
         }
         // How far the song is, as a hairline along the bottom.
         val fraction = if (state.durationMs > 0) state.positionMs.toFloat() / state.durationMs else 0f
@@ -148,22 +148,27 @@ fun MiniPlayer(state: AudioState, model: MainViewModel, onOpen: () -> Unit) {
 
 /**
  * The full player: the square cover over its own blurred colours, the seek bar, the controls, speed, the
- * lyrics' current line, and the queue. Back or a swipe down closes it; [onLyrics] opens the lyrics full screen.
+ * lyrics' current line, and the queue. The wave fills the screen from under the controls to its edges, and the
+ * lyrics and the queue lie on it. Back or a swipe down closes it; [onLyrics] opens the lyrics full screen.
  */
 @Composable
 fun AudioPlayerScreen(model: MainViewModel, onClose: () -> Unit, onLyrics: () -> Unit) {
     val state by model.audioState.collectAsStateWithLifecycle()
     val lyrics by model.lyrics.collectAsStateWithLifecycle()
     val library by model.library.collectAsStateWithLifecycle()
+    var screen by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    // Where the controls end, which moves as the page scrolls. Unknown until the first layout.
+    var controlsEnd by remember { mutableFloatStateOf(Float.NaN) }
     BackHandler(onBack = onClose)
-    ArtworkBackdrop(rememberArtwork(state.cover), Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
+    ArtworkBackdrop(rememberArtwork(state.cover), Modifier.fillMaxSize().onGloballyPositioned { screen = it }.pointerInput(Unit) { detectTapGestures { } }) {
+        PlayingWave(state, top = { controlsEnd }, behindText = lyrics != null || state.queue.size > 1)
+        Column(Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 24.dp)) {
             Row(Modifier.fillMaxWidth().swipeDownToClose(onClose), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "Close the player") }
+                IconButton(onClick = onClose) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Close the player") }
                 Text("Now playing", style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
                 SpeedButton(state.speed, model.audio::setSpeed)
                 if (lyrics != null) {
-                    IconButton(onClick = onLyrics) { Icon(Icons.Outlined.Lyrics, contentDescription = "Lyrics, full screen") }
+                    IconButton(onClick = onLyrics) { Icon(LyricsIcon, contentDescription = "Lyrics, full screen") }
                 }
             }
             Spacer(Modifier.height(12.dp))
@@ -175,9 +180,10 @@ fun AudioPlayerScreen(model: MainViewModel, onClose: () -> Unit, onLyrics: () ->
             }
             Spacer(Modifier.height(12.dp))
             SeekBar(state, model)
-            Controls(state, model)
-            Spacer(Modifier.height(12.dp))
-            PlayingWave(state)
+            Controls(state, model, Modifier.onGloballyPositioned { controls ->
+                screen?.takeIf { it.isAttached }?.let { controlsEnd = it.localPositionOf(controls, Offset(0f, controls.size.height.toFloat())).y }
+            })
+            Spacer(Modifier.height(WAVE_ROOM))
             when (val words = lyrics) {
                 is SongLyrics.Timed -> {
                     val at = currentLine(words.cues, state.positionMs / 1000.0)
@@ -197,7 +203,7 @@ fun AudioPlayerScreen(model: MainViewModel, onClose: () -> Unit, onLyrics: () ->
                             .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        SquareCover(song.artwork, Modifier.size(48.dp), corner = 10)
+                        SquareCover(rememberPicture(song.artwork, song.uri, "audio"), Modifier.size(48.dp), corner = 10)
                         Text(song.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
@@ -240,25 +246,25 @@ fun clockOf(ms: Long): String {
 
 /** Shuffle, previous, play or pause, next, and repeat (off, all, one). */
 @Composable
-private fun Controls(state: AudioState, model: MainViewModel) {
+private fun Controls(state: AudioState, model: MainViewModel, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { model.audio.setShuffle(!state.shuffle) }) {
-            Icon(Icons.Outlined.Shuffle, contentDescription = if (state.shuffle) "Shuffle is on" else "Shuffle is off",
+            Icon(ShuffleIcon, contentDescription = if (state.shuffle) "Shuffle is on" else "Shuffle is off",
                 tint = if (state.shuffle) scheme.primary else scheme.onSurfaceVariant)
         }
-        IconButton(onClick = model.audio::previous) { Icon(Icons.Outlined.SkipPrevious, contentDescription = "Previous song", modifier = Modifier.size(32.dp)) }
+        IconButton(onClick = model.audio::previous) { Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous song", modifier = Modifier.size(32.dp)) }
         FilledIconButton(onClick = model.audio::toggle, modifier = Modifier.size(76.dp),
             colors = IconButtonDefaults.filledIconButtonColors(containerColor = scheme.primary, contentColor = scheme.onPrimary)) {
-            Icon(if (state.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, contentDescription = if (state.playing) "Pause" else "Play",
+            Icon(if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = if (state.playing) "Pause" else "Play",
                 modifier = Modifier.size(40.dp))
         }
-        IconButton(onClick = model.audio::next) { Icon(Icons.Outlined.SkipNext, contentDescription = "Next song", modifier = Modifier.size(32.dp)) }
+        IconButton(onClick = model.audio::next) { Icon(Icons.Rounded.SkipNext, contentDescription = "Next song", modifier = Modifier.size(32.dp)) }
         IconButton(onClick = model.audio::cycleRepeat) {
             val (icon, label) = when (state.repeat) {
-                Player.REPEAT_MODE_ONE -> Icons.Outlined.RepeatOne to "Repeat this song"
-                Player.REPEAT_MODE_ALL -> Icons.Outlined.Repeat to "Repeat the queue"
-                else -> Icons.Outlined.Repeat to "Repeat is off"
+                Player.REPEAT_MODE_ONE -> RepeatOneIcon to "Repeat this song"
+                Player.REPEAT_MODE_ALL -> RepeatIcon to "Repeat the queue"
+                else -> RepeatIcon to "Repeat is off"
             }
             Icon(icon, contentDescription = label, tint = if (state.repeat == Player.REPEAT_MODE_OFF) scheme.onSurfaceVariant else scheme.primary)
         }
@@ -300,14 +306,17 @@ private fun SpeedButton(speed: Float, onPick: (Float) -> Unit) {
 /** One ripple of the liquid: how many crests across the width, how fast it runs (a whole number, so the loop is seamless), and its share of the height. */
 private class Ripple(val crests: Float, val speed: Int, val share: Float, val offset: Float)
 
+/** The part of the page that shows the wave's crests alone, before the lyrics or the queue. */
+private val WAVE_ROOM = 76.dp
+
 /**
- * A liquid wave under the controls: one filled surface of a few ripples shaped for the song (the same
+ * A liquid wave from under the controls ([top]) to the screen's sides and foot: one filled surface of a few ripples shaped for the song (the same
  * each time it plays) in the accent colour. It runs while the song plays, settles when it is paused, and
  * stays still when motion is off. It is decoration: drawn to suit the song, not measured from the audio,
- * and it shows no progress (the seek bar above does).
+ * and it shows no progress (the seek bar above does). [behindText] keeps it faint, so words on it stay readable.
  */
 @Composable
-private fun PlayingWave(state: AudioState) {
+private fun BoxScope.PlayingWave(state: AudioState, top: () -> Float, behindText: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val motion = GfgTheme.effects.motion
     val ripples = remember(state.itemId) {
@@ -327,9 +336,13 @@ private fun PlayingWave(state: AudioState) {
     // A calm surface while paused; the change itself eases unless motion is off.
     val swell by animateFloatAsState(
         if (state.playing) 1f else 0.35f, if (motion) tween(600) else snap(), label = "swell")
-    Canvas(Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp))) {
-        val amplitude = size.height * 0.26f * swell
-        val level = size.height * 0.45f
+    val strength = if (behindText) 0.3f else 0.85f
+    Canvas(Modifier.matchParentSize()) {
+        val start = top()
+        if (start.isNaN() || start >= size.height) return@Canvas
+        val height = WAVE_ROOM.toPx() / 3
+        val amplitude = height * swell
+        val level = start + 8.dp.toPx() + height
         val liquid = Path().apply {
             moveTo(0f, size.height)
             var x = 0f
@@ -343,7 +356,8 @@ private fun PlayingWave(state: AudioState) {
             lineTo(size.width, size.height)
             close()
         }
-        drawPath(liquid, Brush.verticalGradient(listOf(scheme.primary.copy(alpha = 0.85f), scheme.primary.copy(alpha = 0.25f))))
+        drawPath(liquid, Brush.verticalGradient(
+            listOf(scheme.primary.copy(alpha = strength), scheme.primary.copy(alpha = strength * 0.3f)), startY = level - height))
     }
 }
 
@@ -382,7 +396,7 @@ fun LyricsScreen(model: MainViewModel, onClose: () -> Unit) {
     ArtworkBackdrop(rememberArtwork(state.cover), Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { } }) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.fillMaxWidth().swipeDownToClose(onClose).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "Close the lyrics") }
+                IconButton(onClick = onClose) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Close the lyrics") }
                 Column(Modifier.weight(1f)) {
                     Text(state.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (state.artist.isNotEmpty()) Text(state.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1)
@@ -400,11 +414,11 @@ fun LyricsScreen(model: MainViewModel, onClose: () -> Unit) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     SeekBar(state, model)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = model.audio::previous) { Icon(Icons.Outlined.SkipPrevious, contentDescription = "Previous song") }
+                        IconButton(onClick = model.audio::previous) { Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous song") }
                         FilledIconButton(onClick = model.audio::toggle, modifier = Modifier.size(56.dp)) {
-                            Icon(if (state.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, contentDescription = if (state.playing) "Pause" else "Play")
+                            Icon(if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, contentDescription = if (state.playing) "Pause" else "Play")
                         }
-                        IconButton(onClick = model.audio::next) { Icon(Icons.Outlined.SkipNext, contentDescription = "Next song") }
+                        IconButton(onClick = model.audio::next) { Icon(Icons.Rounded.SkipNext, contentDescription = "Next song") }
                     }
                 }
             }

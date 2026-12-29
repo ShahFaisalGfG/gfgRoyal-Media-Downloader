@@ -23,16 +23,29 @@ Running from source keeps settings next to the code and the library and tools in
 |---|---|
 | `python -m pytest` | Every test, with Qt offscreen (`$env:QT_QPA_PLATFORM = "offscreen"`); a fake yt-dlp and a fake gallery-dl mean no test contacts a site |
 | `python -m pytest tests/core tests/test_cli.py` | The engine and command line only (no PySide6 needed, also on Linux) |
+| `python tests/e2e/site.py` | A local site for trying the Browser page by hand: a page with a 480p file whose player uses a 1080p HLS list, and pages with a direct file, DASH, two videos, an advert, a framed player, and pop-ups (needs FFmpeg to make its clips) |
 | `pyright gfgmd` | Type check |
 | `pyside6-qmllint -I gfgmd/qml -I gfgmd/qml/components <files>` | QML lint |
 | `python scripts/make_icons.py` | Redraw the app's and the extension's icons |
 | `python scripts/make_icon_fonts.py` | Cut Fluent System Icons down to the outlined and filled icons the gfgRoyal apps show for a chosen tab or option (needs `pip install fonttools`) |
 | `python scripts/render_screenshots.py` | Every screen, rendered offscreen into `build/renders` (`--theme`, `--size`, `--only`); `--readme` refreshes the README's `screenshots/` |
-| `./scripts/build.ps1` | Both installers and the portable exe (needs Inno Setup 6) |
+| `./scripts/build.ps1` | Both installers and the portable exe (needs Node.js 22 and Inno Setup 6) |
 
-The companion extension is in `companion/` (Node.js 22): `npm install`, `npm run build`, `npm run typecheck`, `npm run lint`, `npm test`, and `npm run test:e2e`.
+The Linux packages are built and tested in a container, with Docker on Linux or in WSL:
+
+```bash
+docker build -f scripts/linux/Dockerfile -t gfgmd-linux .
+docker run --rm -v "$PWD:/src" gfgmd-linux sh scripts/linux/build.sh
+docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined -v "$PWD:/src" gfgmd-linux sh scripts/linux/test.sh
+```
+
+`build.sh` leaves the AppImage and the `.deb` in `build/linux`. The container also builds the Browser's ad blocker (`android/blocker`, in Rust). To run the app from source on Linux with blocking, copy `/opt/libblocker.so` from the container to `gfgmd/assets/blocker/`.
+
+The companion extension is in `companion/` (Node.js 22): `npm install`, `npm run build`, `npm run typecheck`, `npm run lint`, `npm test`, and `npm run test:e2e`. The builds carry it in the app; from source, build it once and **Install** in Preferences hands `companion/.output/chrome-mv3` to the browser.
 
 Versions follow [Semantic Versioning](https://semver.org/); the version lives in `pyproject.toml`, and a `v<version>` tag builds and publishes a release with its notes from `release_notes/`. Every exe the build makes carries the app's name as its product name and the version from `pyproject.toml`.
+
+The installers have a test of their own on GitHub's machines (`installers.yml`, on every push to `dev` that changes them): `scripts/test_installers.ps1` installs the released version, updates it, starts the app, runs the command line, uninstalls, and installs again, for one user and for all users. Raise the released version in the workflow after each release.
 
 ## Signing Releases
 

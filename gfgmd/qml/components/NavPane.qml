@@ -14,20 +14,23 @@ Item {
     property var items: []
     property int current: 0
     property var busyItems: []
-    // Folded to icons: the user's choice, or forced in a window narrower than `foldBelow`.
+    // Folded to icons: the user's choice, the same on every page, or forced in a window narrower than `foldBelow`.
     property bool folded: false
     property int foldBelow: 960
+    // Folds at once: a web page beside it would be laid out again at every step.
+    property bool still: false
     readonly property bool compact: pane.folded || (pane.Window.window !== null && pane.Window.window.width < pane.foldBelow)
     default property alias footer: foot.data
 
     signal selected(int index)
+    signal foldRequested(bool fold)
 
     readonly property Item _chosen: repeater.count > 0 && pane.current >= 0 ? repeater.itemAt(pane.current) : null
     // The mark moves only once the items are laid out, so it doesn't slide in from the top at start.
     property bool _ready: false
 
     implicitWidth: pane.compact ? 56 : 232
-    Behavior on implicitWidth { NumberAnimation { duration: Theme.motionSlow; easing.type: Theme.easeOut } }
+    Behavior on implicitWidth { enabled: !pane.still; NumberAnimation { duration: Theme.motionSlow; easing.type: Theme.easeOut } }
     Accessible.role: Accessible.PageTabList
     Component.onCompleted: Qt.callLater(() => pane._ready = true)
 
@@ -43,9 +46,8 @@ Item {
             compact: true
             iconName: "menu"
             text: pane.compact ? "Show the pane" : "Fold the pane"
-            toolTipText: pane.compact ? "Show the page names" : "Show only the icons"
             Accessible.name: text
-            onClicked: pane.folded = !pane.compact
+            onClicked: pane.foldRequested(!pane.compact)
         }
 
         Item {

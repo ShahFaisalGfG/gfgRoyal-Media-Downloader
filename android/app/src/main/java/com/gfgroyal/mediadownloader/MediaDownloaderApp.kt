@@ -7,20 +7,36 @@ import android.content.Context
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import com.gfgroyal.mediadownloader.browser.BrowserProfiles
+import coil.ImageLoader
+import coil.annotation.ExperimentalCoilApi
+import coil.imageLoader
+import coil.ImageLoaderFactory
+import com.gfgroyal.mediadownloader.browser.SpeedDials
+import com.gfgroyal.mediadownloader.browser.WebRoute
+import com.gfgroyal.mediadownloader.browser.webViewVersion
+import com.gfgroyal.mediadownloader.core.browserAgent
+import com.gfgroyal.mediadownloader.core.chosenDns
 import com.gfgroyal.mediadownloader.data.AppDatabase
 import com.gfgroyal.mediadownloader.data.Settings
+import com.gfgroyal.mediadownloader.data.KeystoreSeal
 import com.gfgroyal.mediadownloader.data.SignIns
 import com.gfgroyal.mediadownloader.download.AudioExtractor
 import com.gfgroyal.mediadownloader.download.DownloadQueue
 import com.gfgroyal.mediadownloader.download.JobRunner
 import com.gfgroyal.mediadownloader.download.MediaSaver
+import com.gfgroyal.mediadownloader.download.SavedPlaces
+import com.gfgroyal.mediadownloader.download.VaultMove
 import com.gfgroyal.mediadownloader.download.Notifications
+import com.gfgroyal.mediadownloader.download.PageVideos
 import com.gfgroyal.mediadownloader.player.AudioPlayer
 import com.gfgroyal.mediadownloader.engine.Analyzer
 import com.gfgroyal.mediadownloader.engine.AppUpdates
+import com.gfgroyal.mediadownloader.engine.Blocker
 import com.gfgroyal.mediadownloader.engine.GfgLockInbox
 import com.gfgroyal.mediadownloader.engine.JsSolver
 import com.gfgroyal.mediadownloader.engine.LyricsStep
+import com.gfgroyal.mediadownloader.engine.SecureDns
 import com.gfgroyal.mediadownloader.engine.ToolUpdater
 import com.gfgroyal.mediadownloader.engine.UpdateInstaller
 import com.gfgroyal.mediadownloader.engine.YtDlp
@@ -34,26 +50,35 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import okhttp3.Authenticator
+import okhttp3.OkHttpClient
 import java.io.File
 
 /** The app's shared parts, made once per process. */
-class MediaDownloaderApp : Application() {
+class MediaDownloaderApp : Application(), ImageLoaderFactory {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val db by lazy { AppDatabase.open(this) }
     val settings by lazy { Settings(this) }
-    val ytdlp by lazy { YtDlp(this, JsSolver(this)) }
+    val secureDns by lazy { SecureDns(USER_AGENT) { settings.current.let { chosenDns(it.dns, it.dnsCustom) } } }
+    val webRoute by lazy { WebRoute(secureDns) }
+    val ytdlp by lazy { YtDlp(this, JsSolver(this), secureDns::proxy) }
     val saver by lazy { MediaSaver(this, settings) }
+    val savedPlaces by lazy { SavedPlaces(db.library(), saver, queue) }
     val toolUpdater by lazy { ToolUpdater(ytdlp, USER_AGENT) }
     val signIns by lazy { SignIns(this) }
     val analyzer by lazy { Analyzer(ytdlp, signIns, File(cacheDir, "reads")) }
     val appUpdates by lazy { AppUpdates(USER_AGENT) }
     val updateInstaller by lazy { UpdateInstaller(this, USER_AGENT) }
     val audioPlayer by lazy { AudioPlayer(this) { db.library().everything() } }
-    val queue by lazy { DownloadQueue(this, db) }
+    val queue by lazy { DownloadQueue(this, db, PageVideos(File(noBackupFilesDir, "page_videos"), KeystoreSeal("gfgmd-page-videos"))) }
+    val browserProfiles by lazy { BrowserProfiles(this) }
+    val blocker by lazy { Blocker(this, settings, scope, USER_AGENT) }
+    val speedDials by lazy { SpeedDials(this, db.dials(), USER_AGENT) }
     private val lyrics by lazy { LyricsStep(ytdlp, USER_AGENT) }
     val inbox by lazy { GfgLockInbox(this) }
+    val vaultMove by lazy { VaultMove(contentResolver, saver, savedPlaces, inbox, queue, ::forgetPicture) }
     val runner by lazy {
-        JobRunner(this, db, ytdlp, saver, toolUpdater, settings, signIns, analyzer, lyrics, AudioExtractor(this, ytdlp, saver, lyrics), inbox, queue::publish)
+        JobRunner(this, db, ytdlp, saver, toolUpdater, settings, signIns, analyzer, lyrics, AudioExtractor(this, ytdlp, saver, lyrics), inbox, queue)
     }
 
     private val said = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -66,11 +91,33 @@ class MediaDownloaderApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        secureDns.install()
         registerActivityLifecycleCallbacks(OnScreen { ytdlp.keepWarm(it) })
         Notifications.createChannels(this)
+        browserProfiles.removeLeftoversLater()
         scope.launch { settings.flow.map { it.theme }.distinctUntilChanged().collect(::applyTheme) }
         // Python and yt-dlp unpack on first use, which takes a few seconds: start it now.
         scope.launch { runCatching { ytdlp.prepare() }.onFailure { Log.e(TAG, "the download tools didn't unpack", it) } }
+    }
+
+    /** Pictures come from the sites too: as a browser asks for them, and through the chosen DNS server. */
+    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this).okHttpClient {
+        OkHttpClient.Builder().proxyAuthenticator(Authenticator.JAVA_NET_AUTHENTICATOR)
+            .addInterceptor { chain -> chain.proceed(chain.request().newBuilder().header("User-Agent", USER_AGENT).build()) }.build()
+    }
+        // A thumbnail stays as it was, and a site may take it away long before its download leaves the list.
+        .respectCacheHeaders(false).build()
+
+    /** Forget the picture kept from [url]. */
+    @OptIn(ExperimentalCoilApi::class)
+    fun forgetPicture(url: String) {
+        dropPicture(url)
+        imageLoader.diskCache?.remove(url)
+    }
+
+    /** Take the picture from [url] out of memory: one of a download for a vault is nowhere else. */
+    fun dropPicture(url: String) {
+        imageLoader.memoryCache?.run { keys.filter { it.key == url }.forEach(::remove) }
     }
 
     /** Tell Android the theme picked in Settings, so the launch screen has it too (Android 12 and later keep it). */
@@ -101,7 +148,7 @@ class MediaDownloaderApp : Application() {
         private const val TAG = "MediaDownloaderApp"
         const val DAY_MILLIS = 24L * 60 * 60 * 1000
         private const val UPDATE_DELAY_MILLIS = 60_000L
-        val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        val USER_AGENT by lazy { browserAgent(webViewVersion()) }
     }
 }
 

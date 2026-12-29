@@ -2,6 +2,7 @@ package com.gfgroyal.mediadownloader.download
 
 import android.Manifest
 import android.content.ContentResolver
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -25,11 +26,13 @@ import com.gfgroyal.mediadownloader.core.SaveRoute
 import com.gfgroyal.mediadownloader.core.chooseSaveRoute
 import com.gfgroyal.mediadownloader.core.savePlace
 import com.gfgroyal.mediadownloader.data.Settings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.io.IOException
 import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
 
 /** One file saved to shared storage: its address, the name it got, its folder ("gfgRoyal/Audio"), and its type. */
 data class SavedFile(val uri: Uri, val displayName: String, val folder: String, val mime: String, val size: Long)
@@ -67,13 +70,10 @@ class MediaSaver(private val context: Context, private val settings: Settings) {
 
     /**
      * Keep the folder the owner picked: hold its grant across restarts, make Audio, Video, and Image in it,
-     * and remember it. Returns its name. Throws SecurityException when Android refuses the grant.
+     * and remember it. A folder picked before keeps its grant, which the Library's files in it need. Returns its name. Throws SecurityException when Android refuses the grant.
      */
     fun adoptTree(tree: Uri): String {
         resolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        for (old in resolver.persistedUriPermissions) {
-            if (old.uri != tree) runCatching { resolver.releasePersistableUriPermission(old.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
-        }
         val root = DocumentFile.fromTreeUri(context, tree) ?: throw IOException("Android gave no access to that folder")
         for (kind in MediaKind.entries) {
             if (root.findFile(kind.folder)?.isDirectory != true) root.createDirectory(kind.folder)
@@ -194,7 +194,7 @@ class MediaSaver(private val context: Context, private val settings: Settings) {
 
     /** Tell Android's media index about [path] (added, changed, or gone); its MediaStore address, or null. */
     private suspend fun scan(path: String, mime: String?): Uri? = withTimeoutOrNull(SCAN_TIMEOUT_MS) {
-        suspendCoroutine { done ->
+        suspendCancellableCoroutine { done ->
             MediaScannerConnection.scanFile(context, arrayOf(path), mime?.let { arrayOf(it) }) { _, uri -> done.resume(uri) }
         }
     }
@@ -210,8 +210,49 @@ class MediaSaver(private val context: Context, private val settings: Settings) {
         return "$base/$rest"
     }
 
+    /** The path of the file at [uri]; "" when Android doesn't tell. */
+    @Suppress("DEPRECATION") // still filled in, and the only way to notice that a file was moved
+    fun pathTo(uri: Uri): String = when {
+        uri.scheme == "file" -> uri.path
+        DocumentsContract.isDocumentUri(context, uri) -> pathOf(uri)
+        else -> runCatching {
+            resolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+        }.getOrNull()
+    }.orEmpty()
+
+    /** Whether the file at [uri] is still at [path], where it was saved. */
+    fun isThere(uri: Uri, path: String): Boolean = when {
+        // From Android 11, an app can tell that a file is there even when another app put it back.
+        path.isNotEmpty() && (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R || uri.scheme == "file") -> File(path).exists()
+        DocumentsContract.isDocumentUri(context, uri) -> DocumentFile.fromSingleUri(context, uri)?.exists() == true
+        else -> exists(uri) && pathTo(uri) == path
+    }
+
+    fun canRead(uri: Uri): Boolean = try {
+        resolver.openFileDescriptor(uri, "r")?.use { true } == true
+    } catch (error: IOException) {
+        false
+    } catch (error: SecurityException) {
+        false
+    }
+
+    /**
+     * The address Android's media index has for the file at [path] now; null when it has none for this app. A file
+     * another app has just put there may still wait for the index, so it is scanned.
+     */
+    suspend fun addressOf(path: String): Uri? = indexed(path) ?: scan(path, null)?.let { indexed(path) }
+
+    @Suppress("DEPRECATION")
+    private fun indexed(path: String): Uri? {
+        val files = MediaStore.Files.getContentUri("external")
+        return resolver.query(files, arrayOf(MediaStore.MediaColumns._ID), "${MediaStore.MediaColumns.DATA} = ?", arrayOf(path), null)
+            ?.use { if (it.moveToFirst()) ContentUris.withAppendedId(files, it.getLong(0)) else null }
+    }
+
     /** Delete a saved file; false when Android needs the user's consent (a file from an earlier install). */
-    suspend fun delete(uri: Uri): Boolean = try {
+    suspend fun delete(uri: Uri): Boolean = withContext(Dispatchers.IO) { deleteAt(uri) }
+
+    private suspend fun deleteAt(uri: Uri): Boolean = try {
         when {
             uri.scheme == "file" -> File(uri.path.orEmpty()).let { file -> file.delete().also { scan(file.path, null) } }
             DocumentsContract.isDocumentUri(context, uri) -> {

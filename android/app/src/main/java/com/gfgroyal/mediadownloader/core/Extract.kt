@@ -66,7 +66,8 @@ fun audioEncoding(options: DownloadOptions, sourceCodec: String): Pair<String, L
         format = "flac"
     }
     val args = mutableListOf("-c:a", ENCODERS.getValue(format))
-    if (format !in FormatDefaults.LOSSLESS_AUDIO) args += listOf("-b:a", "${options.audioQuality}k")
+    if (format == "vorbis") args += listOf("-q:a", "${FormatDefaults.VORBIS_LEVELS.getValue(options.audioQuality)}")
+    else if (format !in FormatDefaults.LOSSLESS_AUDIO) args += listOf("-b:a", "${options.audioBitrate}k")
     return EXTRACT_EXTENSIONS.getValue(format) to args
 }
 

@@ -17,12 +17,14 @@ from typing import Any
 from gfgmd.config.defaults import UpdateDefaults
 from gfgmd.core.tool_install import (
     Package,
+    ToolDownloadError,
     ToolInstallCancelled,
     ToolInstallError,
     install,
     packages,
     remove_unused,
     rollback,
+    runs_here,
     update_available,
 )
 from gfgmd.core.tools import (EXTRA_TOOLS, TOOL_NAMES, ToolsMissing, managed_tools, path_tools, read_manifest,
@@ -44,7 +46,10 @@ class ToolManager:
         self._context = context
         self._lock = threading.Lock()
         self._last_check = 0.0
+        self._ytdlp_lock = threading.Lock()
+        self._ytdlp_updated = 0.0  # when update_ytdlp last put a newer one in place
         self._metered = metered
+        self.unreached: list[str] = []  # extras the last install couldn't reach
 
     def hold_updates(self) -> bool:
         """True when automatic tool updates should wait: a metered or roaming connection, unless
@@ -70,9 +75,9 @@ class ToolManager:
             return error.missing
 
     def missing_extras(self) -> list[str]:
-        """Extra programs (gallery-dl, spotDL) that can't be found with the current settings."""
+        """Extra programs (gallery-dl, spotDL) that can't be found with the current settings, of those this PC can run."""
         found = self._context.tool_paths()
-        return [name for name in EXTRA_TOOLS if name not in found]
+        return [name for name in EXTRA_TOOLS if name not in found and runs_here(name)]
 
     def status(self) -> list[dict[str, Any]]:
         """Each program's location, where it comes from, and its version.
@@ -125,11 +130,12 @@ class ToolManager:
         """Install the packages for these programs; returns the tools installed.
 
         An extra program (gallery-dl, spotDL) that fails is logged and left out of the result, so the
-        programs every download needs still install. Raises ToolInstallError for a required program,
+        programs every download needs still install; `unreached` names those whose site didn't answer. Raises ToolInstallError for a required program,
         or OSError when the drive refuses one of its files.
         """
         installed: list[str] = []
         with self._lock:
+            self.unreached = []
             chosen = self.packages_for(names)
             for index, package in enumerate(chosen, start=1):
                 prefix = f"{package.label} ({index} of {len(chosen)})" if len(chosen) > 1 else package.label
@@ -143,6 +149,8 @@ class ToolManager:
                     if package.tool not in EXTRA_TOOLS:
                         raise
                     write_log(f"Installing {package.label} failed: {error}", "critical")
+                    if isinstance(error, ToolDownloadError):
+                        self.unreached.append(package.tool)
                     continue
                 installed.append(package.tool)
             remove_unused(self._context.tools_root)
@@ -186,11 +194,19 @@ class ToolManager:
         if not force and self.hold_updates():
             write_log("yt-dlp wasn't updated after a download failure: the connection is metered", "general")
             return False
-        with self._lock:
-            now = time.monotonic()
-            if not force and self._last_check and now - self._last_check < UPDATE_RECHECK_S:
+        asked = time.monotonic()
+        with self._ytdlp_lock:  # a download that failed meanwhile waits for this update and starts again with it
+            if self._ytdlp_updated > asked:
+                return True
+            if not force and self._last_check and asked - self._last_check < UPDATE_RECHECK_S:
                 return False
-            self._last_check = now
+            self._last_check = asked
+            changed = self._newer_ytdlp()
+            if changed:
+                self._ytdlp_updated = time.monotonic()
+            return changed
+
+    def _newer_ytdlp(self) -> bool:
         try:
             package = self.packages_for(["yt-dlp"])[0]
             if not update_available(package, self._context.tools_root):

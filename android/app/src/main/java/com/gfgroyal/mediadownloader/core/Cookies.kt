@@ -76,6 +76,29 @@ fun signedIn(cookies: Iterable<Cookie>, site: Site): Boolean {
     return site.authCookies.any { it in names }
 }
 
+// Of the cookies that mark a sign-in, those that guests of the site get too.
+private val GUEST_COOKIES = setOf("token_v2", "PHPSESSID")
+
+/** Whether a site's cookies alone tell that someone is signed in there; elsewhere only the user knows. */
+val Site.showsAccount: Boolean get() = authCookies.any { it !in GUEST_COOKIES }
+
+private fun accountCookies(cookies: Iterable<Cookie>, site: Site): Set<Pair<String, String>> =
+    cookies.filter { it.name in site.authCookies && it.name !in GUEST_COOKIES }.map { it.name to it.value }.toSet()
+
+/** How the Browser's session at a site stands to the sign-in its downloads use. */
+enum class WebSession { NONE, NEW, SAME, CHANGED }
+
+/** Compare the Browser's cookies for a site, [web], with those its downloads use, [kept] (null without a sign-in). */
+fun compareSession(web: List<Cookie>, kept: List<Cookie>?, site: Site): WebSession {
+    val now = accountCookies(web, site)
+    return when {
+        now.isEmpty() -> WebSession.NONE
+        kept == null -> WebSession.NEW
+        now == accountCookies(kept, site) -> WebSession.SAME
+        else -> WebSession.CHANGED
+    }
+}
+
 /** When the sign-in ends: the earliest expiry among its session-marking cookies (0 = unknown). */
 fun sessionExpiry(cookies: Iterable<Cookie>, site: Site): Long =
     cookies.filter { it.name in site.authCookies && it.expires != 0L }.minOfOrNull { it.expires } ?: 0

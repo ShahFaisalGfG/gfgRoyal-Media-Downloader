@@ -5,12 +5,13 @@ provide at least one URL" before touching the network. Any other error means a f
 yt-dlp doesn't accept. Skipped when the programs aren't installed (CI on a bare runner).
 """
 
+import json
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from gfgmd.core.command import Auth, RunPaths, analyze_command, check_command, download_command, list_command
+from gfgmd.core.command import Auth, RunPaths, analyze_command, check_command, download_command, list_command, media_args
 from gfgmd.core.describe import describe_command
 from gfgmd.core.options import DownloadOptions
 from gfgmd.core.platform import hidden_window_flags
@@ -99,7 +100,43 @@ def test_the_quicker_starts_parse(tmp_path: Path) -> None:
     paths = RunPaths(tmp_path, tmp_path / ".archives" / "a.txt", tmp_path / "job", tmp_path / "cache")
     source = source_from_url(VIDEO)
     assert_accepted(download_command(VIDEO, source, DownloadOptions(), TOOLS, paths, quick=True, pieces=True))
-    command = download_command(VIDEO, source, DownloadOptions(), TOOLS, paths, details=str(tmp_path / "none.json"))
-    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+    command = download_command(VIDEO, source, DownloadOptions(), TOOLS, paths, details=True)
+    empty = json.dumps({"id": "fixture", "title": "Fixture", "extractor": "generic", "extractor_key": "Generic", "formats": []})
+    result = subprocess.run(command, input=empty, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
                             creationflags=hidden_window_flags())
-    assert ": error: " not in result.stderr and "none.json" in result.stderr  # taken, then found missing
+    assert ": error: " not in result.stderr and "No video formats" in result.stderr  # taken, then found empty
+
+
+@pytest.mark.parametrize(("hd_audio", "audio_available", "separate_height", "expected"), [
+    ("mp4a.40.2", True, 480, "hd"),
+    ("mp4a.40.2", False, 480, "hd"),
+    ("none", True, 480, "hd+audio"),
+    ("none", False, 480, "sd"),
+    ("mp4a.40.2", True, 1080, "separate-video+audio"),
+])
+def test_format_selection_across_combined_and_separate_streams(
+    hd_audio: str, audio_available: bool, separate_height: int, expected: str,
+) -> None:
+    assert TOOLS is not None
+    formats = [
+        {"format_id": "sd", "width": 854, "height": 480, "acodec": "mp4a.40.2", "vcodec": "avc1.64001f"},
+        {"format_id": "separate-video", "width": 854 if separate_height == 480 else 1920, "height": separate_height,
+         "acodec": "none", "vcodec": "avc1.64001f"},
+        {"format_id": "hd", "width": 1920, "height": 1080, "acodec": hd_audio, "vcodec": "avc1.640028",
+         "protocol": "m3u8_native"},
+        {"format_id": "above-cap", "width": 2560, "height": 1440, "acodec": "mp4a.40.2", "vcodec": "avc1.640032"},
+    ]
+    if audio_available:
+        formats.append({"format_id": "audio", "acodec": "mp4a.40.2", "vcodec": "none"})
+    for fmt in formats:
+        fmt.update(ext="mp4", url=f"https://video.example/{fmt['format_id']}.mp4")
+    info = json.dumps({"id": "fixture", "title": "Fixture", "formats": formats})
+    args = media_args(source_from_url(VIDEO), DownloadOptions())
+    result = subprocess.run(
+        [TOOLS.ytdlp, "--ignore-config", "--no-plugin-dirs", "--simulate", "--load-info-json", "-",
+         *args, "--print", "%(format_id)s"],
+        input=info, capture_output=True, text=True, encoding="utf-8", timeout=120,
+        creationflags=hidden_window_flags(),
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == expected

@@ -2,16 +2,19 @@
 
 Usage (from the repository root, with one Android emulator running):
   .venv\\Scripts\\python.exe android\\scripts\\make_screenshots.py [--serial 127.0.0.1:16384]
+With --listing, only F-Droid's PNG copies in fastlane/ are written again.
 
 A copy of the app with its own ID (".demo") is built, installed, filled with made-up downloads and drawn
 pictures, photographed, and removed again, so nothing on the emulator is read or changed. Only the link
 sheet goes online: it reads Big Buck Bunny, the Blender Foundation's free film, from Blender's own site.
+FFmpeg (on PATH) makes the video the player shows, from the first file's picture.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -32,12 +35,16 @@ ID_SUFFIX = ".demo"
 PACKAGE = "com.gfgroyal.mediadownloader" + ID_SUFFIX
 UI = "com.gfgroyal.mediadownloader.ui"
 DATABASE = "gfgmd.db"
+VIDEO = "video.mp4"
 DEVICE_TMP = "/data/local/tmp"
 PICTURES = f"/data/data/{PACKAGE}/files"
 LINK = "https://video.blender.org/videos/watch/6402b77c-b61f-4a06-96ca-c8420a2becf4"
 WIDTH = 540
 QUALITY = 88
-TABS = ("downloads", "library", "settings")
+TABS = ("downloads", "browser", "library", "settings")
+# F-Droid's listing: its folder and its screenshots, in their order there.
+LISTING = ROOT / "fastlane" / "metadata" / "android" / "en-US" / "images" / "phoneScreenshots"
+LISTED = ("downloads", "sheet", "browser", "library", "player")
 MB = 1024 * 1024
 DATABASE_SECONDS = 40  # the longest the first start may take to make the database
 SETTLE_SECONDS = 4
@@ -87,6 +94,11 @@ class Device:
         """The numbers in a wm command's last line ("Override size: 900x1600")."""
         return [int(part) for part in self.shell(command).splitlines()[-1].split(":")[1].replace("x", " ").split()]
 
+    def bottom(self, height: int) -> int:
+        """Where the screen's room for apps ends: its height, or the top of the navigation buttons."""
+        frame = re.search(r"type=navigationBars frame=\[0,(\d+)\]", self.shell("dumpsys window", check=False))
+        return int(frame[1]) if frame else height
+
 
 def build() -> None:
     """Build the demo app into APKS."""
@@ -108,7 +120,8 @@ def fill(path: Path) -> None:
     for number, (title, kind, art, seconds, size, beside) in reversed(list(enumerate(FILES, 1))):
         extension, mime, folder = EXTENSIONS[kind]
         picture = f"file://{PICTURES}/{art}.jpg"
-        insert(db, "library", job_id=number, title=title, uri=picture if kind == "image" else f"content://demo/{number}",
+        address = picture if kind == "image" else f"file://{PICTURES}/{VIDEO}" if number == 1 else f"content://demo/{number}"
+        insert(db, "library", job_id=number, title=title, uri=address,
                display_name=f"{title}.{extension}", folder=f"gfgRoyal/{folder}", mime=mime, size=size, duration_ms=seconds * 1000, kind=kind,
                thumbnail=picture, sidecars=f"content://demo/{number}s\t{title}{beside}" if beside else "", created_at=now)
     for number in (3, 2, 1):
@@ -120,6 +133,14 @@ def fill(path: Path) -> None:
            options_json="{}", source_kind="video", state="paused", stage="Paused", progress=0.62, created_at=now)
     db.commit()
     db.close()
+
+
+def make_video(folder: Path) -> Path:
+    """The first of FILES as a video: its picture, as long as the Library says."""
+    _, _, art, seconds, *_ = FILES[0]
+    subprocess.run(["ffmpeg", "-v", "error", "-loop", "1", "-r", "1", "-i", str(folder / f"{art}.jpg"), "-t", str(seconds),
+                    "-vf", "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720", "-pix_fmt", "yuv420p", str(folder / VIDEO)], check=True)
+    return folder / VIDEO
 
 
 def seed(device: Device, folder: Path) -> None:
@@ -136,6 +157,7 @@ def seed(device: Device, folder: Path) -> None:
         picture = folder / f"{name}.jpg"
         _draw_art(name, picture)
         device.put(picture, f"files/{picture.name}")
+    device.put(make_video(folder), f"files/{VIDEO}")
     for part in ("", "-wal", "-shm"):
         (folder / (DATABASE + part)).write_bytes(device.run("exec-out", f"run-as {PACKAGE} cat databases/{DATABASE}{part} 2>/dev/null", check=False))
     fill(folder / DATABASE)
@@ -179,10 +201,11 @@ def photograph(device: Device, out: Path, theme: str) -> None:
     """Every screen in one theme; a name ending in _dark is the dark one."""
     suffix = "_dark" if theme == "dark" else ""
     width, height = device.number("wm size")
-    bar = height - 37 * device.number("wm density")[0] // 160  # the middle of the floating bar
+    # The middle of the floating bar, which stands above the navigation buttons where there are some.
+    bar = device.bottom(height) - 37 * device.number("wm density")[0] // 160
 
     def open_tab(index: int) -> None:
-        device.shell(f"input tap {width * (2 * index + 1) // 6} {bar}")
+        device.shell(f"input tap {width * (2 * index + 1) // (2 * len(TABS))} {bar}")
         time.sleep(SETTLE_SECONDS)
 
     device.shell(f"am force-stop {PACKAGE}")
@@ -191,10 +214,25 @@ def photograph(device: Device, out: Path, theme: str) -> None:
     for index, name in reversed(list(enumerate(TABS))):
         open_tab(index)
         shoot(device, out / f"{name}{suffix}.webp")
+        if name == "library":  # its first tile is the video; Back closes the player
+            device.shell(f"input tap {width // 4} {height // 4}")
+            time.sleep(2 * SETTLE_SECONDS)
+            shoot(device, out / f"player{suffix}.webp")
+            device.shell("input keyevent BACK")
+            time.sleep(1)
     device.shell("logcat -c")
     device.start("ShareActivity", f"-a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT {LINK}")
     wait_for_link(device)
     shoot(device, out / f"sheet{suffix}.webp")
+
+
+def store_pictures(screenshots: Path) -> None:
+    """The listing's pictures for F-Droid, which reads PNG at the top of the repository: the light screenshots."""
+    LISTING.mkdir(parents=True, exist_ok=True)
+    for number, name in enumerate(LISTED, 1):
+        target = LISTING / f"{number}_{name}.png"
+        if not QImage(str(screenshots / f"{name}.webp")).save(str(target)):
+            raise SystemExit(f"{target} couldn't be written")
 
 
 def main() -> None:
@@ -202,7 +240,10 @@ def main() -> None:
     parser.add_argument("--serial", default="", help="the emulator's adb name, when more than one is connected")
     parser.add_argument("--out", type=Path, default=ANDROID / "screenshots", help="folder for the pictures")
     parser.add_argument("--no-build", action="store_true", help="use the demo app the last run built")
+    parser.add_argument("--listing", action="store_true", help="only write the listing's pictures from the screenshots in --out")
     args = parser.parse_args()
+    if args.listing:
+        return store_pictures(args.out)
     device = Device(args.serial)
     if not args.no_build:
         build()
@@ -219,6 +260,7 @@ def main() -> None:
                 photograph(device, args.out, theme)
     finally:
         device.run("uninstall", PACKAGE, check=False)
+    store_pictures(args.out)
 
 
 if __name__ == "__main__":

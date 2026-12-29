@@ -9,11 +9,14 @@ enter this database; sign-in cookies live in encrypted files (see secrets.py).
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
+
+from gfgmd.core.speed_dial import START_PAGES
 
 # The layout number older versions check: one that sees a higher number refuses the library. Raise it
 # only for a change an older version would misread; columns it doesn't know it ignores, so those are
@@ -30,6 +33,46 @@ CREATE TABLE IF NOT EXISTS playback (
     updated REAL NOT NULL
 );
 """
+
+# Pages kept for the Browser page's address suggestions (the newest ones); Incognito adds none.
+MAX_VISITS = 2000
+_VISITS = """
+CREATE TABLE IF NOT EXISTS web_visits (
+    address TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    visits INTEGER NOT NULL DEFAULT 1,
+    updated REAL NOT NULL
+);
+"""
+
+# The Browser page's Normal tabs, to open again after a restart, and its speed dial. Like the history, tables
+# of their own.
+_TABS = """
+CREATE TABLE IF NOT EXISTS web_tabs (
+    position INTEGER PRIMARY KEY,
+    address TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    front INTEGER NOT NULL DEFAULT 0,
+    set_key INTEGER NOT NULL DEFAULT 0,
+    set_name TEXT NOT NULL DEFAULT '',
+    set_color INTEGER NOT NULL DEFAULT 0,
+    set_folded INTEGER NOT NULL DEFAULT 0
+);
+"""
+_DIALS = """
+CREATE TABLE speed_dial (
+    id INTEGER PRIMARY KEY,
+    address TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    position INTEGER NOT NULL
+);
+"""
+
+# A job's origin: a video found on the Browser page, and one found there in Incognito, whose row names
+# neither the video nor the page.
+PAGE_ORIGIN, PRIVATE_ORIGIN = "page", "private"
+# The kind that asks the Library for its Trash: the files that are gone, of every kind.
+TRASH = "trash"
 
 ACTIVE_STATES = ("queued", "scheduled", "waiting_live", "running", "paused", "retry_wait", "needs_auth")
 FINISHED_STATES = ("failed", "done", "cancelled")
@@ -49,6 +92,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     input_path TEXT NOT NULL DEFAULT '',
     folder TEXT NOT NULL DEFAULT '',
     batch INTEGER NOT NULL DEFAULT 0,
+    origin TEXT NOT NULL DEFAULT '',
     account_id INTEGER,
     subscription_id INTEGER,
     state TEXT NOT NULL,
@@ -98,7 +142,8 @@ CREATE TABLE IF NOT EXISTS history (
     position INTEGER NOT NULL DEFAULT 0,
     output_root TEXT NOT NULL DEFAULT '',
     subtitles INTEGER NOT NULL DEFAULT 0,
-    lyrics INTEGER NOT NULL DEFAULT 0
+    lyrics INTEGER NOT NULL DEFAULT 0,
+    missing INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS history_by_time ON history (finished DESC);
 CREATE TABLE IF NOT EXISTS subscriptions (
@@ -160,20 +205,85 @@ _INDEXES = (
 # How many video IDs one lookup names (SQLite allows 32,766 values in a query).
 _IDS_PER_QUERY = 500
 
+
+
+def _like(words: str) -> str:
+    """Words as a LIKE pattern that finds them anywhere (with ESCAPE '\\')."""
+    escaped = words.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def _matching(words: str) -> tuple[str, list[str]]:
+    """The condition, with its marks, for pages whose address or title holds every one of these words."""
+    parts = words.split() or [""]
+    where = " AND ".join("(address LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\')" for _part in parts)
+    return where, [mark for part in parts for mark in [_like(part)] * 2]
+
+
+class LibraryError(RuntimeError):
+    """The library can't be opened; the message suits the user."""
+
+
+def _is_damaged(error: sqlite3.Error) -> bool:
+    return (getattr(error, "sqlite_errorcode", 0) or 0) & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
+def trouble_text(error: sqlite3.Error) -> str:
+    """Why the library can't be read or written, for the user."""
+    code = (getattr(error, "sqlite_errorcode", 0) or 0) & 0xFF
+    if code == sqlite3.SQLITE_FULL:
+        return "The drive with the app's data is full. Free up some space."
+    if code in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+        return "Another program is using the app's library. Close it, then try again."
+    if _is_damaged(error):
+        return "The app's library is damaged. Restart the app to repair it."
+    return "The app's library can't be written. Check that its drive has space and isn't write-protected."
+
+
 class Store:
-    """Thread-safe access to library.db."""
+    """Thread-safe access to library.db.
+
+    A damaged library is repaired as it opens: what can still be read moves into a new one, and `repaired`
+    says so. `on_trouble`, called on the thread that met it, hears why a later read or write failed.
+    """
 
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self.repaired = ""
+        self.on_trouble: Callable[[sqlite3.Error], None] | None = None
+        rescued = _beside(self.path, "rescued")
+        if rescued.is_file() and not self.path.exists():
+            _put_in_place(rescued, self.path)  # a repair that was cut off at its last step
+        try:
+            try:
+                self._open()
+            except sqlite3.DatabaseError as error:
+                if not _is_damaged(error):
+                    raise
+                self._db.close()
+                self.repaired = _repair(self.path, rescued)
+                self._open()
+        except sqlite3.Error as error:
+            self._db.close()
+            raise LibraryError(trouble_text(error)) from error
+
+    def _open(self) -> None:
         self._db = sqlite3.connect(str(self.path), check_same_thread=False, timeout=10, isolation_level=None)
         self._db.row_factory = sqlite3.Row
         with self._lock:
+            found = self._db.execute("PRAGMA quick_check(1)").fetchone()[0]
+            if found != "ok":
+                damaged = sqlite3.DatabaseError(str(found))
+                damaged.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+                raise damaged
             self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA synchronous=NORMAL")
             self._db.execute("PRAGMA foreign_keys=ON")
             self._db.execute("PRAGMA busy_timeout=5000")
+            # What is deleted is overwritten too: a private or vault download's name mustn't stay in the file.
+            self._db.execute("PRAGMA secure_delete=ON")
             self._migrate()
 
     def close(self) -> None:
@@ -182,9 +292,20 @@ class Store:
             self._db.close()
 
     def _migrate(self) -> None:
+        self._make_tables()
+        self._db.execute(_VISITS)  # a table of its own, which earlier versions leave alone
+        self._db.execute(_TABS)
+        if self._db.execute("SELECT 1 FROM sqlite_master WHERE name = 'speed_dial'").fetchone() is None:
+            with self._transaction() as db:
+                db.execute(_DIALS)
+                db.executemany("INSERT INTO speed_dial (title, address, position) VALUES (?, ?, ?)",
+                               [(title, address, place) for place, (title, address) in enumerate(START_PAGES)])
+
+    def _make_tables(self) -> None:
         version = int(self._db.execute("PRAGMA user_version").fetchone()[0])
         if version > SCHEMA_VERSION:
-            raise RuntimeError("Your downloads list was saved by a newer version of this app. Install the newest "
+            self._db.close()
+            raise LibraryError("Your downloads list was saved by a newer version of this app. Install the newest "
                                "version to open it.")
         if version < 1:
             self._db.executescript("BEGIN;" + _SCHEMA + _PLAYBACK + f"PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;")
@@ -213,20 +334,25 @@ class Store:
         """
         added = {
             # The file a job works on (a video whose audio it extracts); a folder named outright; and
-            # whether it downloads its items' own links (a subscription's new uploads).
+            # whether it downloads its items' own links (a subscription's new uploads). Where it came
+            # from: PAGE_ORIGIN, PRIVATE_ORIGIN, or '' for a link.
             "jobs": ("input_path TEXT NOT NULL DEFAULT ''", "folder TEXT NOT NULL DEFAULT ''",
-                     "batch INTEGER NOT NULL DEFAULT 0"),
+                     "batch INTEGER NOT NULL DEFAULT 0", "origin TEXT NOT NULL DEFAULT ''"),
             # Each listed video's link and thumbnail.
             "job_items": ("url TEXT NOT NULL DEFAULT ''", "thumbnail TEXT NOT NULL DEFAULT ''"),
             # The playlist or channel folder a file belongs to (NULL until worked out; '' for none), its
             # name, and the file's place in it; and the download folder it was saved under ('' when
             # saved before it was recorded), which deleting the file's playlist folder never removes.
-            # Whether the file came with subtitles (beside or inside it) and a song with lyrics (v1.0.1).
+            # Whether the file came with subtitles (beside or inside it) and a song with lyrics, and whether it
+            # is gone from where it was saved (v1.0.1).
             "history": ("group_key TEXT", "group_title TEXT", "position INTEGER NOT NULL DEFAULT 0",
                         "output_root TEXT NOT NULL DEFAULT ''", "subtitles INTEGER NOT NULL DEFAULT 0",
-                        "lyrics INTEGER NOT NULL DEFAULT 0"),
+                        "lyrics INTEGER NOT NULL DEFAULT 0", "missing INTEGER NOT NULL DEFAULT 0"),
             # An upload a subscription found and keeps for Download new: its own link and title.
             "subscription_seen": ("url TEXT NOT NULL DEFAULT ''", "title TEXT NOT NULL DEFAULT ''"),
+            # The group a tab is in (0 for none), with the group's name, color, and whether it is folded.
+            "web_tabs": ("set_key INTEGER NOT NULL DEFAULT 0", "set_name TEXT NOT NULL DEFAULT ''",
+                         "set_color INTEGER NOT NULL DEFAULT 0", "set_folded INTEGER NOT NULL DEFAULT 0"),
         }
         for table, columns in added.items():
             present = {str(row[1]) for row in self._db.execute(f"PRAGMA table_info({table})")}
@@ -237,11 +363,21 @@ class Store:
                     self._db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
 
     def _transaction(self) -> _Transaction:
-        return _Transaction(self._db, self._lock)
+        return _Transaction(self._db, self._lock, self._report)
+
+    def _report(self, error: BaseException | None) -> None:
+        """Tell the app about trouble with the file itself, not about a value that didn't fit."""
+        if self.on_trouble is not None and isinstance(error, sqlite3.DatabaseError) \
+                and not isinstance(error, (sqlite3.IntegrityError, sqlite3.ProgrammingError)):
+            self.on_trouble(error)
 
     def _rows(self, sql: str, params: Iterable[Any] = ()) -> list[dict[str, Any]]:
-        with self._lock:
-            return [dict(row) for row in self._db.execute(sql, tuple(params)).fetchall()]
+        try:
+            with self._lock:
+                return [dict(row) for row in self._db.execute(sql, tuple(params)).fetchall()]
+        except sqlite3.DatabaseError as error:
+            self._report(error)
+            raise
 
     def _one(self, sql: str, params: Iterable[Any] = ()) -> dict[str, Any] | None:
         rows = self._rows(sql, params)
@@ -253,22 +389,23 @@ class Store:
                 output_root: str, tab: str = "", title: str = "", thumbnail: str = "",
                 items: list[dict[str, Any]] | None = None, account_id: int | None = None,
                 subscription_id: int | None = None, state: str = "queued", not_before: float = 0.0,
-                input_path: str = "", folder: str = "", batch: bool = False) -> int:
+                input_path: str = "", folder: str = "", batch: bool = False, origin: str = "") -> int:
         """Add a job at the end of the queue; returns its id.
 
         `input_path` is set for a job that works on a file on disk instead of downloading: a video
         whose audio it extracts (`url` is then the video's page, for its link). `folder` names the
-        download's folder outright; `batch` downloads the items' own links (a subscription's uploads).
+        download's folder outright; `batch` downloads the items' own links (a subscription's uploads);
+        `origin` marks a video found on the Browser page.
         """
         now = time.time()
         with self._transaction() as db:
             top = db.execute("SELECT COALESCE(MAX(position), 0) FROM jobs").fetchone()[0]
             cursor = db.execute(
                 "INSERT INTO jobs (url, source_kind, source_id, site, tab, title, thumbnail, options_json, output_root,"
-                " input_path, folder, batch, account_id, subscription_id, state, position, not_before, items_total,"
-                " created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " input_path, folder, batch, origin, account_id, subscription_id, state, position, not_before,"
+                " items_total, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (url, source_kind, source_id, site, tab, title, thumbnail, json.dumps(options), output_root,
-                 input_path, folder, int(batch), account_id, subscription_id, state, top + 1, not_before,
+                 input_path, folder, int(batch), origin, account_id, subscription_id, state, top + 1, not_before,
                  len(items or []), now, now))
             job_id = int(cursor.lastrowid or 0)
             if items:
@@ -413,6 +550,13 @@ class Store:
             db.execute("UPDATE jobs SET items_total = (SELECT COUNT(*) FROM job_items WHERE job_id = ?) WHERE id = ?",
                        (job_id, job_id))
 
+    def forget_item(self, job_id: int, item_id: str) -> None:
+        """Take a saved video out of its list's download, which keeps the others (it moved into a vault)."""
+        with self._transaction() as db:
+            db.execute("DELETE FROM job_items WHERE job_id = ? AND item_id = ?", (job_id, item_id))
+            db.execute("UPDATE jobs SET items_total = (SELECT COUNT(*) FROM job_items WHERE job_id = ?),"
+                       " files_done = MAX(files_done - 1, 0) WHERE id = ?", (job_id, job_id))
+
     def item_number(self, job_id: int, item_id: str) -> int:
         """Where a video is in its job's list, from 1 (0 when the list doesn't hold it)."""
         row = self._one("SELECT COUNT(*) AS n FROM job_items WHERE job_id = ? AND idx <= "
@@ -441,7 +585,8 @@ class Store:
         return self._rows("SELECT * FROM history WHERE job_id = ? ORDER BY finished, id", (job_id,))
 
     def history_of_video(self, site: str, video_ids: Iterable[str], url: str) -> list[dict[str, Any]]:
-        """Library records of one video (by its ID on the site, or its link), newest first.
+        """Library records of one video (by its ID on the site, or its link), newest first. A site may name a
+        file's page differently from the link it was asked for by, so its download's link counts too.
 
         Many IDs (a channel's thousands) are asked in parts, under SQLite's limit on query values.
         """
@@ -453,7 +598,8 @@ class Store:
                                   [site, *part]):
                 rows[int(row["id"])] = row
         if url:
-            for row in self._rows("SELECT * FROM history WHERE url = ?", (url,)):
+            for row in self._rows("SELECT * FROM history WHERE url = ? OR job_id IN "
+                                  "(SELECT id FROM jobs WHERE url = ? AND items_total <= 1)", (url, url)):
                 rows[int(row["id"])] = row
         return sorted(rows.values(), key=lambda row: (row["finished"], row["id"]), reverse=True)
 
@@ -482,6 +628,85 @@ class Store:
         with self._transaction() as db:
             db.execute("DELETE FROM playback WHERE filepath = ?", (filepath,))
 
+    # ── The Browser page's history ────────────────────────────────────────
+
+    def note_visit(self, address: str, title: str) -> None:
+        """Remember a page opened on the Browser page, or count another visit to it."""
+        with self._transaction() as db:
+            db.execute("INSERT INTO web_visits (address, title, updated) VALUES (?, ?, ?) ON CONFLICT (address) DO "
+                       "UPDATE SET title = excluded.title, visits = visits + 1, updated = excluded.updated",
+                       (address, title, time.time()))
+            db.execute("DELETE FROM web_visits WHERE address NOT IN "
+                       "(SELECT address FROM web_visits ORDER BY updated DESC, rowid DESC LIMIT ?)", (MAX_VISITS,))
+
+    def name_visit(self, address: str, title: str) -> None:
+        """Give a remembered page the title it has now; one that was cleared stays cleared."""
+        with self._transaction() as db:
+            db.execute("UPDATE web_visits SET title = ? WHERE address = ?", (title, address))
+
+    def visits(self, words: str, limit: int) -> list[dict[str, Any]]:
+        """Pages whose address or title holds every one of these words, the most visited first."""
+        where, marks = _matching(words)
+        return self._rows(f"SELECT address, title FROM web_visits WHERE {where} "
+                          "ORDER BY visits DESC, updated DESC, rowid DESC LIMIT ?", [*marks, limit])
+
+    def latest_visits(self, words: str, limit: int) -> list[dict[str, Any]]:
+        """Pages that match these words, the last opened first, each with when that was (`updated`)."""
+        where, marks = _matching(words)
+        return self._rows(f"SELECT address, title, updated FROM web_visits WHERE {where} "
+                          "ORDER BY updated DESC, rowid DESC LIMIT ?", [*marks, limit])
+
+    def forget_visits(self, addresses: Iterable[str]) -> None:
+        """Forget some of the pages opened on the Browser page."""
+        with self._transaction() as db:
+            db.executemany("DELETE FROM web_visits WHERE address = ?", [(address,) for address in addresses])
+
+    def clear_visits(self) -> None:
+        """Forget every page opened on the Browser page."""
+        with self._transaction() as db:
+            db.execute("DELETE FROM web_visits")
+
+    # ── The Browser page's tabs and speed dial ────────────────────────────
+
+    def open_tabs(self) -> list[dict[str, Any]]:
+        """Normal's tabs as they were last saved, in their order."""
+        return self._rows("SELECT address, title, front, set_key, set_name, set_color, set_folded"
+                          " FROM web_tabs ORDER BY position")
+
+    def save_tabs(self, tabs: Iterable[dict[str, Any]]) -> None:
+        """Keep these tabs, as open_tabs() gives them, in place of the last ones."""
+        with self._transaction() as db:
+            db.execute("DELETE FROM web_tabs")
+            db.executemany("INSERT INTO web_tabs (position, address, title, front, set_key, set_name, set_color, set_folded)"
+                           " VALUES (:position, :address, :title, :front, :set_key, :set_name, :set_color, :set_folded)",
+                           [{**tab, "position": place} for place, tab in enumerate(tabs)])
+
+    def speed_dial(self) -> list[dict[str, Any]]:
+        """The speed dial's tiles, in their order."""
+        return self._rows("SELECT id, address, title FROM speed_dial ORDER BY position, id")
+
+    def add_dial(self, address: str, title: str) -> bool:
+        """Add a tile at the end; False when its address is there already."""
+        with self._transaction() as db:
+            added = db.execute("INSERT OR IGNORE INTO speed_dial (address, title, position) VALUES "
+                               "(?, ?, (SELECT COALESCE(MAX(position), -1) + 1 FROM speed_dial))", (address, title))
+            return added.rowcount > 0
+
+    def change_dial(self, dial_id: int, address: str, title: str) -> bool:
+        """Change a tile; False when another one has the address."""
+        with self._transaction() as db:
+            return db.execute("UPDATE OR IGNORE speed_dial SET address = ?, title = ? WHERE id = ?",
+                              (address, title, dial_id)).rowcount > 0
+
+    def remove_dial(self, dial_id: int) -> None:
+        with self._transaction() as db:
+            db.execute("DELETE FROM speed_dial WHERE id = ?", (dial_id,))
+
+    def arrange_dials(self, dial_ids: Iterable[int]) -> None:
+        """Keep the tiles in this order."""
+        with self._transaction() as db:
+            db.executemany("UPDATE speed_dial SET position = ? WHERE id = ?", list(enumerate(dial_ids)))
+
     def add_history(self, filepath: str, **fields: Any) -> int:
         """Record a finished file (replacing an older record of the same path)."""
         allowed = {"job_id", "video_id", "site", "kind", "title", "uploader", "url", "height", "duration", "size",
@@ -497,7 +722,7 @@ class Store:
 
     def history(self, query: str = "", kind: str = "", site: str = "", offset: int = 0,
                 limit: int = 100) -> list[dict[str, Any]]:
-        """Finished files, newest first, filtered by text, type, and site."""
+        """Finished files that are still there, newest first, filtered by text, type, and site."""
         where, params = self._history_filter(query, kind, site)
         return self._rows(f"SELECT * FROM history {where} ORDER BY finished DESC LIMIT ? OFFSET ?",
                           (*params, limit, offset))
@@ -537,10 +762,9 @@ class Store:
     def group_history(self, group_key: str, query: str = "", kind: str = "", site: str = "") -> list[dict[str, Any]]:
         """A group's files the filters match, in playlist order (then oldest first)."""
         where, params = self._history_filter(query, kind, site)
-        extra = ("AND " + where[len("WHERE "):]) if where else ""
-        return self._rows(f"SELECT * FROM history WHERE group_key = ? {extra}"
+        return self._rows(f"SELECT * FROM history {where} AND group_key = ?"
                           " ORDER BY CASE WHEN position > 0 THEN 0 ELSE 1 END, position, finished, id",
-                          (group_key, *params))
+                          (*params, group_key))
 
     def history_without_group(self) -> list[dict[str, Any]]:
         """Files whose playlist or channel folder hasn't been worked out (saved by 1.0.0 or before groups)."""
@@ -554,7 +778,29 @@ class Store:
 
     def history_sites(self) -> list[str]:
         """The sites in the library, for the filter."""
-        return [row["site"] for row in self._rows("SELECT DISTINCT site FROM history WHERE site != '' ORDER BY site")]
+        return [row["site"] for row in self._rows("SELECT DISTINCT site FROM history WHERE site != '' AND missing = 0 ORDER BY site")]
+
+    def saved_files(self) -> list[dict[str, Any]]:
+        """Every record's id, file, and whether the file was last found missing."""
+        return self._rows("SELECT id, filepath, missing FROM history")
+
+    def set_missing(self, history_ids: Iterable[int], missing: bool) -> None:
+        """Files went from where they were saved, which takes them out of the Library, or came back."""
+        with self._transaction() as db:
+            db.executemany("UPDATE history SET missing = ? WHERE id = ?", [(int(missing), item) for item in history_ids])
+
+    def drop_recycled(self, records: Iterable[dict[str, Any]]) -> None:
+        """Take files the app moved to the Recycle Bin out of the Library, where one restored shows again. One
+        without a link (a private download's) leaves nothing behind."""
+        records = list(records)
+        self.set_missing([int(record["id"]) for record in records if record["url"]], True)
+        self.delete_history(int(record["id"]) for record in records if not record["url"])
+
+    def drop_replaced(self, filepath: str, url: str, kind: str) -> bool:
+        """Take out of the Trash what the file just saved at `filepath` replaces; True when there was any."""
+        with self._transaction() as db:
+            return db.execute("DELETE FROM history WHERE missing = 1 AND (filepath = ? OR (url != '' AND url = ? AND kind = ?))",
+                              (filepath, url, kind)).rowcount > 0
 
     def delete_history(self, history_ids: Iterable[int]) -> None:
         """Remove records (the files stay)."""
@@ -563,18 +809,18 @@ class Store:
 
     @staticmethod
     def _history_filter(query: str, kind: str, site: str) -> tuple[str, list[Any]]:
-        clauses, params = [], []
+        # Without a link (a private download) there is nothing to do with a file that is gone.
+        clauses, params = ["missing = 1 AND url != ''" if kind == TRASH else "missing = 0"], []
         if query:
-            escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             clauses.append("(title LIKE ? ESCAPE '\\' OR uploader LIKE ? ESCAPE '\\' OR filepath LIKE ? ESCAPE '\\')")
-            params += [f"%{escaped}%"] * 3
-        if kind:
+            params += [_like(query)] * 3
+        if kind and kind != TRASH:
             clauses.append("kind = ?")
             params.append(kind)
         if site:
             clauses.append("site = ?")
             params.append(site)
-        return ("WHERE " + " AND ".join(clauses)) if clauses else "", params
+        return "WHERE " + " AND ".join(clauses), params
 
     # ── Subscriptions ─────────────────────────────────────────────────────
 
@@ -693,21 +939,121 @@ class Store:
 class _Transaction:
     """BEGIN IMMEDIATE ... COMMIT under the store's lock, rolled back on an exception."""
 
-    def __init__(self, db: sqlite3.Connection, lock: threading.RLock) -> None:
+    def __init__(self, db: sqlite3.Connection, lock: threading.RLock,
+                 report: Callable[[BaseException | None], None]) -> None:
         self._db = db
         self._lock = lock
+        self._report = report
 
     def __enter__(self) -> sqlite3.Connection:
         self._lock.acquire()
         try:
             self._db.execute("BEGIN IMMEDIATE")
-        except BaseException:
+        except BaseException as error:
             self._lock.release()
+            self._report(error)
             raise
         return self._db
 
     def __exit__(self, kind: type[BaseException] | None, error: BaseException | None, trace: Any) -> None:
         try:
-            self._db.execute("ROLLBACK" if kind is not None else "COMMIT")
+            if kind is None:
+                self._db.execute("COMMIT")
+        except sqlite3.Error as failed:
+            error = failed
+            raise
         finally:
+            # A full drive can end the transaction by itself, or leave a failed COMMIT's open.
+            if self._db.in_transaction:
+                self._db.execute("ROLLBACK")
             self._lock.release()
+            self._report(error)
+
+
+# ── Repairing a damaged library ───────────────────────────────────────────────
+
+def _beside(path: Path, what: str) -> Path:
+    return path.with_name(f"{path.stem}.{what}{path.suffix}")
+
+
+def _put_in_place(rescued: Path, path: Path) -> None:
+    """Move the damaged library aside, with the changes waiting beside it, and the rescued one into its
+    place. Cut off anywhere, the next start goes on from here (see Store)."""
+    damaged = _beside(path, "damaged")
+    if path.exists():
+        os.replace(path, damaged)
+    waiting = Path(f"{path}-wal")  # must not meet the new library, which SQLite would apply it to
+    if waiting.exists():
+        os.replace(waiting, f"{damaged}-wal")
+    Path(f"{path}-shm").unlink(missing_ok=True)
+    os.replace(rescued, path)
+
+
+def _repair(path: Path, rescued: Path) -> str:
+    """Copy what a damaged library still gives into a new one and put that in its place; returns what to
+    tell the user. The damaged file stays beside it when some of it couldn't be read."""
+    for leftover in (rescued, Path(f"{rescued}-wal"), Path(f"{rescued}-shm")):
+        leftover.unlink(missing_ok=True)
+    new = Store(rescued)
+    old = sqlite3.connect(str(path), timeout=10, isolation_level=None)
+    try:
+        kept, whole = _copy_rows(old, new._db)
+    finally:
+        old.close()
+        new.close()
+    _put_in_place(rescued, path)
+    if whole:
+        for left in (_beside(path, "damaged"), Path(f"{_beside(path, 'damaged')}-wal")):
+            left.unlink(missing_ok=True)
+        return "The app's library was damaged and has been repaired."
+    if kept:
+        return "The app's library was damaged and has been repaired. Some entries may be missing; your files are safe."
+    return "The app's library was damaged and couldn't be read, so it starts empty. Your files are safe."
+
+
+def _copy_rows(old: sqlite3.Connection, new: sqlite3.Connection) -> tuple[int, bool]:
+    """Copy every row that can be read into the new library; (how many, whether nothing was unreadable)."""
+    kept, whole = 0, True
+    new.execute("PRAGMA foreign_keys=OFF")
+    new.execute("BEGIN IMMEDIATE")
+    tables = [str(row[0]) for row in new.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+    for table in tables:
+        wanted = [str(row[1]) for row in new.execute(f"PRAGMA table_info({table})")]
+        try:
+            present = {str(row[1]) for row in old.execute(f"PRAGMA table_info({table})")}
+        except sqlite3.DatabaseError:
+            whole = False
+            continue
+        columns = [column for column in wanted if column in present]
+        if not columns:
+            continue
+        rows, complete = _readable_rows(old, table, columns)
+        whole &= complete
+        if table == "speed_dial" and rows:
+            new.execute("DELETE FROM speed_dial")  # the start pages a new library begins with
+        names, marks = ", ".join(columns), ", ".join("?" * len(columns))
+        for row in rows:
+            try:
+                kept += new.execute(f"INSERT OR IGNORE INTO {table} ({names}) VALUES ({marks})", row).rowcount
+            except sqlite3.DatabaseError as error:
+                if not isinstance(error, (sqlite3.IntegrityError, sqlite3.ProgrammingError)):
+                    raise  # the new library itself can't be written
+                whole = False
+    new.execute("DELETE FROM job_items WHERE job_id NOT IN (SELECT id FROM jobs)")
+    new.execute("DELETE FROM subscription_seen WHERE sub_id NOT IN (SELECT id FROM subscriptions)")
+    new.execute("COMMIT")
+    return kept, whole
+
+
+def _readable_rows(old: sqlite3.Connection, table: str, columns: list[str]) -> tuple[list[tuple[Any, ...]], bool]:
+    """A table's rows up to the first damaged place, and those from its end back to the last one."""
+    rows: dict[int, tuple[Any, ...]] = {}
+    for order in ("ASC", "DESC"):
+        try:
+            for rowid, *values in old.execute(f"SELECT rowid, {', '.join(columns)} FROM {table} NOT INDEXED "
+                                              f"ORDER BY rowid {order}"):
+                rows[rowid] = tuple(values)
+            return [rows[rowid] for rowid in sorted(rows)], True
+        except (sqlite3.DatabaseError, UnicodeDecodeError):
+            continue
+    return [rows[rowid] for rowid in sorted(rows)], False

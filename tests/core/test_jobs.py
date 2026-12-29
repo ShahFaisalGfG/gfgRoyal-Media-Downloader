@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from gfgmd.core import naming
+from gfgmd.core import jobs, naming
 from gfgmd.core.archive import archive_path
 from gfgmd.core.command import Auth, RunPaths
 from gfgmd.core.jobs import JobExecutor, JobSpec
@@ -35,8 +35,8 @@ SIGNED_IN = Auth(cookies_file="cookies.txt")
 
 
 def fake_runner(prefix: list[str]):
-    def run(command, on_line, stop):
-        return run_to_completion(prefix + command[1:], on_line, stop)
+    def run(command, on_line, stop, feed=b""):
+        return run_to_completion(prefix + command[1:], on_line, stop, feed=feed)
     return run
 
 
@@ -179,6 +179,34 @@ def test_a_signed_in_lists_video_that_breaks_off_is_saved_without_the_sign_in(fa
     assert rows == ["failed", "pending"]
 
 
+@pytest.mark.parametrize(("says", "tries"), [("HTTP Error 403: Forbidden", 2), ("Sign in to confirm you're not a bot", 1)])
+@pytest.mark.parametrize("cause", [True, False])
+def test_one_video_that_fails_with_the_sign_in_is_tried_once_without_it(tmp_path: Path, says: str, tries: int,
+                                                                        cause: bool) -> None:
+    """At once, or after one more try where the failure often passes. When that fails as well, the sign-in wasn't
+    the reason, and the download goes on with it."""
+    signed: list[bool] = []
+
+    def run(command: list[str], on_line, _stop) -> tuple[int, bool]:
+        signed.append("--cookies" in command)
+        if cause and not signed[-1]:
+            return 0, False
+        on_line("err", f"ERROR: [youtube] abcdefghijk: {says}" if signed[-1] else
+                "ERROR: [youtube] abcdefghijk: Sign in to confirm your age")
+        return 1, False
+
+    spec = make_spec(tmp_path, "video", auth=Auth(cookies_file=str(tmp_path / "cookies.txt")), max_attempts=2)
+    waits: list[float] = []
+    result = JobExecutor(spec, lambda: TOOLS, runner=run).run(sleep=lambda seconds: waits.append(seconds) or False)
+    assert signed[:tries + 1] == [True] * tries + [False]
+    if cause:
+        assert result.state == "done" and len(signed) == tries + 1 and len(waits) == tries - 1
+    else:
+        assert result.failure.category.key == ("refused" if tries == 2 else "bot_check")
+        # The quick way and the usual one, and never again.
+        assert signed[tries:tries + 2] == [False, False] and all(signed[tries + 2:])
+
+
 def test_a_video_that_fails_without_the_sign_in_too_is_tried_so_once(fake_ytdlp: list[str], tmp_path: Path,
                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
     """Its own link fails as well: it keeps its first failure (its row too) and is given up on as before."""
@@ -233,6 +261,13 @@ def test_a_download_folder_that_cant_be_made_says_so(fake_ytdlp: list[str], tmp_
     assert result.failure.category.action == "choose_folder"
 
 
+def test_a_journal_that_cant_be_read_lists_nothing(tmp_path: Path) -> None:
+    """The drive was pulled out: the download ends with its own reason, not with this error."""
+    journal = tmp_path / "files.jsonl"
+    journal.mkdir()  # reading a folder as a file fails on every system
+    assert jobs.read_journal(journal) == []
+
+
 def test_a_summary_leaves_out_nothing_saved() -> None:
     from gfgmd.core.errors import CATEGORIES, Failure
     from gfgmd.core.jobs import JobResult
@@ -272,6 +307,18 @@ def test_network_failure_retries_with_backoff(fake_ytdlp: list[str], tmp_path: P
     assert waits == [1]
 
 
+@pytest.mark.parametrize("kind", ["video", "generic"])
+def test_a_video_mp4_cant_hold_is_saved_as_mkv_in_the_end(fake_ytdlp: list[str], tmp_path: Path, kind: str) -> None:
+    spec = make_spec(tmp_path, "not-for-mp4", auth=SIGNED_IN)
+    spec = replace(spec, source=replace(spec.source, kind=kind))
+    executor = JobExecutor(spec, lambda: TOOLS, runner=fake_runner(fake_ytdlp))
+    waits: list[float] = []
+    result = executor.run(sleep=lambda seconds: waits.append(seconds) or False)
+    assert result.state == "done" and result.attempts == 3
+    assert waits == [1]  # the MKV is made at once
+    assert [args[args.index("--remux-video") + 1] for args in runs_of(fake_ytdlp)] == ["mp4", "mp4", "mkv"]
+
+
 def runs_of(fake_ytdlp: list[str]) -> list[list[str]]:
     """The arguments of each yt-dlp run so far."""
     state = Path(fake_ytdlp[fake_ytdlp.index("--fake-state") + 1])
@@ -285,12 +332,42 @@ def known(scenario: str, **changes) -> dict:
 
 
 def test_a_download_starts_from_the_details_already_read(fake_ytdlp: list[str], tmp_path: Path) -> None:
-    """yt-dlp is given the details instead of the link; the file is gone afterwards (it can hold cookies)."""
+    """yt-dlp is given the details instead of the link, through its input: they can hold cookies, which no
+    file or command line may show."""
     spec = make_spec(tmp_path, "ok")
-    result = JobExecutor(spec, lambda: TOOLS, runner=fake_runner(fake_ytdlp), details=lambda: known("ok")).run()
+    info = known("ok", formats=[{"format_id": "137", "cookies": "session=secret", "note": "x" * 200_000}])
+    result = JobExecutor(spec, lambda: TOOLS, runner=fake_runner(fake_ytdlp), details=lambda: info).run()
     runs = runs_of(fake_ytdlp)
     assert result.state == "done" and result.attempts == 1 and len(runs) == 1
-    assert "--load-info-json" in runs[0] and "--" not in runs[0] and not spec.paths.details.exists()
+    assert runs[0][-2:] == ["--load-info-json", "-"] and "--" not in runs[0]
+    assert not any(b"secret" in path.read_bytes() for path in tmp_path.rglob("*") if path.is_file())
+
+
+def test_a_pages_video_downloads_from_its_details_alone(fake_ytdlp: list[str], tmp_path: Path) -> None:
+    """Every try uses the page's details, never the link, which would give another video or a smaller one."""
+    waits: list[float] = []
+    spec = make_spec(tmp_path, "flaky", from_page=True)
+    result = JobExecutor(spec, lambda: TOOLS, runner=fake_runner(fake_ytdlp), details=lambda: known("flaky")).run(
+        sleep=lambda seconds: waits.append(seconds) or False)
+    assert result.state == "done" and result.attempts == 2 and len(waits) == 1
+    assert all("--load-info-json" in run and "--" not in run for run in runs_of(fake_ytdlp))
+
+
+def test_a_pages_video_whose_link_ran_out_asks_for_the_page(fake_ytdlp: list[str], tmp_path: Path) -> None:
+    """A refusal, or no details left after a restart, ends the download with Open in Browser."""
+    for details in (lambda: known("refused"), lambda: None):
+        result = JobExecutor(make_spec(tmp_path, "refused", from_page=True), lambda: TOOLS,
+                             runner=fake_runner(fake_ytdlp), details=details).run(sleep=lambda seconds: False)
+        assert result.state == "failed" and result.failure is not None
+        assert result.failure.category.key == "page_expired" and result.failure.category.action == "open_browser"
+    assert len(runs_of(fake_ytdlp)) == 1
+
+
+def test_a_private_download_keeps_its_partial_files_apart(tmp_path: Path) -> None:
+    """They sit in a folder of their own, which can go whole."""
+    paths = replace(make_spec(tmp_path, "ok").paths, private="private-7")
+    paths.prepare()
+    assert paths.incomplete == paths.root / ".incomplete" / "private-7" and paths.incomplete.is_dir()
 
 
 def test_failed_shortcuts_give_way_to_the_usual_way_at_once(fake_ytdlp: list[str], tmp_path: Path) -> None:
@@ -342,7 +419,8 @@ def test_a_refused_plain_file_gives_way_to_streams_in_pieces(fake_ytdlp: list[st
                          runner=fake_runner(fake_ytdlp)).run(sleep=lambda seconds: False)
     first, second = runs_of(fake_ytdlp)
     assert result.state == "done" and result.attempts == 2
-    assert "lang,res,proto:https,vcodec:h264,acodec:aac" in first and "lang,res,proto:m3u8,vcodec:h264,acodec:aac" in second
+    assert "res,+hasaud,lang,proto:https,vcodec:h264,acodec:aac" in first
+    assert "res,+hasaud,lang,proto:m3u8,vcodec:h264,acodec:aac" in second
     staged = [next(arg for arg in run if arg.startswith("temp:")) for run in (first, second)]
     assert staged[0].endswith(".incomplete") and Path(staged[1][5:]).name == "pieces"
 
@@ -356,7 +434,7 @@ def test_a_server_that_never_answers_gives_way_at_once(fake_ytdlp: list[str], tm
                          runner=fake_runner(fake_ytdlp)).run(sleep=lambda seconds: waits.append(seconds) or False)
     quick, usual = runs_of(fake_ytdlp)
     assert result.state == "done" and result.attempts == 1 and waits == [] and time.monotonic() - started < 30
-    assert "youtube:player_client=visionos" in quick and "lang,res,proto:m3u8,vcodec:h264,acodec:aac" in usual
+    assert "youtube:player_client=visionos" in quick and "res,+hasaud,lang,proto:m3u8,vcodec:h264,acodec:aac" in usual
 
 
 def test_attempt_limit(fake_ytdlp: list[str], tmp_path: Path) -> None:
@@ -530,3 +608,19 @@ def test_a_mix_downloads_its_first_videos_unless_some_were_picked(tmp_path: Path
     assert JobSpec("u", mix, DownloadOptions(), paths).options.items == "1:50"
     assert JobSpec("u", mix, DownloadOptions(items="3,7"), paths).options.items == "3,7"
     assert JobSpec("u", source_from_url("https://www.youtube.com/playlist?list=PLtest123"), DownloadOptions(), paths).options.items == ""
+
+
+@pytest.mark.parametrize("error, tries", [
+    ("ERROR: [generic] aaaaaaaaaaa: Something nobody has seen before", jobs.SAME_TROUBLE_ATTEMPTS),
+    ("ERROR: [youtube] aaaaaaaaaaa: <urlopen error [Errno 11001] getaddrinfo failed>", 30)])
+def test_the_same_answer_every_time_ends_and_a_lost_connection_never_does(tmp_path: Path, error, tries) -> None:
+    def fails(command, on_line, stop, feed=b""):
+        on_line("err", error)
+        return 1, False
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        return len(waits) >= 30  # the user stops it
+    result = JobExecutor(make_spec(tmp_path, "any", auth=SIGNED_IN), lambda: TOOLS, runner=fails).run(sleep=sleep)
+    assert (result.state, len(waits)) == (("stopped", 30) if tries == 30 else ("failed", tries - 1))

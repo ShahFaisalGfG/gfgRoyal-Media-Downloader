@@ -61,6 +61,15 @@ class SourcesTest {
     }
 
     @Test
+    fun aVideoInAPlaylistIsReadFirstAndAnyOtherLinkAsItIs() {
+        val inList = sourceFromUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf")
+        assertEquals(Source("video", "dQw4w9WgXcQ"), readFirst(inList))
+        for (link in listOf("https://films.test/videos/harbour-123", "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "https://vimeo.com/76979871")) {
+            assertEquals(sourceFromUrl(link), readFirst(sourceFromUrl(link)))
+        }
+    }
+
+    @Test
     fun onlyTheMixesYouTubeMakesUpAreEndless() {
         assertTrue(isMix(sourceFromUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ")))
         assertTrue(isMix(sourceFromUrl("https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RDAMVMdQw4w9WgXcQ")))

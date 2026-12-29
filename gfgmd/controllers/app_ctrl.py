@@ -2,74 +2,44 @@
 
 from __future__ import annotations
 
-import ctypes
 import os
-import sys
 
-from PySide6.QtCore import Property, QObject, QPoint, QRect, QUrl, Signal, Slot
-from PySide6.QtGui import QDesktopServices, QGuiApplication
+from PySide6.QtCore import Property, QObject, QPoint, QRect, QStandardPaths, QUrl, Signal, Slot
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QSystemTrayIcon
 
 from gfgmd.config.defaults import AppInfo, UpdateInfo
+from gfgmd.core import passwords
 from gfgmd.core.sources import as_link, check_url
+from gfgmd.system import FILE_MANAGER, ON_WINDOWS, SYSTEM_NAME, TRASH, desktop
 from gfgmd.utils.logging import write_log
 from gfgmd.utils.settings import load_settings, take_read_error
 
-if sys.platform == "win32":
-    import winreg
-
 _SETTINGS_RESET = "Your preferences file couldn't be read, so the defaults are in use."
-# SystemParametersInfoW: whether Windows animates (Settings > Accessibility > Visual effects >
-# Animation effects).
-_SPI_GETCLIENTAREAANIMATION = 0x1042
 
 
-def _detect_system_theme() -> str:
-    """Read the Windows registry to decide light or dark mode."""
-    if sys.platform != "win32":
-        return "light"
-    try:
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
-                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
-            value, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
-        return "light" if value == 1 else "dark"
-    except OSError:
-        return "light"
-
-
-def _system_animations() -> bool:
-    """False while Windows' Animation effects setting is off; the app's controls then don't move."""
-    if sys.platform != "win32":
-        return True
-    enabled = ctypes.c_int(1)
-    if not ctypes.windll.user32.SystemParametersInfoW(_SPI_GETCLIENTAREAANIMATION, 0, ctypes.byref(enabled), 0):
-        return True
-    return bool(enabled.value)
-
-
-def select_in_explorer(path: str) -> bool:
-    """Open the file's folder in File Explorer with the file selected; True on success."""
-    if sys.platform != "win32" or not os.path.exists(path):
-        return False
-    shell32 = ctypes.windll.shell32
-    shell32.ILCreateFromPathW.restype = ctypes.c_void_p
-    shell32.ILCreateFromPathW.argtypes = [ctypes.c_wchar_p]
-    shell32.ILFree.argtypes = [ctypes.c_void_p]
-    shell32.SHOpenFolderAndSelectItems.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_ulong]
-    item = shell32.ILCreateFromPathW(os.path.abspath(path))
-    if not item:
+def select_in_folder(path: str) -> bool:
+    """Open the file manager with the file selected; True when it was asked to."""
+    if not os.path.exists(path):
         return False
     try:
-        return shell32.SHOpenFolderAndSelectItems(item, 0, None, 0) == 0
-    finally:
-        shell32.ILFree(item)
+        desktop.show_in_folder(path)
+        return True
+    except OSError as error:
+        write_log(f"Could not show {path} in its folder: {error}", "critical")
+        return False
 
 
 def open_path(path: str) -> bool:
     """Open a file or folder with its default program."""
     if not path or not os.path.exists(path):
         return False
-    return QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+    try:
+        desktop.open_path(path)
+        return True
+    except OSError as error:
+        write_log(f"Could not open {path}: {error}", "critical")
+        return False
 
 
 class AppController(QObject):
@@ -87,9 +57,9 @@ class AppController(QObject):
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         raw = load_settings().get("theme", "system")
-        self._theme = _detect_system_theme() if raw == "system" else raw
+        self._theme = desktop.system_theme() if raw == "system" else raw
         self._preview = ""
-        self._animations = _system_animations()
+        self._animations = desktop.animations_on()
 
     # ── Properties ──────────────────────────────────────────────────────────
 
@@ -100,8 +70,33 @@ class AppController(QObject):
 
     @Property(bool, notify=animationsChanged)
     def animations(self) -> bool:
-        """False while Windows' Animation effects setting is off (Theme.motion follows it)."""
+        """False while the user has turned the system's animations off (Theme.motion follows it)."""
         return self._animations
+
+    @Property(bool, constant=True)
+    def onWindows(self) -> bool:
+        """True on Windows, for what only one system has."""
+        return ON_WINDOWS
+
+    @Property(str, constant=True)
+    def systemName(self) -> str:
+        """The system as messages name it."""
+        return SYSTEM_NAME
+
+    @Property(QUrl, constant=True)
+    def documentsFolder(self) -> QUrl:
+        """Where the file and folder pickers begin, in place of the app's own folder."""
+        return QUrl.fromLocalFile(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation))
+
+    @Property(str, constant=True)
+    def fileManager(self) -> str:
+        """The system's file manager as messages name it."""
+        return FILE_MANAGER
+
+    @Property(str, constant=True)
+    def trashName(self) -> str:
+        """Where deleted files go."""
+        return TRASH
 
     @Property(str, constant=True)
     def appVersion(self) -> str:
@@ -143,11 +138,11 @@ class AppController(QObject):
 
     @Slot()
     def detectTheme(self) -> None:
-        """Re-detect the theme and Windows' Animation effects setting (when a window regains focus),
+        """Re-detect the theme and the system's animation setting (when a window regains focus),
         and say which changed."""
         raw = self._preview or load_settings().get("theme", "system")
-        self._set_theme(_detect_system_theme() if raw == "system" else raw)
-        animations = _system_animations()
+        self._set_theme(desktop.system_theme() if raw == "system" else raw)
+        animations = desktop.animations_on()
         if animations != self._animations:
             self._animations = animations
             self.animationsChanged.emit()
@@ -180,8 +175,8 @@ class AppController(QObject):
 
     @Slot(str, result=bool)
     def revealFile(self, path: str) -> bool:
-        """Show a file selected in File Explorer (its folder when selecting isn't possible)."""
-        if select_in_explorer(path) or open_path(os.path.dirname(path)):
+        """Show a file selected in the file manager (its folder when selecting isn't possible)."""
+        if select_in_folder(path) or open_path(os.path.dirname(path)):
             return True
         self.notice.emit("That file or folder no longer exists.")
         return False
@@ -190,7 +185,11 @@ class AppController(QObject):
     def openUrl(self, url: str) -> None:
         """Open a web page in the default browser (http and https only)."""
         if url.startswith(("https://", "http://")):
-            QDesktopServices.openUrl(QUrl(url))
+            try:
+                desktop.open_path(url)
+            except OSError as error:
+                write_log(f"Could not open a web page: {error}", "critical")
+                self.notice.emit("No web browser opened. Set a default browser, then try again.")
 
     @Slot(str)
     def copyText(self, text: str) -> None:
@@ -245,6 +244,16 @@ class AppController(QObject):
             return False
         self.notice.emit(f"Saved {os.path.basename(path)}.")
         return True
+
+    @Slot(str, result=int)
+    def passwordStrength(self, password: str) -> int:
+        """0 empty, 1 very weak, 2 weak, 3 fair, 4 good, 5 strong (core/passwords.py)."""
+        return passwords.strength(password)
+
+    @Slot(result=bool)
+    def capsLockOn(self) -> bool:
+        """True while Caps Lock is on, for the hint under a password field."""
+        return desktop.caps_lock_on()
 
     def show_notices(self, *notices: str) -> None:
         """Show the start-up notices as one toast, adding one when the preferences file reset."""

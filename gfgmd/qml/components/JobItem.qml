@@ -15,11 +15,12 @@ Rectangle {
     signal fixRequested(int jobId, string action)
     signal menuRequested(int jobId)
     signal expandToggled(int jobId, bool expanded)
+    // Its link again, in whatever quality or type is picked this time.
     // Play a finished playlist's saved videos in order.
     signal playAllRequested(int jobId)
     // Ctrl+click or its mark picks this download; Shift+click picks the rows up to it.
     signal selectToggled(int jobId, int index)
-    signal rangeRequested(int index)
+    signal rowClicked(int index, int modifiers)
 
     required property int index
     required property int jobId
@@ -45,6 +46,8 @@ Rectangle {
     required property string format
     required property var facts
     required property string duration
+    // Listed under its unlocked vault.
+    required property bool inVault
     property bool current: false
     property bool selected: false
     // Some download is picked, so every row shows its mark.
@@ -77,7 +80,8 @@ Rectangle {
     }
     readonly property string _fixText: job.action === "signin" ? "Sign in"
         : job.action === "update_tools" || job.action === "repair_tools" ? "Update tools"
-        : job.action === "choose_folder" ? "Choose folder" : ""
+        : job.action === "choose_folder" ? "Choose folder"
+        : job.action === "open_browser" ? "Open in Browser" : ""
 
     implicitHeight: Math.max(Theme.rowJob, texts.implicitHeight + 2 * Theme.spaceSm)
     color: "transparent"
@@ -101,7 +105,7 @@ Rectangle {
 
     RowLayout {
         anchors.fill: parent
-        anchors.leftMargin: Theme.spaceSm
+        anchors.leftMargin: Theme.spaceSm + (job.inVault ? Theme.indent : 0)
         anchors.rightMargin: Theme.spaceSm
         spacing: Theme.spaceMd
 
@@ -109,6 +113,7 @@ Rectangle {
             Layout.preferredWidth: Theme.thumbLargeWidth
             Layout.preferredHeight: Theme.thumbLargeHeight
             source: job.thumbnail
+            secret: job.inVault
             kind: job.kind
             duration: job.duration
             // A playlist, channel, or several links: a stack, with its count.
@@ -202,7 +207,8 @@ Rectangle {
         AppButton {
             visible: job._fixText.length > 0 && (job.jobState === "failed" || job.jobState === "needs_auth" || job.jobState === "paused")
             text: job._fixText
-            iconName: job.action === "signin" ? "key" : job.action === "choose_folder" ? "folder" : "repair"
+            iconName: job.action === "signin" ? "key" : job.action === "choose_folder" ? "folder"
+                : job.action === "open_browser" ? "globe" : "repair"
             onClicked: job.fixRequested(job.jobId, job.action)
         }
         AppButton {
@@ -263,8 +269,7 @@ Rectangle {
         onClicked: function (mouse) {
             if (job.ListView.view) job.ListView.view.currentIndex = job.index
             if (mouse.button === Qt.RightButton) job.menuRequested(job.jobId)
-            else if (mouse.modifiers & Qt.ControlModifier) job.selectToggled(job.jobId, job.index)
-            else if (mouse.modifiers & Qt.ShiftModifier) job.rangeRequested(job.index)
+            else job.rowClicked(job.index, mouse.modifiers)
         }
         // What it saved plays on a double-click, as on its thumbnail's Play.
         onDoubleClicked: function (mouse) {

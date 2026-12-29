@@ -304,6 +304,7 @@ Item {
 
     FileDialog {
         id: importDialog
+        currentFolder: appController.documentsFolder
         title: "Import subscriptions"
         nameFilters: ["Subscriptions (*.csv *.json)", "All files (*)"]
         onAccepted: {
@@ -316,6 +317,7 @@ Item {
 
     FileDialog {
         id: exportDialog
+        currentFolder: appController.documentsFolder
         title: "Export subscriptions"
         fileMode: FileDialog.SaveFile
         defaultSuffix: "json"

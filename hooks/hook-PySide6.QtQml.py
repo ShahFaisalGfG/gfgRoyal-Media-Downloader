@@ -13,13 +13,18 @@ never enables QML debugging and loads no Qt translations.
 """
 
 import re
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks.qt import add_qt6_dependencies, pyside6_library_info
 
 APP_QML_DIR = Path(__file__).resolve().parent.parent / "gfgmd" / "qml"
-BUILTIN_MODULES = frozenset({"QML"})  # provided by the QML engine itself, so it has no folder
+# Without a folder: QML is the engine's own, and Qt WebEngine's qmldir still names Qt 5's QtQuickControls2,
+# though its files import QtQuick.Controls.
+BUILTIN_MODULES = frozenset({"QML", "QtQuickControls2"})
 SKIPPED_FOLDERS = frozenset({"designer"})
+# The Browser's pages on Linux (gfgmd/qml/engine) are Qt WebEngine's; Windows has WebView2 instead.
+LINUX_ONLY = "engine"
 
 _QML_IMPORT = re.compile(r"^\s*import\s+([A-Za-z_][\w.]*)", re.MULTILINE)
 _QMLDIR_IMPORT = re.compile(r"^\s*(?:default\s+)?(?:import|depends)\s+([A-Za-z_][\w.]*)", re.MULTILINE)
@@ -50,7 +55,8 @@ def _module_files(folder: Path) -> list[Path]:
 def _needed_modules(qml_root: Path) -> dict[str, Path]:
     """Map every QML module the app needs to its folder under qml_root; exit when one is missing."""
     found: dict[str, Path] = {}
-    pending = sorted(_qml_imports(APP_QML_DIR.rglob("*.qml")))
+    pending = sorted(_qml_imports(path for path in APP_QML_DIR.rglob("*.qml")
+                                  if sys.platform != "win32" or path.parent.name != LINUX_ONLY))
     while pending:
         name = pending.pop()
         if name in found or name in BUILTIN_MODULES:

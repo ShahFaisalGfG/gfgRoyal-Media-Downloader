@@ -9,30 +9,35 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.repeatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -42,7 +47,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +70,10 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -69,6 +82,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -80,6 +94,10 @@ import androidx.graphics.shapes.circle
 import androidx.graphics.shapes.star
 import androidx.graphics.shapes.toPath
 import kotlin.math.roundToInt
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
 
 // The loader's shapes, each in the unit square: a circle, an eight-lobed cookie, and a six-petal flower.
 private val LOADER_SHAPES: List<RoundedPolygon> by lazy {
@@ -191,7 +209,7 @@ fun SuccessCheck(modifier: Modifier = Modifier, size: Dp = 28.dp) {
 }
 
 /** The small pictures [EmptyState] draws, one per kind of empty screen. */
-enum class Illustration { Downloads, Library, Search, Vault, Files }
+enum class Illustration { Downloads, Library, Search, Vault, Files, Browser }
 
 /** An empty screen: a brand-tinted picture, a headline, one line, and an optional button. */
 @Composable
@@ -217,18 +235,19 @@ fun EmptyState(
     }
 }
 
+/** How often an illustration floats up or down before it rests; odd, so it rests where the last one ends. */
+private const val BOBS = 5
+
 @Composable
 private fun IllustrationArt(kind: Illustration, modifier: Modifier) {
     val scheme = MaterialTheme.colorScheme
     val colors = GfgTheme.colors
-    val bob by if (GfgTheme.effects.motion) {
-        rememberInfiniteTransition(label = "bob").animateFloat(
-            0f, 1f,
-            infiniteRepeatable(keyframes { durationMillis = 3200; 0.5f at 1600 }, RepeatMode.Reverse),
-            label = "bob",
-        )
-    } else {
-        remember { mutableFloatStateOf(0f) }
+    // A few times, then it rests: moving for as long as the page is open would redraw the screen all that time.
+    val bobbing = remember { Animatable(0f) }
+    val bob by bobbing.asState()
+    val motion = GfgTheme.effects.motion
+    LaunchedEffect(motion) {
+        if (motion) bobbing.animateTo(1f, repeatable(BOBS, tween(3200), RepeatMode.Reverse)) else bobbing.snapTo(0f)
     }
     Canvas(modifier) {
         val w = size.width
@@ -246,13 +265,24 @@ private fun IllustrationArt(kind: Illustration, modifier: Modifier) {
                 drawRoundRect(card.copy(alpha = 0.7f), Offset(w * 0.30f, w * 0.20f), Size(w * 0.44f, w * 0.50f), CornerRadius(w * 0.07f))
                 drawRoundRect(card, Offset(w * 0.24f, w * 0.28f + lift), Size(w * 0.44f, w * 0.50f), CornerRadius(w * 0.07f))
                 drawCircle(ink, w * 0.07f, Offset(w * 0.40f, w * 0.60f + lift))
-                drawRect(ink, Offset(w * 0.455f, w * 0.38f + lift), Size(w * 0.03f, w * 0.23f))
-                drawRect(ink, Offset(w * 0.455f, w * 0.38f + lift), Size(w * 0.12f, w * 0.035f))
+                drawLine(ink, Offset(w * 0.47f, w * 0.40f + lift), Offset(w * 0.47f, w * 0.60f + lift), w * 0.035f, StrokeCap.Round)
+                drawLine(ink, Offset(w * 0.47f, w * 0.40f + lift), Offset(w * 0.56f, w * 0.43f + lift), w * 0.035f, StrokeCap.Round)
             }
             Illustration.Search -> {
                 drawCircle(card, w * 0.20f, Offset(w * 0.44f, w * 0.42f + lift))
                 drawCircle(ink, w * 0.20f, Offset(w * 0.44f, w * 0.42f + lift), style = Stroke(w * 0.05f))
                 drawLine(ink, Offset(w * 0.58f, w * 0.57f + lift), Offset(w * 0.74f, w * 0.73f + lift), w * 0.07f, StrokeCap.Round)
+            }
+            Illustration.Browser -> {
+                drawRoundRect(card, Offset(w * 0.20f, w * 0.26f + lift), Size(w * 0.60f, w * 0.48f), CornerRadius(w * 0.07f))
+                repeat(3) { dot -> drawCircle(ink.copy(alpha = 0.35f), w * 0.018f, Offset(w * (0.28f + dot * 0.06f), w * 0.33f + lift)) }
+                drawLine(ink.copy(alpha = 0.18f), Offset(w * 0.20f, w * 0.39f + lift), Offset(w * 0.80f, w * 0.39f + lift), w * 0.012f)
+                drawPath(Path().apply {
+                    moveTo(w * 0.45f, w * 0.47f + lift)
+                    lineTo(w * 0.45f, w * 0.65f + lift)
+                    lineTo(w * 0.60f, w * 0.56f + lift)
+                    close()
+                }, ink)
             }
             Illustration.Vault, Illustration.Files -> {
                 drawRoundRect(card, Offset(w * 0.28f, w * 0.40f + lift), Size(w * 0.44f, w * 0.36f), CornerRadius(w * 0.07f))
@@ -296,6 +326,35 @@ fun rememberWindowBlur(radius: Dp = 40.dp): Boolean {
     return wanted
 }
 
+/** Keeps the speed left over when a list reaches its end from being handed to the sheet around it. */
+private object KeepUpwardFling : NestedScrollConnection {
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity =
+        if (available.y < 0f) available else Velocity.Zero
+}
+
+/**
+ * Brings the sheet up to the height its content has now. Content that grows while the sheet is still coming up
+ * would leave it stopped at its first height, with the buttons at its foot out of sight. A second show() during
+ * the first can send the sheet back down, so each waits until the sheet stands still.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+private suspend fun SheetState.bringUp() = coroutineScope {
+    do {
+        var place = Float.NaN
+        var still = 0
+        while (still < STILL_FRAMES) {
+            withFrameNanos { }
+            val now = runCatching { requireOffset() }.getOrDefault(Float.NaN)
+            still = if (now == place) still + 1 else 0
+            place = now
+        }
+        // In a job of its own: a finger holding the sheet cancels it, and letting go settles the sheet.
+        launch { show() }.join()
+    } while (!isVisible)
+}
+
+private const val STILL_FRAMES = 5
+
 /**
  * A bottom sheet on glass: the [artwork] (blurred, or its colour) or the aurora behind the content,
  * a drag handle, and 28 dp top corners. What is behind the sheet blurs where the phone allows it, unless
@@ -304,9 +363,18 @@ fun rememberWindowBlur(radius: Dp = 40.dp): Boolean {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GlassSheet(onDismiss: () -> Unit, artwork: ImageBitmap? = null, overApp: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var height by remember { mutableIntStateOf(0) }
+    LaunchedEffect(sheet) { snapshotFlow { height }.filter { it > 0 }.collectLatest { sheet.bringUp() } }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        // A fast flick springs the sheet past its resting place, which would lift it off the screen's foot.
+        modifier = Modifier.graphicsLayer { translationY = -runCatching { sheet.requireOffset() }.getOrDefault(0f).coerceAtMost(0f) }
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top)),
+        sheetState = sheet,
+        // The sheet's own top inset follows its position, so a sheet near the screen's height would keep
+        // resizing and moving itself: the top is kept clear above, and the bottom inside the glass.
+        contentWindowInsets = { WindowInsets(0) },
         shape = GfgShapes.sheet,
         containerColor = Color.Transparent,
         dragHandle = null,
@@ -314,7 +382,10 @@ fun GlassSheet(onDismiss: () -> Unit, artwork: ImageBitmap? = null, overApp: Boo
     ) {
         if (!overApp) rememberWindowBlur()
         ArtworkBackdrop(artwork, Modifier.fillMaxWidth().clip(GfgShapes.sheet)) {
-            Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+            Column(
+                Modifier.fillMaxWidth().nestedScroll(KeepUpwardFling)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).onSizeChanged { height = it.height },
+            ) {
                 Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp), contentAlignment = Alignment.Center) {
                     Box(Modifier.width(40.dp).height(4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)))
                 }

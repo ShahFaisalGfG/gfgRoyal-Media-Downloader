@@ -1,7 +1,7 @@
 name: Tests
 
 # Runs on every push and pull request: the whole app on Windows (Qt offscreen, pyright, the QML
-# linter), the engine and command-line tool on Windows and Linux, and the companion extension.
+# linter) and on Linux, the engine and command-line tool on Windows and Linux, and the companion extension.
 on:
   push:
     branches: ['**']
@@ -49,6 +49,29 @@ jobs:
           $files = (Get-ChildItem gfgmd/qml -Recurse -Filter *.qml).FullName
           pyside6-qmllint -I gfgmd/qml -I gfgmd/qml/components @files
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  linux:
+    # The app for Linux, tested in the container it is built in, whose Ubuntu 22.04 libraries are old enough for every
+    # distribution the app supports (scripts/linux/Dockerfile).
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Check no staging update feed is present
+        run: test ! -e gfgmd/config/update_staging.py
+
+      - name: Build the container
+        run: docker build -f scripts/linux/Dockerfile -t gfgmd-linux .
+
+      # The two options let the Browser's tests use its sandbox, as on a PC.
+      - name: Run tests
+        run: >-
+          docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined
+          -v "$PWD:/src" gfgmd-linux sh scripts/linux/test.sh
 
   # The engine and the command-line tool need only the standard library, so they are tested
   # without PySide6, on both systems the tool supports.

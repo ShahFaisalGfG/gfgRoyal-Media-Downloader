@@ -223,6 +223,22 @@ def test_songs_are_matched_in_batches_through_one_search_each(fake_ytdlp, tmp_pa
     assert len(seen) == 2 and seen[-1] == 26  # two runs of up to 20 songs each
 
 
+def test_a_search_that_brought_nothing_is_tried_once_more(fake_ytdlp, tmp_path):
+    songs = [SpotifySong("1" * 22, "Song 1", ("Fake Artist",), 200.0)]
+    runs = []
+
+    def runner(works_from):
+        def run(command, on_line, stop):
+            runs.append(command)
+            return run_to_completion(fake_ytdlp + command[1:], on_line, stop) if len(runs) >= works_from else (1, False)
+        return run
+
+    options = DownloadOptions(kind="audio")
+    assert len(match_songs(songs, TOOLS, tmp_path, options, runner(2))) == 1 and len(runs) == 2
+    runs.clear()
+    assert match_songs(songs, TOOLS, tmp_path, options, runner(9)) == {} and len(runs) == 2
+
+
 def test_picked_positions_choose_the_songs():
     songs = [SpotifySong(str(number), f"Song {number}", (), 0) for number in range(1, 11)]
     assert [song.id for song in picked(songs, "")] == [str(number) for number in range(1, 11)]

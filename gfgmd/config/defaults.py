@@ -53,7 +53,7 @@ class ThemeDefaults:
 
     DEFAULT_THEME = "system"
     OPTIONS = [
-        ("System (follow Windows)", "system"),
+        ("System default", "system"),
         ("Light", "light"),
         ("Dark", "dark"),
     ]
@@ -135,6 +135,10 @@ class FormatDefaults:
         ("64 kbps (smallest)", 64),
     ]
     AUDIO_QUALITIES = [kbps for _, kbps in AUDIO_QUALITY_OPTIONS]
+    # Sound with one channel can't have as high a bitrate: the Opus encoder refuses one above this,
+    # and Vorbis is asked for these quality levels, about the same bitrates in stereo.
+    OPUS_MAX_QUALITY = 256
+    VORBIS_LEVELS = {320: 9, 256: 8, 192: 6, 160: 5, 128: 4, 96: 2, 64: 0}
     DEFAULT_AUDIO_QUALITY = 320
     COVER_OPTIONS = [
         ("Square (like an album cover)", "square"),
@@ -183,8 +187,57 @@ class FormatDefaults:
     ]
 
 
+class NetworkDefaults:
+    """The DNS servers offered in Preferences: ones that block nothing themselves."""
+
+    DNS_AUTO = "auto"
+    CUSTOM = "custom"
+    # Each server's address, and its IP addresses, so finding it doesn't depend on the DNS it replaces.
+    DNS_SERVERS: Dict[str, tuple[str, tuple[str, ...]]] = {
+        "cloudflare": ("https://cloudflare-dns.com/dns-query", ("1.1.1.1", "1.0.0.1")),
+        "google": ("https://dns.google/dns-query", ("8.8.8.8", "8.8.4.4")),
+        "quad9": ("https://dns10.quad9.net/dns-query", ("9.9.9.10", "149.112.112.10")),
+        "adguard": ("https://unfiltered.adguard-dns.com/dns-query", ("94.140.14.140", "94.140.14.141")),
+        "mullvad": ("https://dns.mullvad.net/dns-query", ("194.242.2.2",)),
+    }
+    DNS_OPTIONS = [
+        ("Automatic", DNS_AUTO),
+        ("Cloudflare", "cloudflare"),
+        ("Google", "google"),
+        ("Quad9 (unfiltered)", "quad9"),
+        ("AdGuard (unfiltered)", "adguard"),
+        ("Mullvad", "mullvad"),
+        ("Custom", CUSTOM),
+    ]
+
+
+class BrowserDefaults:
+    """The Browser page's search engines."""
+
+    CUSTOM = "custom"
+    DEFAULT_SEARCH = "duckduckgo"
+    # Where each one searches; %s stands for the words.
+    SEARCH_PAGES = {
+        "google": "https://www.google.com/search?q=%s",
+        "bing": "https://www.bing.com/search?q=%s",
+        "duckduckgo": "https://duckduckgo.com/?q=%s",
+        "brave": "https://search.brave.com/search?q=%s",
+        "startpage": "https://www.startpage.com/sp/search?query=%s",
+        "ecosia": "https://www.ecosia.org/search?q=%s",
+    }
+    SEARCH_OPTIONS = [
+        ("Google", "google"),
+        ("Bing", "bing"),
+        ("DuckDuckGo", "duckduckgo"),
+        ("Brave", "brave"),
+        ("Startpage", "startpage"),
+        ("Ecosia", "ecosia"),
+        ("Custom", CUSTOM),
+    ]
+
+
 class GfgLockInfo:
-    """gfgLock, which keeps vaults: where the Vault tab downloads it from, and the key its releases are
+    """gfgLock, which keeps vaults: where the Vaults tab downloads it from, and the key its releases are
     signed with (gfgLock's own UpdateInfo.PUBLIC_KEYS; its update.json lists each file's SHA-256)."""
 
     APP = "gfgLock"
@@ -373,6 +426,18 @@ def get_default_settings() -> Dict[str, Any]:
             "limit_windows": [],
             "proxy": "",
             "force_ipv4": False,
+            # The DNS server for the Browser and every download, and the address of a custom one.
+            "dns": NetworkDefaults.DNS_AUTO,
+            "dns_custom": "",
+        },
+        "browser": {
+            # The search engine, and a custom one's address with %s for the words.
+            "search": BrowserDefaults.DEFAULT_SEARCH,
+            "search_custom": "",
+            # The sites whose sign-in in the Browser downloads don't use, by the user's choice.
+            # Ads and trackers are blocked, but on these sites.
+            "block_ads": True,
+            "allowed_sites": [],
         },
         "schedule": {
             # "HH:MM" to hold the queue until that time each day it is set; "" starts at once.
@@ -393,6 +458,15 @@ def get_default_settings() -> Dict[str, Any]:
             "gallery_dl_path": "",
             "spotdl_path": "",
         },
+        # The Library shows files as a grid of cards instead of a list.
+        "library": {"grid": False},
+        # The Vaults tab: the vaults, and an open one's files, as cards instead of a list, the files' order
+        # (name, date, or size), hidden files, and whether what is added moves in (the originals go to the
+        # Recycle Bin).
+        "vaults": {"list_grid": False, "files_grid": False, "sort": "name", "show_hidden": False,
+                   "remove_originals": True},
+        # The navigation pane shows only its icons.
+        "sidebar": {"folded": False},
         "player": {
             "volume": 0.8,
             "muted": False,

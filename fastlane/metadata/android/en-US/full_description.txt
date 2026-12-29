@@ -1,0 +1,27 @@
+Save videos, music, and pictures from YouTube and the other sites yt-dlp supports, straight into your phone's Download folder. Free and open source, with no accounts, no ads, and no tracking.
+
+DOWNLOAD
+• Share a link from any app and pick Download, or paste it in the app
+• Every quality with its file size, video or audio, with subtitles if you like
+• Playlists and channels, with the videos you pick
+• Search YouTube, or YouTube Music's songs, from the same box
+• Pause and resume, also after a restart; a lost connection is picked up again
+
+BROWSER
+• Open a page, watch its video, and download it in the qualities the page's own player uses
+• Tabs, groups, a speed dial, history, and Incognito
+• Ads and trackers blocked, with uBlock Origin's and Ghostery's lists
+• Your own search engine and an encrypted DNS server
+
+MUSIC AND VIDEO
+• Songs get their cover, artist, title, and timed lyrics
+• Built-in players for music, videos, and pictures, with background play and picture-in-picture
+• A Library with search, sorting, and a Trash to download deleted files again
+
+PRIVATE
+• With gfgLock installed, downloads go straight into an encrypted vault
+• Sign-ins are encrypted and stay on the phone
+
+Download only what you have the right to save.
+
+Source code: https://github.com/ShahFaisalGfG/gfgRoyal-Media-Downloader

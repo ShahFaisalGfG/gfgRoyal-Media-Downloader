@@ -1,0 +1,19 @@
+# The Browser's ad and tracker blocking: Brave's adblock-rust, with the few functions the app calls.
+# app/build.gradle.kts builds it for each processor type.
+[package]
+name = "blocker"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+adblock = { version = "=0.14.0", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "css-validation"] }
+serde_json = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

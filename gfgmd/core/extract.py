@@ -24,7 +24,7 @@ from typing import Any
 
 from gfgmd.config.defaults import FormatDefaults
 from gfgmd.core.captions import parse_file, sidecars, to_lrc
-from gfgmd.core.command import ARTIST_SUFFIX, ARTIST_TITLE, MUSIC_TITLE_NOISE, SQUARE_CROP
+from gfgmd.core.command import ARTIST_SUFFIX, ARTIST_TITLE, INCOMPLETE, MUSIC_TITLE_NOISE, SQUARE_CROP
 from gfgmd.core.errors import CATEGORIES, Failure, folder_failure
 from gfgmd.core.jobs import JobResult
 from gfgmd.core.lyrics import Fetch, add_lyrics
@@ -88,7 +88,7 @@ class ExtractSpec:
     @property
     def incomplete(self) -> Path:
         """Where the audio is written until it is complete, as downloads are."""
-        return self.root / ".incomplete"
+        return self.root / INCOMPLETE
 
 
 def read_probe(data: dict[str, Any]) -> VideoProbe:
@@ -146,8 +146,10 @@ def audio_encoding(options: DownloadOptions, source_codec: str) -> tuple[str, li
             return container, ["-c:a", "copy"]
         audio_format = "flac"
     args = ["-c:a", ENCODERS[audio_format]]
-    if audio_format not in FormatDefaults.LOSSLESS_AUDIO:
-        args += ["-b:a", f"{options.audio_quality}k"]
+    if audio_format == "vorbis":
+        args += ["-q:a", str(FormatDefaults.VORBIS_LEVELS[options.audio_quality])]
+    elif audio_format not in FormatDefaults.LOSSLESS_AUDIO:
+        args += ["-b:a", f"{options.audio_bitrate}k"]
     return FormatDefaults.AUDIO_EXTENSIONS[audio_format], args
 
 

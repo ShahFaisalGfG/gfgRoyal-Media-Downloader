@@ -39,7 +39,7 @@ CheckBox {
             anchors.centerIn: parent
             opacity: control.checked ? 1 : 0
             scale: control.checked ? 1 : 0.4
-            name: "checkMark"
+            name: "check"
             size: 12
             color: control.enabled ? Theme.textOnAccent : Theme.surface
             Behavior on opacity { NumberAnimation { duration: Theme.motionFast } }

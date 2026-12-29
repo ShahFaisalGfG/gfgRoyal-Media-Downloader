@@ -197,10 +197,11 @@ class ProcessGroup:
 
     def launch(self, argv: Sequence[str], env: Mapping[str, str] | None = None,
                cwd: str | None = None, capture: bool = True,
-               inherit: Sequence[int] = ()) -> subprocess.Popen[bytes]:
+               inherit: Sequence[int] = (), feed: bool = False) -> subprocess.Popen[bytes]:
         """Start argv suspended (stdout and stderr piped when `capture`), put it in the job, then resume it.
 
-        `inherit` lists inheritable handles the program gets besides its standard ones (and no others).
+        `inherit` lists inheritable handles the program gets besides its standard ones (and no others);
+        `feed` pipes its input too, for the caller to write and close.
         """
         output = subprocess.PIPE if capture else subprocess.DEVNULL
         flags = subprocess.CREATE_NO_WINDOW | _CREATE_SUSPENDED
@@ -209,7 +210,7 @@ class ProcessGroup:
             startup = subprocess.STARTUPINFO()
             startup.lpAttributeList = {"handle_list": list(inherit)}
         process = subprocess.Popen(
-            list(argv), stdin=subprocess.DEVNULL, stdout=output, stderr=output,
+            list(argv), stdin=subprocess.PIPE if feed else subprocess.DEVNULL, stdout=output, stderr=output,
             env=dict(env) if env is not None else None, cwd=cwd, creationflags=flags, startupinfo=startup,
         )
         self.process = process

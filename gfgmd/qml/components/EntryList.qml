@@ -9,6 +9,8 @@ ColumnLayout {
     id: list
 
     required property var model
+    // Songs show square covers.
+    property string kind: "video"
     // The count of the list the range boxes were last set for.
     property int _loadedCount: -1
 
@@ -101,7 +103,8 @@ ColumnLayout {
 
     ListView {
         id: view
-        readonly property int rowHeight: 36
+        readonly property bool pictured: list.model.hasThumbnails
+        readonly property int rowHeight: pictured ? 54 : 36
         Layout.fillWidth: true
         // From the row count, not contentHeight: a ListView only estimates contentHeight from the rows
         // it has created, which changes with its own height and would keep the layout resizing.
@@ -142,6 +145,7 @@ ColumnLayout {
             required property bool checked
             required property bool archived
             required property bool unavailable
+            required property string thumbnail
 
             // Room on the right for the scroll bar, which would otherwise cover each row's length.
             width: view.width - Theme.scrollLane
@@ -183,6 +187,14 @@ ColumnLayout {
                     font.pixelSize: Theme.fontCaption
                     color: Theme.textMuted
                     horizontalAlignment: Text.AlignRight
+                }
+                Thumb {
+                    visible: view.pictured
+                    Layout.preferredWidth: 80
+                    Layout.preferredHeight: 45
+                    source: entry.thumbnail
+                    kind: list.kind
+                    badge: false
                 }
                 Text {
                     textFormat: Text.PlainText

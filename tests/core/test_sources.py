@@ -2,7 +2,8 @@
 
 import pytest
 
-from gfgmd.core.sources import Source, as_link, canonical_url, is_mix, single_video, source_from_url, video_link
+from gfgmd.core.sources import (SEARCH_PAGE, Source, as_link, browse_address, canonical_url, check_search, is_mix, search_page, shown_address,
+                                single_video, source_from_url, video_link, web_address)
 
 VIDEO_ID = "jNQXAC9IVRw"
 
@@ -205,3 +206,42 @@ def test_a_youtube_mix_is_told_from_lists_that_end() -> None:
     for url in ("https://www.youtube.com/playlist?list=RDCLAK5uy_test", "https://www.youtube.com/playlist?list=PLtest123",
                 "https://www.youtube.com/watch?v=aaaaaaaaaaa"):
         assert not is_mix(source_from_url(url))
+
+
+@pytest.mark.parametrize(("typed", "address"), [
+    ("https://site.test/watch", "https://site.test/watch"),
+    ("  HTTP://site.test ", "HTTP://site.test"),
+    ("site.test", "https://site.test"),
+    ("site.test/watch?v=1", "https://site.test/watch?v=1"),
+    ("localhost:8931/watch", "http://localhost:8931/watch"),
+    ("192.168.1.5:8080", "http://192.168.1.5:8080"),
+    ("harbour at dawn", SEARCH_PAGE.replace("%s", "harbour+at+dawn")),
+    ("harbour", SEARCH_PAGE.replace("%s", "harbour")),
+    ("what is a.b?", SEARCH_PAGE.replace("%s", "what+is+a.b%3F")),
+    ("", ""),
+    ("javascript:alert(1)", ""),
+    ("file:///C:/Windows", ""),
+    ("about:blank", ""),
+    ("https://", ""),
+])
+def test_what_the_address_bar_opens(typed: str, address: str) -> None:
+    assert browse_address(typed) == address
+    assert web_address(typed) == ("" if address.startswith(SEARCH_PAGE[:-2]) else address)
+
+
+def test_the_search_engine_chosen_in_preferences() -> None:
+    assert search_page({}) == SEARCH_PAGE and "google.com" in search_page({"search": "google"})
+    own = "https://find.test/?q=%s&lang=en"
+    assert browse_address("a b", search_page({"search": "custom", "search_custom": own})) == "https://find.test/?q=a+b&lang=en"
+    assert search_page({"search": "custom", "search_custom": "find.test"}) == SEARCH_PAGE
+    for address in ("", "https://find.test/", "find.test/?q=%s", "javascript:%s", "https://%s.test/"):
+        with pytest.raises(ValueError):
+            check_search(address)
+
+
+@pytest.mark.parametrize("address, shown", [
+    ("https://m.site.test/", "m.site.test"), ("https://www.site.test/watch?v=1", "site.test/watch?v=1"),
+    ("https://site.test", "site.test"), ("http://site.test/", "http://site.test/"), ("", ""),
+])
+def test_the_bar_leaves_out_what_the_lock_says(address, shown):
+    assert shown_address(address) == shown

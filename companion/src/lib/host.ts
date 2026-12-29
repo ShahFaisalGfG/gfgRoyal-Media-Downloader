@@ -8,7 +8,7 @@ import { browser } from 'wxt/browser';
 import { HOST_NAME, type HostMessage, type HostReply } from './messages';
 
 export const NOT_INSTALLED =
-  'gfgRoyal Media Downloader isn’t installed, or its browser connection isn’t set up. Install the app, then try again.';
+  'gfgRoyal Media Downloader isn’t connected. In the app, open Preferences, Network, and choose Install under Browser extension.';
 
 /** Sends one message and returns the host's reply. */
 export async function ask(message: HostMessage): Promise<HostReply> {

@@ -28,12 +28,13 @@ class ProcessGroup:
 
     def launch(self, argv: Sequence[str], env: Mapping[str, str] | None = None,
                cwd: str | None = None, capture: bool = True,
-               inherit: Sequence[int] = ()) -> subprocess.Popen[bytes]:
+               inherit: Sequence[int] = (), feed: bool = False) -> subprocess.Popen[bytes]:
         """Start argv in a new session (stdout and stderr piped when `capture`); `inherit` lists file
-        descriptors it keeps besides its standard ones."""
+        descriptors it keeps besides its standard ones; `feed` pipes its input too, for the caller to
+        write and close."""
         output = subprocess.PIPE if capture else subprocess.DEVNULL
         process = subprocess.Popen(
-            list(argv), stdin=subprocess.DEVNULL, stdout=output, stderr=output,
+            list(argv), stdin=subprocess.PIPE if feed else subprocess.DEVNULL, stdout=output, stderr=output,
             env=dict(env) if env is not None else None, cwd=cwd, start_new_session=True, pass_fds=tuple(inherit),
         )
         self.process = process

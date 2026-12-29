@@ -30,6 +30,12 @@ object FormatDefaults {
         "128 kbps" to 128, "96 kbps" to 96, "64 kbps" to 64,
     )
     val AUDIO_QUALITIES = AUDIO_QUALITY_OPTIONS.map { it.second }
+
+    // Sound with one channel can't have as high a bitrate: the Opus encoder refuses one above this,
+    // and Vorbis is asked for these quality levels, about the same bitrates in stereo.
+    const val OPUS_MAX_QUALITY = 256
+    val VORBIS_LEVELS = mapOf(320 to 9, 256 to 8, 192 to 6, 160 to 5, 128 to 4, 96 to 2, 64 to 0)
+
     const val DEFAULT_AUDIO_QUALITY = 320
     val COVER_SHAPES = listOf("square", "original")
     val SUBTITLE_OPTIONS = listOf(

@@ -13,8 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -25,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.gfgroyal.kit.GfgIcons
 import com.gfgroyal.mediadownloader.core.MORE_RESULTS
 import com.gfgroyal.mediadownloader.core.SearchResult
 import java.text.NumberFormat
@@ -44,7 +44,7 @@ fun LazyListScope.searchResults(state: SearchState, model: MainViewModel) {
                 overflow = TextOverflow.Ellipsis,
             )
             if (state.loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            IconButton(onClick = model::closeSearch) { Icon(Icons.Outlined.Close, contentDescription = "Close the results") }
+            IconButton(onClick = model::closeSearch) { Icon(Icons.Rounded.Close, contentDescription = "Close the results") }
         }
         if (state.error.isNotEmpty()) {
             Text(state.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
@@ -82,7 +82,7 @@ private fun ResultRow(result: SearchResult, music: Boolean, model: MainViewModel
             }
         }
         IconButton(onClick = { model.downloadResult(result, music) }) {
-            Icon(Icons.Outlined.Download, contentDescription = "Download ${result.title}")
+            Icon(GfgIcons.Download, contentDescription = "Download ${result.title}")
         }
     }
 }

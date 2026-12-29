@@ -26,6 +26,7 @@ class YouTubeMixTest {
         assertEquals("Mix - Song", mix.title)
         assertEquals(listOf(1 to "One", 2 to "Two"), mix.entries.map { it.index to it.title })
         assertEquals(198.0, mix.entries.first().duration, 0.0)
+        assertEquals("https://i.ytimg.com/vi/aaaaaaaaaaa/mqdefault.jpg", mix.entries.first().thumbnail)
         assertNull("an answer without a mix", mixPage(JsonObject(emptyMap())))
     }
 

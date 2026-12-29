@@ -54,6 +54,29 @@ fun urlSplit(url: String): UrlParts {
     return UrlParts(scheme, netloc, rest, query, fragment)
 }
 
+/** [link] as a page at [address] means it (Python's urljoin). */
+fun urlJoin(address: String, link: String): String {
+    if (address.isEmpty() || link.isEmpty()) return link.ifEmpty { address }
+    val base = urlSplit(address)
+    val to = urlSplit(link).let { if (it.scheme.isEmpty()) it.copy(scheme = base.scheme) else it }
+    if (to.scheme != base.scheme) return link
+    if (to.netloc.isNotEmpty()) return to.unsplit()
+    if (to.path.isEmpty()) return to.copy(netloc = base.netloc, path = base.path, query = to.query.ifEmpty { base.query }).unsplit()
+    val whole = to.path.startsWith("/")
+    val folder = base.path.split('/').let { if (it.last().isEmpty()) it else it.dropLast(1) }
+    val steps = if (whole) to.path.split('/') else folder + to.path.split('/')
+    val path = mutableListOf<String>()
+    steps.forEachIndexed { index, step ->
+        when {
+            step == ".." -> path.removeLastOrNull()
+            step == "." || (!whole && step.isEmpty() && index in 1 until steps.lastIndex) -> Unit
+            else -> path += step
+        }
+    }
+    if (steps.last() == "." || steps.last() == "..") path += ""
+    return to.copy(netloc = base.netloc, path = path.joinToString("/").ifEmpty { "/" }).unsplit()
+}
+
 /** The query's pairs in order, blank values kept (Python's parse_qsl with keep_blank_values). */
 fun parseQsl(query: String): List<Pair<String, String>> =
     query.split('&').filter { it.isNotEmpty() }.map { part ->

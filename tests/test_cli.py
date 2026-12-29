@@ -205,7 +205,7 @@ def test_progress_line_reads_plainly() -> None:
 def test_progress_line_skips_the_first_size_guess() -> None:
     """yt-dlp's opening guess from one small part ("100% of 1.0 KB") shows as what came so far."""
     snap = Snapshot(stage="Downloading", total=1024, downloaded=1024, item_fraction=1.0)
-    assert cli._progress_line(snap, "video") == "Downloading  1.0 KB"
+    assert cli._progress_line(snap, "video") == "Downloading  1.0 KB downloaded"
 
 
 def test_a_link_typed_without_https_downloads(fake_ytdlp: list[str], tmp_path: Path,

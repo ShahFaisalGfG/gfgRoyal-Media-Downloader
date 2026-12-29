@@ -2,6 +2,7 @@
 
 import os
 import sys
+from pathlib import Path
 
 
 def resource_path(relative_path: str) -> str:
@@ -11,3 +12,13 @@ def resource_path(relative_path: str) -> str:
         utils_dir = os.path.dirname(os.path.abspath(__file__))
         base = os.path.dirname(os.path.dirname(utils_dir))  # project root
     return os.path.normpath(os.path.join(base, relative_path))
+
+
+def replace_text(path: Path, text: str) -> None:
+    """Write a small file in one step, so a crash or a full drive leaves the old one or the new one."""
+    temp = path.with_name(path.name + ".tmp")
+    with temp.open("w", encoding="utf-8") as handle:
+        handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temp, path)

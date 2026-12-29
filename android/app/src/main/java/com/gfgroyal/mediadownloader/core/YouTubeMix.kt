@@ -59,6 +59,7 @@ fun mixPage(data: JsonObject): MixPage? {
                 put("id", id)
                 put("title", video["title"].obj?.get("simpleText").text())
                 put("url", "https://www.youtube.com/watch?v=$id")
+                put("thumbnail", youTubeCover(id))
                 clockSeconds(video["lengthText"].obj?.get("simpleText").text())?.let { put("duration", it) }
             }
         },
@@ -73,6 +74,6 @@ fun infoFromMix(listId: String, title: String, entries: List<JsonObject>): JsonO
     put("title", title)
     put("extractor_key", "YoutubeTab")
     put("webpage_url", "https://www.youtube.com/playlist?list=$listId")
-    entries.firstOrNull()?.let { put("thumbnail", "https://i.ytimg.com/vi/${it["id"].text()}/mqdefault.jpg") }
+    entries.firstOrNull()?.let { put("thumbnail", youTubeCover(it["id"].text())) }
     put("entries", buildJsonArray { entries.forEach(::add) })
 }
