@@ -666,7 +666,7 @@ def test_the_list_shows_how_far_a_conversion_has_got():
                     eta=10, overall=0.999, item_count=1, phase="post")
     values = running_values(snap)
     assert values["progress"] == 0.45 and values["statusText"] == "Converting to MP3"
-    assert values["detail"] == "45%  ·  11.4 MB downloaded  ·  About 10 seconds left"
+    assert values["detail"] == "45%  •  11.4 MB downloaded  •  About 10 seconds left"
     # Without ffmpeg's progress (merging, or a conversion not started yet) the bar sweeps.
     merging = Snapshot(stage="Putting the video together", downloaded=5, speed=900.0, phase="post")
     assert running_values(merging)["progress"] == -1.0 and "/s" not in running_values(merging)["detail"]
@@ -1524,7 +1524,7 @@ def test_a_vault_row_says_how_its_downloads_are_doing():
         jobs = [{"id": number, "state": state} for number, state in enumerate(states)]
         return vault_row("a1", "Personal", jobs, saved, {0: 0.5}, left, speed, False)
     running = row("running", "queued", saved=2, speed=2 * 1024 * 1024)
-    assert (running["statusText"], running["itemText"], running["detail"]) == ("Downloading", "2 of 4 saved", "62%  ·  2.0 MB/s")
+    assert (running["statusText"], running["itemText"], running["detail"]) == ("Downloading", "2 of 4 saved", "62%  •  2.0 MB/s")
     assert row("queued")["statusText"] == "Waiting" and row("failed", "needs_auth")["detail"].endswith("2 need attention")
     assert row("done")["statusText"] == "Saving to the vault" and row("done", left=1)["statusText"] == "Not finished"
     assert row("cancelled")["statusText"] == "Cancelled" and row("cancelled")["detail"] == ""

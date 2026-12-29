@@ -756,7 +756,7 @@ def test_several_videos_are_listed_to_choose_from(qapp, browser, analyze):
     browser.findVideos()
     assert wait_for(qapp, lambda: browser.videos.rowCount() == 2)
     assert browser.hasOthers and not analyze.hasResult
-    assert browser.videos.get(0)["quality"].startswith("1080p  ·  0:54")  # the longest first
+    assert browser.videos.get(0)["quality"].startswith("1080p  •  0:54")  # the longest first
     browser.choose(1)
     assert analyze.hasResult and "0:24" in analyze.details and browser.videos.rowCount() == 0
 

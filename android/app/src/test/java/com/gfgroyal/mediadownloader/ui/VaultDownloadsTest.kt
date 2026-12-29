@@ -31,7 +31,7 @@ class VaultDownloadsTest {
         assertEquals(listOf("Personal", "Title 4", "Vault"), items.map { if (it is VaultRow) it.name else (it as JobRow).job.title })
         val card = items[0] as VaultRow
         assertEquals(emptyList<JobRow>(), card.rows)
-        assertEquals("Waiting \u00b7 0 of 2 saved", card.headline)
+        assertEquals("Waiting • 0 of 2 saved", card.headline)
         assertFalse(items[0].toString().contains("Title") || items[0].toString().contains("fake.test"))
     }
 
@@ -47,12 +47,12 @@ class VaultDownloadsTest {
         val live = Snapshot(phase = PHASE_DOWNLOAD, overall = 0.5, speed = 5.0 * 1024 * 1024)
         val running = vault(row(2, state = JobState.RUNNING, live = live), row(1))
         assertEquals(0.25, running.fraction, 0.001)
-        assertEquals("25% \u00b7 5.0 MB/s", running.figures)
+        assertEquals("25% • 5.0 MB/s", running.figures)
         // A new try starts over, and one that the vault took counts whole, also while it is still listed.
         assertEquals(0.25, vault(row(2, state = JobState.RUNNING, live = Snapshot()), row(1)).fraction, 0.001)
         val sealed = row(2, state = JobState.DONE, saved = 1)
         for (card in listOf(vault(sealed, row(1)), vault(sealed, row(1), saved = setOf(2)), vault(row(1), saved = setOf(2)))) {
-            assertEquals("Waiting \u00b7 1 of 2 saved", card.headline)
+            assertEquals("Waiting • 1 of 2 saved", card.headline)
             assertEquals(0.5, card.fraction, 0.001)
         }
         assertEquals("the last one takes the card with it", emptyList<DownloadItem>(), group(sealed))
@@ -63,11 +63,11 @@ class VaultDownloadsTest {
     fun whatNeedsTheUserIsOnlyCounted() {
         val card = vault(row(3, state = JobState.FAILED, message = "Title 3 is private"), row(2, state = JobState.DONE, saved = 1, message = "2 couldn't be downloaded"),
             row(1, state = JobState.PAUSED))
-        assertEquals("Paused \u00b7 0 of 3 saved", card.headline)
+        assertEquals("Paused • 0 of 3 saved", card.headline)
         assertTrue(card.figures.endsWith("2 need attention") && !card.toString().contains("private"))
         assertTrue(card.canResume && !card.canPause && card.clearable)
         val alone = vault(row(3, state = JobState.FAILED))
-        assertEquals(listOf("Not finished", "0% \u00b7 1 needs attention"), listOf(alone.headline, alone.figures))
+        assertEquals(listOf("Not finished", "0% • 1 needs attention"), listOf(alone.headline, alone.figures))
         val cancelled = vault(row(3, state = JobState.CANCELLED))
         assertEquals(listOf("Cancelled", ""), listOf(cancelled.headline, cancelled.figures))
     }

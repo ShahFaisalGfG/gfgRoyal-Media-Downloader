@@ -153,6 +153,8 @@ QtObject {
     readonly property int fontBody: 14
     readonly property int fontSubtitle: 16
     readonly property int fontTitle: 20
+    // Between the facts of one line ("3 files  •  12 MB"); utils/helpers.py has the same for Python.
+    readonly property string dot: "  •  "
     // The small chip on a thumbnail (a video's length).
     readonly property int fontBadge: 10
 

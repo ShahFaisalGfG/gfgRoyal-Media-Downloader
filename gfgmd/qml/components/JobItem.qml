@@ -179,7 +179,7 @@ Rectangle {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     visible: job.facts.length === 0
-                    text: [job.itemText, job.detail].filter(part => part.length > 0).join("  ·  ")
+                    text: [job.itemText, job.detail].filter(part => part.length > 0).join(Theme.dot)
                     font.family: Theme.fontFamilySmall
                     font.pixelSize: Theme.fontCaption
                     color: job.jobState === "failed" ? Theme.danger : Theme.textMuted

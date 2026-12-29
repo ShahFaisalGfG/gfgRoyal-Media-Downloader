@@ -1,5 +1,6 @@
 package com.gfgroyal.mediadownloader.ui
 
+import com.gfgroyal.kit.DOT
 import com.gfgroyal.mediadownloader.core.PHASE_DOWNLOAD
 import com.gfgroyal.mediadownloader.data.JobState
 
@@ -26,10 +27,10 @@ data class VaultRow(
     val clearable: Boolean,
     val rows: List<JobRow>,
 ) : DownloadItem {
-    /** "Downloading \u00b7 1 of 4 saved". */
+    /** "Downloading • 1 of 4 saved". */
     val headline: String get() = listOfNotNull(status, if (total > 1) "$saved of $total saved" else null).joinToString(DOT)
 
-    /** "42% \u00b7 5.1 MB/s \u00b7 1 needs attention". */
+    /** "42% • 5.1 MB/s • 1 needs attention". */
     val figures: String get() = listOfNotNull(
         if (total > saved) "${(fraction * 100).toInt()}%" else null,
         if (speed > 0) "${formatBytes(speed.toLong())}/s" else null,
@@ -37,7 +38,6 @@ data class VaultRow(
     ).joinToString(DOT)
 }
 
-private const val DOT = " \u00b7 "
 
 /** Puts the downloads for a vault together, in the place of the newest of them. The total never goes back. */
 class VaultTotals {

@@ -129,7 +129,7 @@ AppDialog {
                               embedChapters.checked ? "chapters" : ""].filter(part => part.length > 0).join(", ")
                 return [embedCover.checked ? (coverBox.currentValue === "square" ? "Square cover" : "Cover in its own shape") : "",
                         inside.charAt(0).toUpperCase() + inside.slice(1)]
-                    .filter(part => part.length > 0).join("  ·  ") || "Nothing extra in the file"
+                    .filter(part => part.length > 0).join(Theme.dot) || "Nothing extra in the file"
             }
 
             FormRow {

@@ -84,7 +84,7 @@ def test_every_vault_is_listed_with_its_state(qapp, controller, lock) -> None:
     assert settled(qapp, controller)
     rows = {row["name"]: row for row in controller.vaults}
     assert [row["state"] for row in rows.values()] == ["open", "locked", "missing"]
-    assert rows["Personal"]["detail"].startswith("2 files · 2") and rows["Personal"]["locksIn"] == "Locks in 59 min"
+    assert rows["Personal"]["detail"].startswith("2 files  •  2") and rows["Personal"]["locksIn"] == "Locks in 59 min"
     assert rows["Personal"]["extendText"] == "Extend by 1 hour" and not rows["Personal"]["needsPassword"]
     assert rows["Private"]["sealed"] and rows["Private"]["detail"] == "2 new files waiting for the next unlock"
     assert rows["Lost"]["detail"] == "Folder missing"

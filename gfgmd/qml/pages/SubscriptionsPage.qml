@@ -143,7 +143,7 @@ Item {
                                    sub.lastText === "Never" ? "not checked yet" : "checked " + sub.lastText,
                                    sub.nextText === "Off" ? "not checking"
                                        : sub.nextText === "Never" ? "next check soon" : "next check " + sub.nextText,
-                                   sub.checking ? "Checking..." : sub.resultText].filter(p => p.length > 0).join("  ·  ")
+                                   sub.checking ? "Checking..." : sub.resultText].filter(p => p.length > 0).join(Theme.dot)
                             font.family: Theme.fontFamilySmall
                             font.pixelSize: Theme.fontCaption
                             color: sub.failed

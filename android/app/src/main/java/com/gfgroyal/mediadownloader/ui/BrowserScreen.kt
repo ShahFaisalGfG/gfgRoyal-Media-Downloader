@@ -103,6 +103,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.gfgroyal.kit.DOT
 import com.gfgroyal.kit.EmptyState
 import com.gfgroyal.kit.GfgIcons
 import com.gfgroyal.kit.GfgShapes
@@ -565,12 +566,12 @@ private fun LinkChoice(icon: ImageVector, label: String, onClick: () -> Unit) {
     }
 }
 
-/** "1080p · 0:24 · 18.2 MB", from what is known of it. */
+/** "1080p • 0:24 • 18.2 MB", from what is known of it. */
 private fun factsOf(video: PageVideo): String = listOfNotNull(
     if (video.height > 0) "${video.height}p" else null,
     if (video.duration > 0) formatDuration(video.duration) else null,
     if (video.size > 0) formatBytes(video.size) else null,
-).joinToString(" \u00b7 ").ifEmpty { "Video" }
+).joinToString(DOT).ifEmpty { "Video" }
 
 private fun fileOf(video: PageVideo): String {
     val parts = urlSplit(video.address)

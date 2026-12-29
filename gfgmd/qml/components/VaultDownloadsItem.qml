@@ -113,7 +113,7 @@ Rectangle {
                 Text {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
-                    text: [card.itemText, card.detail].filter(part => part.length > 0).join("  ·  ")
+                    text: [card.itemText, card.detail].filter(part => part.length > 0).join(Theme.dot)
                     font.family: Theme.fontFamilySmall
                     font.pixelSize: Theme.fontCaption
                     font.features: { "tnum": 1 }

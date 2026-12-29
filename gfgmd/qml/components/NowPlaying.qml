@@ -166,7 +166,7 @@ Rectangle {
 
             Text {
                 textFormat: Text.PlainText
-                text: "Up next  ·  " + (playerController.audioIndex + 1) + " of " + playerController.audioCount
+                text: "Up next" + Theme.dot + (playerController.audioIndex + 1) + " of " + playerController.audioCount
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSubtitle
                 font.weight: Font.DemiBold

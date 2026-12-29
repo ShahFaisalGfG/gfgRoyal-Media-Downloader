@@ -116,7 +116,7 @@ Item {
             Text {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
-                text: card._group ? card.countText : [card.format, card.sizeText].filter(part => part.length > 0).join("  ·  ")
+                text: card._group ? card.countText : [card.format, card.sizeText].filter(part => part.length > 0).join(Theme.dot)
                 font.family: Theme.fontFamilySmall
                 font.pixelSize: Theme.fontCaption
                 color: Theme.textMuted

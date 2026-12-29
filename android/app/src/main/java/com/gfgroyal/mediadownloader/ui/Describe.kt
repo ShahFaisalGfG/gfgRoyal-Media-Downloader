@@ -1,5 +1,6 @@
 package com.gfgroyal.mediadownloader.ui
 
+import com.gfgroyal.kit.DOT
 import com.gfgroyal.mediadownloader.core.PHASE_DOWNLOAD
 import com.gfgroyal.mediadownloader.core.PHASE_WAIT
 import com.gfgroyal.mediadownloader.core.Snapshot
@@ -58,8 +59,8 @@ private fun Snapshot.sizes(): String =
 fun percentOf(fraction: Double): Int = (fraction.coerceIn(0.0, 1.0) * 100).roundToInt()
 
 /**
- * One line on how a download is going, for its row and the notification: "2 of 4 · Downloading
- * 45% · 3.2 MB of 7.1 MB · 1.2 MB/s · 12 s left", "Converting to MP3 · 40%", or a wait and its reason.
+ * One line on how a download is going, for its row and the notification: "2 of 4 • Downloading
+ * 45% • 3.2 MB of 7.1 MB • 1.2 MB/s • 12 s left", "Converting to MP3 • 40%", or a wait and its reason.
  */
 fun Snapshot?.describe(): String {
     if (this == null) return "Starting"
@@ -85,7 +86,7 @@ fun Snapshot?.describe(): String {
         }
         else -> parts += stage
     }
-    return parts.joinToString(" · ")
+    return parts.joinToString(DOT)
 }
 
 /** Two sizes as one: "205 of 606 MB" when they share a unit, else "820 KB of 1.2 GB"; "~606 MB" when the total is an estimate. */
@@ -98,7 +99,7 @@ fun bytesOf(done: Long, total: Long, approx: Boolean = false): String {
 
 /**
  * The download card's status, numbers first (its bar says it is
- * downloading): "34% · 205 of 606 MB · 12.9 MB/s · 30 s left", "2 of 4 · 34% · ...", "40% · Converting
+ * downloading): "34% • 205 of 606 MB • 12.9 MB/s • 30 s left", "2 of 4 • 34% • ...", "40% • Converting
  * to MP3", or a wait and its reason. The percent is [shownFraction], the same value as the bar.
  */
 fun Snapshot.cardLine(): String {
@@ -127,6 +128,6 @@ fun Snapshot.cardLine(): String {
         }
         else -> parts += stage
     }
-    return parts.joinToString(" \u00b7 ")
+    return parts.joinToString(DOT)
 }
 

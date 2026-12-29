@@ -57,7 +57,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -71,6 +70,7 @@ import com.gfgroyal.kit.HidingBar
 import com.gfgroyal.kit.LargeTitleScaffold
 import com.gfgroyal.kit.NAV_BAR_SPACE
 import com.gfgroyal.kit.NavItem
+import com.gfgroyal.kit.installLaunchScreen
 import com.gfgroyal.kit.rememberHidingBars
 import com.gfgroyal.kit.titleScrolledAway
 import com.gfgroyal.mediadownloader.core.Site
@@ -91,7 +91,6 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_BROWSE = "browse"
         /** The key of a site to sign in to, for a link shared from another app, which is gone back to afterwards. */
         const val EXTRA_SIGN_IN = "sign_in"
-        private const val SPLASH_FADE_MS = 220L
     }
 
     private val model: MainViewModel by viewModels()
@@ -108,10 +107,7 @@ class MainActivity : ComponentActivity() {
     private var signInFromOutside = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        // The launch screen fades into the app's own background instead of cutting to it.
-        installSplashScreen().setOnExitAnimationListener { splash ->
-            splash.view.animate().alpha(0f).setDuration(SPLASH_FADE_MS).withEndAction(splash::remove)
-        }
+        installLaunchScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // The volume keys set the media volume while playback is paused too.

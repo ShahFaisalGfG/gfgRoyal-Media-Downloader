@@ -40,6 +40,7 @@ from gfgmd.services.spare_profile import MakeBrowser, MakeSetup, SpareProfile
 from gfgmd.services.tasks import TaskRunner
 from gfgmd.services.web_page import Outcome, WebViewError, WebViewEvents
 from gfgmd.utils.format import format_duration, format_size
+from gfgmd.utils.helpers import DOT
 from gfgmd.utils.logging import write_log
 from gfgmd.utils.settings import load_settings
 
@@ -1547,5 +1548,5 @@ def _choice(place: int, video: PageVideo) -> dict[str, Any]:
     facts = [f"{video.height}p" if video.height else "", format_duration(video.duration) if video.duration else "",
              format_size(video.size) if video.size else ""]
     name = parts.path.rpartition("/")[2]
-    return {"place": place, "quality": "  ·  ".join(fact for fact in facts if fact) or "Video",
+    return {"place": place, "quality": DOT.join(fact for fact in facts if fact) or "Video",
             "detail": f"{name} from {parts.hostname}" if name else str(parts.hostname), "playing": video.playing}

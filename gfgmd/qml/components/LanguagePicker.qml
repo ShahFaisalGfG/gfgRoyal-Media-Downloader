@@ -261,7 +261,7 @@ Button {
                             textFormat: Text.PlainText
                             Layout.fillWidth: true
                             leftPadding: row.modelData.type === "header" ? Theme.spaceSm : 0
-                            text: row.modelData.type === "fold" ? row.modelData.name + "  ·  " + row.modelData.count : row.modelData.name
+                            text: row.modelData.type === "fold" ? row.modelData.name + Theme.dot + row.modelData.count : row.modelData.name
                             font.family: Theme.fontFamily
                             font.pixelSize: row.modelData.type === "header" ? Theme.fontCaption : Theme.fontBody
                             font.weight: row.modelData.type === "header" ? Font.DemiBold : Font.Normal

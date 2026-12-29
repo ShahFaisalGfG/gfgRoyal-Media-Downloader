@@ -163,7 +163,7 @@ Rectangle {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     visible: entry.detail.length > 0
-                    text: "·  " + entry.detail
+                    text: Theme.dot.trim() + "  " + entry.detail
                     font.family: Theme.fontFamilySmall
                     font.pixelSize: Theme.fontCaption
                     color: Theme.textMuted

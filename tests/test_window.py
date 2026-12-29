@@ -89,6 +89,25 @@ def test_the_tabs_are_in_the_title_bar_and_the_footer_only_with_downloads(render
     renderer.run_js("mainWin.page = 0")
 
 
+def test_every_icon_is_in_the_middle_of_its_button(renderer):
+    """Font icons and drawn ones (Incognito's) alike."""
+    renderer.run_js("mainWin.page = mainWin.browserPage")
+    waiting, seen = [renderer.window.contentItem()], []
+    while waiting:
+        at = waiting.pop(0)
+        if not at.isVisible():
+            continue
+        waiting.extend(at.childItems())
+        if at.metaObject().className().startswith("AppButton_QMLTYPE") and at.property("_iconOnly"):
+            row = at.property("contentItem")
+            icon = next(child for child in row.childItems() if child.isVisible() and child.width() > 0)
+            middle = icon.mapToItem(at, QPointF(icon.width() / 2, icon.height() / 2))
+            assert abs(middle.x() - at.width() / 2) <= 1 and abs(middle.y() - at.height() / 2) <= 1, at.property("toolTipText")
+            seen.append(at.property("toolTipText"))
+    assert "Incognito" in seen and len(seen) > 5
+    renderer.run_js("mainWin.page = 0")
+
+
 def test_the_pane_stays_folded_or_open_on_every_page(renderer):
     width, height = renderer.window.width(), renderer.window.height()
     renderer.resize(1200, 800)

@@ -29,7 +29,7 @@ Row {
                 textFormat: Text.PlainText
                 anchors.verticalCenter: parent.verticalCenter
                 visible: fact.index > 0
-                text: "·"
+                text: Theme.dot.trim()
                 font.family: Theme.fontFamilySmall
                 font.pixelSize: Theme.fontCaption
                 color: line.color

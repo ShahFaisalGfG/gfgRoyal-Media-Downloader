@@ -4,6 +4,9 @@ import os
 import sys
 from pathlib import Path
 
+# Between the facts of one line ("3 files  •  12 MB"); Theme.dot is the same in QML.
+DOT = "  •  "
+
 
 def resource_path(relative_path: str) -> str:
     """Return the absolute path to a bundled resource, for both source and PyInstaller builds."""

@@ -93,7 +93,7 @@ ColumnLayout {
         Text {
             textFormat: Text.PlainText
             text: list.model.selectedCount + " of " + list.model.totalCount + " chosen"
-                + (list.model.selectedDuration ? "  ·  " + list.model.selectedDuration : "")
+                + (list.model.selectedDuration ? Theme.dot + list.model.selectedDuration : "")
             font.family: Theme.fontFamilySmall
             font.pixelSize: Theme.fontCaption
             font.weight: Font.DemiBold

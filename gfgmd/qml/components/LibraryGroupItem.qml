@@ -103,7 +103,7 @@ Rectangle {
             Text {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
-                text: [group.countText, group.site, group.dateText].filter(part => part.length > 0).join("  ·  ")
+                text: [group.countText, group.site, group.dateText].filter(part => part.length > 0).join(Theme.dot)
                 font.family: Theme.fontFamilySmall
                 font.pixelSize: Theme.fontCaption
                 color: Theme.textMuted

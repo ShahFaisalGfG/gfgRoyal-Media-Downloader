@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.gfgroyal.kit.DOT
 import com.gfgroyal.kit.GfgIcons
 import com.gfgroyal.kit.GfgShapes
 import com.gfgroyal.kit.GlassDialog
@@ -96,7 +97,7 @@ fun MetaLine(kind: String, files: List<LibraryItem>) {
         } else {
             listOf("${files.size} files", formatBytes(files.sumOf { it.size }))
         }
-        Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Text(facts.joinToString(DOT), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
         val extras = files.flatMap { it.sidecarFiles }
         if (extras.any { it.isSubtitles }) Mark(CaptionsIcon, "Subtitles")
         if (extras.any { it.isLyrics }) Mark(LyricsIcon, "Lyrics")

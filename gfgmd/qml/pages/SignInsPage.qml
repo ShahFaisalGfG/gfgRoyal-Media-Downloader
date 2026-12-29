@@ -156,7 +156,7 @@ Item {
                             Text {
                                 textFormat: Text.PlainText
                                 Layout.fillWidth: true
-                                text: [site.statusText, site.methodText, site.detail].filter(p => p.length > 0).join("  ·  ")
+                                text: [site.statusText, site.methodText, site.detail].filter(p => p.length > 0).join(Theme.dot)
                                 font.family: Theme.fontFamilySmall
                                 font.pixelSize: Theme.fontCaption
                                 color: site.status === "expired" ? Theme.warning : Theme.textMuted

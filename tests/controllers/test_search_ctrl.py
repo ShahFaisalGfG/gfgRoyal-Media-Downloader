@@ -59,7 +59,7 @@ def test_results_list_with_their_details_and_ticked_ones_download_together(qapp,
     assert search.shown and search.query == "lofi beats"
     assert wait_for(qapp, lambda: not search.busy and len(rows(search)) == 3)
     first = rows(search)[0]
-    assert first["detail"] == "Some Channel  ·  4:05  ·  1.2M views" and first["thumbnail"].endswith("hq720.jpg")
+    assert first["detail"] == "Some Channel  •  4:05  •  1.2M views" and first["thumbnail"].endswith("hq720.jpg")
     assert rows(search)[2]["live"] is True
     search.setChecked("sssssssss02", True)
     search.setChecked("sssssssss01", True)

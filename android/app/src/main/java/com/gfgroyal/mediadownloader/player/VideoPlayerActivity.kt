@@ -36,6 +36,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
+import com.gfgroyal.kit.DOT
 import com.gfgroyal.mediadownloader.app
 import com.gfgroyal.mediadownloader.core.heldUpright
 import com.gfgroyal.mediadownloader.core.keepPosition
@@ -230,7 +231,7 @@ class VideoPlayerActivity : ComponentActivity() {
         }
     }
 
-    /** How a track reads in its menu: "English · Stereo", "1080p · 60 fps", "Spanish". */
+    /** How a track reads in its menu: "English • Stereo", "1080p • 60 fps", "Spanish". */
     private fun trackLabel(format: Format, type: Int, number: Int): String {
         val language = format.language?.takeIf { it != C.LANGUAGE_UNDETERMINED }?.let { Locale.forLanguageTag(it).displayLanguage.ifEmpty { it } }
         val parts = when (type) {
@@ -246,7 +247,7 @@ class VideoPlayerActivity : ComponentActivity() {
             else -> listOfNotNull(format.label ?: language)
         }
         val kind = when (type) { C.TRACK_TYPE_VIDEO -> "Video"; C.TRACK_TYPE_AUDIO -> "Audio"; else -> "Subtitles" }
-        return parts.distinct().joinToString(" \u00b7 ").ifEmpty { "$kind $number" }
+        return parts.distinct().joinToString(DOT).ifEmpty { "$kind $number" }
     }
 
     /** Use [choice] for its type; a null group turns subtitles off. */

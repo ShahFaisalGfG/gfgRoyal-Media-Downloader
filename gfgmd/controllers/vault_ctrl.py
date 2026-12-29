@@ -31,6 +31,7 @@ from gfgmd.services import gfglock, update_install
 from gfgmd.services.update_install import DownloadCancel
 from gfgmd.system import SYSTEM_NAME, TRASH, desktop
 from gfgmd.utils.format import format_bytes
+from gfgmd.utils.helpers import DOT
 from gfgmd.utils.logging import write_log
 from gfgmd.utils.secret_clipboard import SecretClipboard
 from gfgmd.utils.settings import load_settings, save_settings
@@ -208,7 +209,7 @@ class VaultController(QObject):
             detail = problem
         elif is_open:
             files = int(vault.get("files") or 0)
-            detail = f"{files} file{'s' if files != 1 else ''} · {format_bytes(int(vault.get('size') or 0))}"
+            detail = f"{files} file{'s' if files != 1 else ''}{DOT}{format_bytes(int(vault.get('size') or 0))}"
         elif waiting:
             detail = f"{waiting} new file{'s' if waiting != 1 else ''} waiting for the next unlock"
         return {

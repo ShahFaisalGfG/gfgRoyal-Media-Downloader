@@ -187,3 +187,95 @@ test("YouTube's notice about blocked ads is hidden in any language, and its box 
   await say('<span>Experiencing interruptions?</span><button>Find out why</button>');
   await expect(toast).toBeHidden();
 });
+
+for (const [name, host, width] of [['YouTube', 'www', 1200], ['its phone page', 'm', 412]] as const) {
+  test(`one steady ring shows while a video starts again and again on ${name}`, async ({ page }) => {
+    const body = `<!doctype html><body style="margin:0"><div id="movie_player" style="position:relative;width:min(100vw,800px);height:300px;background:#000">
+      <video data-rests style="width:100%;height:100%"></video><div class="ytp-spinner" style="position:absolute;top:0;width:64px;height:64px"></div></div>
+      <ytm-app><div class="spinner" style="width:32px;height:32px"></div></ytm-app>
+      <div id="inline-preview-player"><video data-rests></video></div></body>`;
+    await page.route(`https://${host}.youtube.com/**`, (route) => route.fulfill({ contentType: 'text/html', body }));
+    await open(page, `https://${host}.youtube.com/watch?v=7`, '', false, { width, height: 700 });
+    const own = page.locator('.ytp-spinner');
+    const ring = page.locator('#movie_player > div[aria-hidden]');
+    const happens = (...names: string[]) => page.evaluate((events) => {
+      for (const event of events) document.querySelector('video')?.dispatchEvent(new Event(event));
+    }, names);
+
+    // The ring is there from the moment the video's page opens, and the page's own ones stay away.
+    await expect(ring).toHaveCount(1);
+    await expect(own).toBeHidden();
+    await expect(page.locator('ytm-app > .spinner')).toBeHidden();
+    await happens('play', 'playing');
+    await expect(ring).toHaveCount(0);
+    await expect(own).toBeVisible();
+
+    // So it is when another video opens in the same page, where the one before is paused first.
+    await page.evaluate(() => { history.pushState({}, '', '/watch?v=8'); document.body.append(document.createElement('p')); });
+    await expect(own).toBeHidden();
+    await expect(ring).toHaveCount(1);
+    await ring.evaluate((element) => { element.dataset.first = 'yes'; });
+    await happens('pause', 'emptied', 'play');
+    await expect(ring).toHaveAttribute('data-first', 'yes');
+    await happens('playing');
+    await expect(ring).toHaveCount(0);
+
+    // A page that opens after its video plays has no ring over it.
+    await page.evaluate(() => {
+      const video = document.querySelector('video')!;
+      Object.defineProperties(video, { paused: { value: false, configurable: true }, readyState: { value: 4, configurable: true } });
+      history.pushState({}, '', '/watch?v=9');
+      document.body.append(document.createElement('p'));
+    });
+    await page.waitForTimeout(1000);
+    await expect(ring).toHaveCount(0);
+    await page.evaluate(() => {
+      const video = document.querySelector('video') as unknown as Record<string, unknown>;
+      delete video.paused;
+      delete video.readyState;
+    });
+
+    // A video that starts at once gets no ring.
+    await happens('emptied', 'play', 'waiting');
+    await page.waitForTimeout(300);
+    await happens('playing');
+    await page.waitForTimeout(700);
+    await expect(ring).toHaveCount(0);
+    await expect(own).toBeVisible();
+
+    // One that YouTube holds back keeps the same ring through every new try.
+    await happens('emptied', 'play', 'waiting');
+    await expect(ring).toHaveCount(1);
+    await expect(own).toBeHidden();
+    await ring.evaluate((element) => { element.dataset.first = 'yes'; });
+    for (let turn = 0; turn < 3; turn++) {
+      await happens('emptied');
+      await page.waitForTimeout(400);
+      await expect(ring).toHaveAttribute('data-first', 'yes');
+      await happens('play', 'waiting');
+    }
+    await happens('playing');
+    await expect(ring).toHaveCount(0);
+    await expect(own).toBeVisible();
+
+    // An error, a pause, and a video that was closed end it.
+    await happens('play');
+    await expect(ring).toHaveCount(1);
+    await page.evaluate(() => document.querySelector('#movie_player')?.insertAdjacentHTML('beforeend', '<div class="ytp-error">Sign in</div>'));
+    await expect(ring).toHaveCount(0);
+    await page.evaluate(() => document.querySelector('.ytp-error')?.remove());
+    await happens('play');
+    await expect(ring).toHaveCount(1);
+    await happens('pause');
+    await expect(ring).toHaveCount(0);
+    await happens('play');
+    await expect(ring).toHaveCount(1);
+    await happens('emptied');
+    await expect(ring).toHaveCount(0, { timeout: 9000 });
+
+    // A preview in a list is none of it.
+    await page.evaluate(() => document.querySelectorAll('video')[1]?.dispatchEvent(new Event('play')));
+    await page.waitForTimeout(500);
+    await expect(page.locator('div[aria-hidden]')).toHaveCount(0);
+  });
+}

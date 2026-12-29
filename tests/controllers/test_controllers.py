@@ -303,8 +303,8 @@ def test_a_videos_qualities_show_before_yt_dlp_has_read_it(qapp, context, paused
         assert not controller.busy and controller.hasResult and not controller.complete
         assert controller.title == "Page Clip" and controller.subtitleTracks == []
         # Best is the video's own best; limits above it aren't listed.
-        assert controller.heightOptions == [{"label": "Best (720p)  ·  20.0 MB", "code": 0},
-                                            {"label": "360p  ·  5.0 MB", "code": 480}]
+        assert controller.heightOptions == [{"label": "Best (720p)  •  20.0 MB", "code": 0},
+                                            {"label": "360p  •  5.0 MB", "code": 480}]
         hold.set()
         assert wait_for(qapp, lambda: controller.complete)
         assert controller.title == "Clip" and controller.subtitleTracks != []

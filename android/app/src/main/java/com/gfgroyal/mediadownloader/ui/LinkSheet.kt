@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gfgroyal.kit.ChipRow
+import com.gfgroyal.kit.DOT
 import com.gfgroyal.kit.GfgIcons
 import com.gfgroyal.kit.GlassSheet
 import com.gfgroyal.kit.MorphLoader
@@ -277,7 +278,7 @@ private fun OpenHeader(state: LinkState.Open, read: Analysis?, wholeList: Boolea
     Header(
         read?.thumbnail?.ifEmpty { null } ?: quick?.thumbnail.orEmpty(),
         read?.title ?: if (wholeList) "Playlist" else quick?.title ?: urlSplit(state.url).hostname.removePrefix("www.").ifEmpty { "Incognito" },
-        facts.filter { it.isNotEmpty() }.joinToString(" \u00b7 "),
+        facts.filter { it.isNotEmpty() }.joinToString(DOT),
     )
 }
 

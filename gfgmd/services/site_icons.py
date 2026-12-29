@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import time
 import urllib.request
@@ -94,7 +95,8 @@ class SiteIcons(QObject):
         self._folder.mkdir(parents=True, exist_ok=True)
         for kept in self._folder.iterdir():
             if kept.stem not in wanted or kept.suffix not in (".png", ".none", ".tmp"):
-                kept.unlink(missing_ok=True)
+                with contextlib.suppress(PermissionError):  # another program, such as a virus scanner, is reading it: next time
+                    kept.unlink(missing_ok=True)
         for site, address in wanted.items():
             if site not in self._pending and not self._sharp(address) and not self._tried(site):
                 self._pending.add(site)

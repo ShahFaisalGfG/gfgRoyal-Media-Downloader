@@ -2,7 +2,8 @@
 // android/app/src/main/assets/page.js are the same file. It tells what the page's players hold and puts a
 // small download button on every video. The one playing gets a wide button under it; where a page has no room, a
 // small one on it. In an app with a floating button of its own for that one (`floats`), the button under it is an
-// icon alone, and the one on it is left out. On YouTube it also hides the notice that people who block ads get.
+// icon alone, and the one on it is left out. On YouTube it also hides the notice that people who block ads get, and
+// shows one steady ring while a video starts.
 //
 // An expression: a function of `tell`, which sends the app a text, that returns the question for the players.
 // Without `tell` the page gets no buttons. The page can't reach any of it, but can make up whatever it says.
@@ -478,6 +479,94 @@
     }
   };
 
+  // ── YouTube's start ──────────────────────────────────────────────────────
+
+  // Without its ads, YouTube holds a video back, and the blocker has the player ask for it again, up to a few times.
+  // Each time the player's own ring stops and starts over, and the phone page has more rings that come and go before
+  // that. One steady ring takes their place, from the moment the video's page opens until it plays. A video that
+  // starts at once gets none.
+  const RING_AFTER_MS = 500;
+  const OWN_RING_BACK_MS = 400; // once it plays: the player's own ring takes a moment to go
+  const NEXT_TRY_MS = 5000; // after a try was dropped: with none by then, the video was closed
+  const LONGEST_START_MS = 20000; // then the player's own ring says what goes on
+  const PLAYER = '#movie_player';
+  const OWN_RING = `${PLAYER} .ytp-spinner, #player-control-overlay [class*="spinner" i], .player-controls-spinner, ytm-app > .spinner`;
+  const ownRingHidden = document.createElement('style');
+  ownRingHidden.textContent = `${OWN_RING} { visibility: hidden !important }`;
+  let ring = null;
+  let openVideo = ''; // the one the page is for
+  let begun = 0; // when its page opened, or it was first to play; 0 while none starts
+  let opening = false; // its page has no player yet
+  let dropped = 0; // when a try was given up, or the player came without one; 0 while one runs
+  let looks = 0;
+  let ownBack = 0;
+  const hideOwnRing = hidden => {
+    clearTimeout(ownBack);
+    if (hidden) document.documentElement.append(ownRingHidden);
+    else ownRingHidden.remove();
+  };
+  const makeRing = size => {
+    const box = document.createElement('div');
+    box.setAttribute('aria-hidden', 'true');
+    box.style.cssText = 'position:absolute;top:0;right:0;bottom:0;left:0;z-index:12;display:flex;align-items:center;justify-content:center;pointer-events:none';
+    const arc = document.createElement('div');
+    arc.style.cssText = `box-sizing:border-box;width:${size}px;height:${size}px;border-radius:50%;border:${Math.round(size / 14)}px solid rgba(255,255,255,.25);border-top-color:#fff`;
+    box.append(arc);
+    arc.animate([{ transform: 'rotate(0turn)' }, { transform: 'rotate(1turn)' }], { duration: 1000, iterations: Infinity });
+    return box;
+  };
+  const endStart = (ownRingIn = OWN_RING_BACK_MS) => {
+    if (!begun) return;
+    clearInterval(looks);
+    begun = looks = 0;
+    opening = false;
+    ownBack = setTimeout(hideOwnRing, ownRingIn, false);
+    if (ring) ring.remove();
+    ring = null;
+  };
+  const lookAtStart = () => {
+    const now = performance.now();
+    const player = document.querySelector(PLAYER);
+    const failed = player && [...player.querySelectorAll('.ytp-error')].some(part => part.getClientRects().length);
+    const video = player && player.querySelector('video');
+    // The page can open after its video plays, or while the one before still does.
+    if (video && !video.paused && video.readyState > 2) { endStart(NEXT_TRY_MS); return; }
+    if (opening && player) {
+      opening = false;
+      dropped = now;
+    }
+    if ((!player && !opening) || failed || (dropped && now - dropped > NEXT_TRY_MS) || now - begun > LONGEST_START_MS) { endStart(); return; }
+    if (!player || ring || now - begun < RING_AFTER_MS) return;
+    ring = makeRing(player.clientWidth < 600 ? 44 : 64);
+    player.append(ring);
+    ring.animate([{ opacity: 0 }, { opacity: 1 }], 200);
+  };
+  const follow = () => {
+    hideOwnRing(true);
+    if (!begun) begun = performance.now();
+    if (!looks) looks = setInterval(lookAtStart, 50);
+  };
+  const pageOpened = () => {
+    if (!document.documentElement) { requestAnimationFrame(pageOpened); return; }
+    const id = location.pathname === '/watch' ? new URLSearchParams(location.search).get('v') : '';
+    if (id === openVideo) return;
+    openVideo = id;
+    begun = id ? performance.now() : begun;
+    opening = Boolean(id);
+    if (id) follow();
+    else endStart();
+  };
+  const followStart = ({ type, target }) => {
+    if (target.localName !== 'video' || !target.closest(PLAYER)) return;
+    // A pause between two tries is of the video before.
+    if (type === 'playing' || (type === 'pause' && !opening && !dropped)) endStart();
+    else if (type === 'play' && target.readyState < 3) {
+      opening = false;
+      dropped = 0;
+      follow();
+    } else if (type === 'emptied' && begun) dropped = performance.now();
+  };
+
   // ── When to look again ───────────────────────────────────────────────────
 
   let waiting = 0;
@@ -491,7 +580,7 @@
   };
   const watched = new WeakSet();
   const changes = new MutationObserver(found => {
-    if (YOUTUBE) hush(); // at once: it isn't to be seen first
+    if (YOUTUBE) { hush(); pageOpened(); } // at once: it isn't to be seen first
     if (found.some(change => change.target !== document.documentElement)) soon();
   });
   const watch = root => {
@@ -501,7 +590,11 @@
     for (const name of ['play', 'pause', 'ended', 'emptied', 'loadedmetadata']) root.addEventListener(name, soon, true);
   };
   watch(document);
-  if (YOUTUBE) hush();
+  if (YOUTUBE) {
+    pageOpened();
+    hush();
+    for (const name of ['play', 'playing', 'pause', 'emptied']) document.addEventListener(name, followStart, true);
+  }
   addEventListener('scroll', moved, { capture: true, passive: true });
   addEventListener('resize', moved, { passive: true });
   addEventListener('load', soon);

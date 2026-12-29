@@ -64,7 +64,6 @@ StyledTextField {
         compact: true
         implicitWidth: Theme.controlCompact
         implicitHeight: Theme.controlCompact
-        leftPadding: (width - Theme.iconLg) / 2
         iconComponent: Icon {
             name: heart._added ? "heartFilled" : "heart"
             selected: heart._added

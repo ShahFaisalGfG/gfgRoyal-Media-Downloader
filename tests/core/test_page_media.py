@@ -1,6 +1,7 @@
 """Videos found among the requests of a page on the Browser page (no site is contacted)."""
 
 import json
+import re
 from dataclasses import replace
 from pathlib import Path
 
@@ -122,6 +123,13 @@ def test_players_are_read_from_every_frame_and_nonsense_is_left_out():
 def test_both_apps_run_the_same_page_script():
     root = Path(__file__).parents[2]
     assert (root / "gfgmd/assets/page.js").read_bytes() == (root / "android/app/src/main/assets/page.js").read_bytes()
+
+
+def test_the_page_script_keeps_to_what_older_phones_know():
+    # One newer operator stops the whole script there, and every download button with it.
+    script = (Path(__file__).parents[2] / "gfgmd/assets/page.js").read_text("utf-8")
+    code = re.sub(r"^\s*//.*$", "", script, flags=re.MULTILINE)
+    assert re.findall(r"\|\|=|&&=|\?\?|\?\.\[|[\w)\]]\?\.[a-zA-Z_(]|new CSSStyleSheet", code) == []
 
 
 def test_the_player_meant_is_the_one_playing_then_one_stopped_part_way():

@@ -4,6 +4,7 @@ import io
 import os
 import struct
 import time
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QBuffer, QByteArray
@@ -89,7 +90,26 @@ def test_an_icon_is_asked_for_once_and_goes_with_its_tile(qapp, context):
     dial.prepare()
     assert len(asked) == 3
     dial.remove(dial.tiles.get(2)["dialId"])
-    assert dial.iconFor("https://vimeo.com/1") == ""
+    # A virus scanner may hold the new file for a moment; then it goes the next time.
+    assert wait_for(qapp, lambda: dial.prepare() or dial.iconFor("https://vimeo.com/1") == "")
+    dial.shutdown()
+
+
+def test_an_old_icon_in_use_does_not_stop_the_others(qapp, context, monkeypatch):
+    def held(path, missing_ok=False):
+        raise PermissionError(13, "in use", str(path))
+
+    context.site_icons_dir.mkdir(parents=True, exist_ok=True)
+    old = context.site_icons_dir / "old.example.png"
+    old.write_bytes(b"")
+    asked = []
+    dial = SpeedDialController(context, fetch=lambda address, target: bool(asked.append(address)))
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", held)
+        dial.prepare()
+    assert old.exists() and wait_for(qapp, lambda: len(asked) == dial.tiles.rowCount())
+    dial.prepare()
+    assert not old.exists()
     dial.shutdown()
 
 

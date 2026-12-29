@@ -18,6 +18,7 @@ from gfgmd.core.store import PRIVATE_ORIGIN
 from gfgmd.services.thumbnails import saved_file
 from gfgmd.utils.format import (about_time, file_facts, format_bytes, format_duration, format_received, format_time_left,
                                 media_noun)
+from gfgmd.utils.helpers import DOT
 from gfgmd.utils.paths import file_url
 
 ROLES = ("rowKey", "rowType", "jobId", "itemId", "number", "title", "url", "site", "kind", "thumbnail", "jobState",
@@ -141,7 +142,7 @@ def running_values(snap: Snapshot) -> dict[str, Any]:
         parts.append(format_time_left(snap.eta))
     if snap.phase == PHASE_WAIT and snap.reason:
         parts.append(snap.reason)
-    return {"statusText": stage, "progress": progress, "detail": "  ·  ".join(parts)}
+    return {"statusText": stage, "progress": progress, "detail": DOT.join(parts)}
 
 
 def collection_values(snap: Snapshot, counts: dict[str, int], total: int, kind: str,
@@ -166,7 +167,7 @@ def collection_values(snap: Snapshot, counts: dict[str, int], total: int, kind: 
     if numbers and total and snap.phase != PHASE_WAIT:
         noun = media_noun(kind if kind == "audio" else "video", len(numbers)).capitalize()
         item = f"{noun} {', '.join(str(number) for number in sorted(numbers))} of {total}"
-    return {"statusText": snap.stage, "progress": progress, "detail": "  ·  ".join(parts), "itemText": item}
+    return {"statusText": snap.stage, "progress": progress, "detail": DOT.join(parts), "itemText": item}
 
 
 def _moving(snap: Snapshot) -> float:
@@ -288,7 +289,7 @@ def vault_row(vault: str, name: str, jobs: list[dict[str, Any]], saved: int, fra
         parts.append(f"{troubled} need{'s' if troubled == 1 else ''} attention")
     return {
         **BLANK, "rowKey": vault_key(vault), "rowType": "vault", "vaultId": vault, "title": name, "jobState": state,
-        "statusText": status, "progress": progress, "detail": "  ·  ".join(parts), "expanded": is_open,
+        "statusText": status, "progress": progress, "detail": DOT.join(parts), "expanded": is_open,
         "itemText": f"{saved} of {total} saved" if total > 1 else "", "entryCount": len(jobs), "savedCount": saved,
         "canPause": any(state in PAUSABLE for state in states), "canResume": any(state in RESUMABLE for state in states),
         "canRetry": any(state in TROUBLED for state in states),

@@ -205,7 +205,7 @@ Rectangle {
         partEnd.text = MediaTime.format(chapter.end * 1000)
     }
 
-    // What Advanced holds, in a few words, while it is folded.
+    // The choices in Advanced that change what is watched or heard, while it is folded.
     function _advancedSummary() {
         var parts = []
         // A part chosen here shows in the summary, so it isn't missed while Advanced is folded.
@@ -220,15 +220,9 @@ Rectangle {
         } else if (embedThumb.checked) {
             parts.push(coverBox.currentValue === "square" ? "Square cover" : "Cover in its own shape")
         }
-        var inside = [embedThumb.checked ? (panel.audio ? "cover" : "thumbnail") : "",
-                      embedMeta.checked ? "details" : "", embedChapters.checked ? "chapters" : ""]
-            .filter(part => part.length > 0)
-        // Each part starts with a capital, so the list's first word takes it.
-        if (inside.length > 0) inside[0] = inside[0].charAt(0).toUpperCase() + inside[0].slice(1)
-        parts.push(inside.length > 0 ? inside.join(", ") + " in the file" : "Nothing extra in the file")
-        if (sponsorRow.visible) parts.push("SponsorBlock " + (sponsorBox.currentValue === "off" ? "off"
-                                                             : sponsorBox.currentValue === "mark" ? "marks sponsors" : "cuts sponsors"))
-        return parts.join("  ·  ")
+        if (sponsorRow.visible && sponsorBox.currentValue !== "off")
+            parts.push(sponsorBox.currentValue === "mark" ? "Marks sponsors" : "Cuts sponsors")
+        return parts.join(Theme.dot)
     }
 
     implicitHeight: Math.min(column.implicitHeight + 2 * Theme.spaceLg
@@ -351,7 +345,7 @@ Rectangle {
                         Layout.fillWidth: true
                         text: [analyzeController.uploader, analyzeController.siteLabel,
                                analyzeController.busy ? analyzeController.status : "", analyzeController.details]
-                                .filter(part => part.length > 0).join("  ·  ")
+                                .filter(part => part.length > 0).join(Theme.dot)
                         font.family: Theme.fontFamilySmall
                         font.pixelSize: Theme.fontCaption
                         color: Theme.textMuted

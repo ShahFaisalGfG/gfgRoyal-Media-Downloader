@@ -1034,7 +1034,7 @@ AppWindow {
                                     Layout.fillWidth: true
                                     text: [toolRow.modelData.label, toolRow.modelData.version || "",
                                            ({"path": "Installed on this PC", "missing": "Not found"})[toolRow.modelData.origin] || ""]
-                                        .filter(part => part.length > 0).join("  ·  ")
+                                        .filter(part => part.length > 0).join(Theme.dot)
                                     font.family: Theme.fontFamily
                                     font.pixelSize: Theme.fontBody
                                     color: Theme.text

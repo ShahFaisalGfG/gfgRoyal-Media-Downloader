@@ -351,6 +351,9 @@ class WebPage(window: Context, private val profiles: BrowserProfiles, private va
     }
 
     private inner class Chrome : WebChromeClient() {
+        // Android's own is a large grey play sign, which would fill a video that is still loading.
+        override fun getDefaultVideoPoster(): Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+
         override fun onProgressChanged(view: WebView, newProgress: Int) = events.loaded(newProgress)
 
         override fun onReceivedTitle(view: WebView, title: String?) {

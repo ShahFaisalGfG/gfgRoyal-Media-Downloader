@@ -28,10 +28,10 @@ Item {
 
     function createVault() { createDialog.openFresh() }
 
-    // "2 vaults · 1 open": the toolbar's line.
+    // "2 vaults • 1 open": the toolbar's line.
     function _summary() {
         var text = page._count + (page._count === 1 ? " vault" : " vaults")
-        return text + (page._openCount > 0 ? " · " + page._openCount + " open" : " · all locked")
+        return text + (page._openCount > 0 ? Theme.dot + page._openCount + " open" : Theme.dot + "all locked")
     }
     function _find(id) { return vaultController.vaults.find(vault => vault.vaultId === id) || null }
     function _activate(view) { if (view.currentItem) view.currentItem.activate() }

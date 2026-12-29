@@ -23,6 +23,7 @@ from gfgmd.models.list_model import DictListModel
 from gfgmd.services.context import AppContext
 from gfgmd.services.tasks import TaskRunner
 from gfgmd.utils.format import format_duration, format_views
+from gfgmd.utils.helpers import DOT
 from gfgmd.utils.logging import write_log
 from gfgmd.utils.settings import load_settings
 
@@ -235,9 +236,9 @@ class SearchController(QObject):
 
 
 def _detail(result: SearchResult) -> str:
-    """The line under a result's title: "Channel  ·  4:37  ·  1.2M views"."""
+    """The line under a result's title: "Channel  •  4:37  •  1.2M views"."""
     parts = [result.channel, format_duration(result.duration) if result.duration else "", format_views(result.views)]
-    return "  ·  ".join(part for part in parts if part)
+    return DOT.join(part for part in parts if part)
 
 
 def _search_or_failure(words: str, music: bool, limit: int, tools: Any, cache_dir: Any, options: DownloadOptions,

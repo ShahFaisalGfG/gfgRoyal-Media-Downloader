@@ -17,6 +17,7 @@ from gfgmd.services.browser_engine import blocker_source
 from gfgmd.services.context import AppContext
 from gfgmd.services.tasks import TaskRunner
 from gfgmd.services.web_page import Wanted
+from gfgmd.utils.helpers import DOT
 from gfgmd.utils.logging import write_log
 from gfgmd.utils.settings import load_settings, save_settings
 
@@ -137,7 +138,7 @@ class BlockersController(QObject):
     @Property(str, notify=changed)
     def versions(self) -> str:
         """Each blocker's version ("" before they are here)."""
-        return "\n".join(f"{blocker.label} {blocker.version}  ·  {_when(blocker)}" for blocker in self._installed)
+        return "\n".join(f"{blocker.label} {blocker.version}{DOT}{_when(blocker)}" for blocker in self._installed)
 
     @Property(bool, notify=changed)
     def updating(self) -> bool:

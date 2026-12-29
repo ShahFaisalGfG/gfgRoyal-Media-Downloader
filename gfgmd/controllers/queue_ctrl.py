@@ -71,7 +71,7 @@ from gfgmd.services.vault_sealer import SealBatch, VaultSealer, staged_beside, s
 from gfgmd.system import SYSTEM_NAME, TRASH
 from gfgmd.utils import paths
 from gfgmd.utils.format import count_media, format_bytes
-from gfgmd.utils.helpers import replace_text
+from gfgmd.utils.helpers import DOT, replace_text
 from gfgmd.utils.logging import write_log
 from gfgmd.utils.settings import load_settings, save_settings
 
@@ -645,7 +645,7 @@ class QueueController(QObject):
                 found = {"same": same, "text": "Already downloaded" + ("" if same else f" {saved_as(record)}"),
                          "path": record["filepath"], "title": record["title"], "kind": record["kind"],
                          "thumbnail": record["thumbnail"] or saved_picture(record),
-                         "facts": " · ".join(fact["text"] for fact in record_facts(record))}
+                         "facts": DOT.join(fact["text"] for fact in record_facts(record))}
             if same:
                 break
         return found

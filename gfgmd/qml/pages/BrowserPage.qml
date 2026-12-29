@@ -148,7 +148,6 @@ Item {
                 readonly property string _state: browserController.blocking
                 kind: "ghost"
                 tells: true
-                leftPadding: (width - Theme.iconMd) / 2
                 // Filled while it blocks, red when it can't.
                 iconComponent: Icon {
                     name: "shield"
@@ -196,7 +195,6 @@ Item {
                 id: incognito
                 readonly property bool _open: browserController.private
                 kind: "ghost"
-                round: true
                 checked: incognito._open
                 iconComponent: IncognitoIcon { color: incognito._open || incognito.hovered ? Theme.accent : Theme.text }
                 toolTipText: incognito._open ? "Back to Normal" : "Incognito"

@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.gfgroyal.kit.DOT
 import com.gfgroyal.kit.GfgIcons
 import com.gfgroyal.mediadownloader.core.MORE_RESULTS
 import com.gfgroyal.mediadownloader.core.SearchResult
@@ -77,7 +78,7 @@ private fun ResultRow(result: SearchResult, music: Boolean, model: MainViewModel
                 result.views.takeIf { it > 0 }?.let { "${NumberFormat.getIntegerInstance().format(it)} views" },
             )
             if (facts.isNotEmpty()) {
-                Text(facts.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+                Text(facts.joinToString(DOT), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
             }
         }

@@ -46,6 +46,7 @@ from gfgmd.models.entry_model import EntryModel
 from gfgmd.services.context import VAULT_METHODS, AppContext
 from gfgmd.services.tasks import TaskRunner, unnamed_errors
 from gfgmd.utils.format import count_media, format_bytes, format_duration
+from gfgmd.utils.helpers import DOT
 from gfgmd.utils.languages import language_name, subtitle_tracks
 from gfgmd.utils.logging import write_log
 from gfgmd.utils.settings import load_settings
@@ -388,7 +389,7 @@ class AnalyzeController(QObject):
             parts.append(f"Up to {result.heights[0]}p")
         if result.size_estimate:
             parts.append(f"About {format_bytes(result.size_estimate)}")
-        return "  ·  ".join(parts)
+        return DOT.join(parts)
 
     def _media_kind(self) -> str:
         """"audio" for a link to music (YouTube Music, SoundCloud, Bandcamp, Spotify), whose lists hold songs."""
@@ -413,7 +414,7 @@ class AnalyzeController(QObject):
                 seen.add(height)
                 size = result.height_sizes.get(height, 0)
                 rows.append({"label": (f"Best ({height}p)" if not limit else f"{height}p")
-                             + (f"  ·  {format_bytes(size)}" if size else ""), "code": limit})
+                             + (f"{DOT}{format_bytes(size)}" if size else ""), "code": limit})
         return rows
 
     @Property(list, notify=changed)

@@ -18,7 +18,7 @@ This page lists the changes in each version of gfgRoyal Media Downloader, newest
 - 🏠 A **Home** button in the Browser (Alt+Home), and an icon alone for Incognito
 - 🗂️ **Tabs and a speed dial** in the Browser: tabs sit in the title bar and come back after a restart, a closed one opens again with Ctrl+Shift+T, tabs form named groups, and a new tab shows your favorite sites as tiles, which the heart in the address bar adds to
 - 🕘 **History** in the Browser (Ctrl+H): search it, open several pages at once, as a tab group too, and clear it
-- 🛡️ **Ads and trackers are blocked** in the Browser by uBlock Origin Lite and Ghostery, in Incognito too; the shield beside the address allows a site's ads, and the blockers stay up to date by themselves
+- 🛡️ **Ads and trackers are blocked** in the Browser by uBlock Origin Lite and Ghostery, in Incognito too; the shield beside the address allows a site's ads, and the blockers stay up to date by themselves. On YouTube, a video that starts slowly without its ads shows one steady loading ring
 - 🔍 **Your search engine and DNS**: Google, Bing, DuckDuckGo, Brave, Startpage, Ecosia, or your own, and an encrypted DNS server for the Browser and downloads alike
 - 🔑 **Sign in once, in the Browser**: every site's **Sign in** opens a tab there, YouTube's too, and closes it once you're signed in; downloads use the sites you're signed in to without asking, and keep up when a site renews the session
 - 🎯 Download on a page's thumbnail reads the video's own page out of sight and offers the qualities its player has; while an advert plays, Download means the video after it

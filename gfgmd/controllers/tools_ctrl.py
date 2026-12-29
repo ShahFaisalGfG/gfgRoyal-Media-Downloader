@@ -23,6 +23,7 @@ from gfgmd.services.tasks import TaskRunner
 from gfgmd.services.tool_manager import ToolManager
 from gfgmd.system import desktop
 from gfgmd.utils.format import format_bytes
+from gfgmd.utils.helpers import DOT
 from gfgmd.utils.logging import write_log
 from gfgmd.utils.settings import load_settings
 
@@ -198,7 +199,7 @@ class ToolsController(QObject):
     @Property(str, notify=changed)
     def stage(self) -> str:
         if self.busy and self._total:
-            return f"{self._stage}  ·  {format_bytes(self._done)} of {format_bytes(self._total)}"
+            return f"{self._stage}{DOT}{format_bytes(self._done)} of {format_bytes(self._total)}"
         return self._stage
 
     @Property(float, notify=changed)

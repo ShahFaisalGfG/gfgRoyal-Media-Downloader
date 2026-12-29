@@ -28,7 +28,7 @@ Rectangle {
             parts.push(queueController.speedText)
         if (parts.length === 0)
             return queueController.summary.length > 0 ? queueController.summary : "Ready"
-        return parts.join("  ·  ")
+        return parts.join(Theme.dot)
     }
 
     implicitHeight: content.implicitHeight + 2 * Theme.spaceMd

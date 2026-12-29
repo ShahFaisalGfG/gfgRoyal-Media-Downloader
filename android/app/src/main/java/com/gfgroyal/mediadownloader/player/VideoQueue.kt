@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.gfgroyal.kit.DOT
 import com.gfgroyal.kit.EmptyState
 import com.gfgroyal.kit.GfgIcons
 import com.gfgroyal.kit.Illustration
@@ -62,7 +63,7 @@ internal fun VideoQueue(activity: VideoPlayerActivity, modifier: Modifier = Modi
         return
     }
     Column(modifier) {
-        Text("Queue \u00b7 ${playing + 1} of ${videos.size}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Text("Queue${DOT}${playing + 1} of ${videos.size}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { contentDescription = "Queue, video ${playing + 1} of ${videos.size}" })
         key(videos) {
             val list = rememberLazyListState(playing.coerceAtLeast(0))

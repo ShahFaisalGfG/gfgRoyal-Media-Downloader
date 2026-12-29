@@ -134,7 +134,7 @@ Rectangle {
                     text: [record.facts.length > 0 ? "" : record.sizeText,
                            record.inGroup ? "" : record.uploader, record.inGroup ? "" : record.site,
                            record.inGroup ? "" : record.dateText]
-                          .filter(part => part.length > 0).join("  ·  ")
+                          .filter(part => part.length > 0).join(Theme.dot)
                     font.family: Theme.fontFamilySmall
                     font.pixelSize: Theme.fontCaption
                     color: Theme.textMuted
