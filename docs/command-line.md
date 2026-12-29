@@ -6,7 +6,9 @@ This page covers `gfgmd`, the command-line tool: getting it, examples, what it p
 
 ## Getting gfgmd
 
-The installers can add `gfgmd` to PATH (an option on the last page), and the portable `.7z` includes `gfgmd.exe`. From source, run `python -m gfgmd.cli`. On Linux the `.deb` adds it, and the AppImage has it behind `cli` ([Linux](linux.md#the-command-line)). It needs only Python's standard library. The command line uses the app's managed tools when the app is installed, otherwise yt-dlp, FFmpeg, Deno, gallery-dl, and spotDL on PATH.
+The installers can add `gfgmd` to PATH (an option on the last page), and the portable `.7z` includes `gfgmd.exe`. From source, run `python -m gfgmd.cli`. On Linux the `.deb` adds it, and the AppImage has it behind `cli` ([Linux](linux.md#the-command-line)). It needs only Python's standard library. The command line uses the same download tools as the app, otherwise yt-dlp, FFmpeg, Deno, gallery-dl, and spotDL on PATH.
+
+The app gets its tools when it opens. Without opening it, for example on a server, `gfgmd tools install` gets the missing ones (250 to 350 MB in all, from their projects' own releases and checked against the published checksums), `gfgmd tools update` gets newer versions, and `gfgmd tools` lists what is there.
 
 `gfgmd` replaces the YouTube Video Downloader script, and the original script's options keep their names and defaults. Its download folder, `Videos\youtube-video-downloader`, is kept when it exists, so its archives keep working.
 

@@ -90,13 +90,13 @@ def make(qapp):
 
 
 @pytest.mark.parametrize("failure, text", [
-    (ToolDownloadError("https://github.com/x/SUMS answered HTTP 403"), tools_ctrl.INSTALL_OFFLINE),
+    (ToolDownloadError("https://github.com/x/SUMS answered HTTP 403"), tool_install.INSTALL_OFFLINE),
     (ToolVerifyError("The download doesn't match its published checksum, so it was deleted"),
-     tools_ctrl.INSTALL_UNSAFE),
+     tool_install.INSTALL_UNSAFE),
     (ToolStartError("deno.exe from Deno didn't run on this PC", "Deno"),
      "Deno didn't start on this PC. Your antivirus may have blocked it."),
-    (PermissionError(13, "Access is denied", r"C:\tools\.staging\deno"), tools_ctrl.INSTALL_SAVE),
-    (RuntimeError("a bug"), tools_ctrl.INSTALL_FAILED),
+    (PermissionError(13, "Access is denied", r"C:\tools\.staging\deno"), tool_install.INSTALL_SAVE),
+    (RuntimeError("a bug"), tool_install.INSTALL_FAILED),
 ])
 def test_a_failed_install_says_what_to_do_not_what_broke(qapp, make, failure, text):
     controller, notices = make(FakeManager(missing=("deno",), failure=failure))
@@ -209,7 +209,7 @@ def test_offline_the_tools_are_offered_and_download_once_the_pc_is_back_online(q
     manager = FakeManager(missing=("deno",), failure=ToolDownloadError("Couldn't reach github.com"))
     controller, notices = automatic(manager)
     settle(qapp, controller)
-    assert controller.stage == tools_ctrl.INSTALL_OFFLINE and controller._retry.isActive() and notices == []
+    assert controller.stage == tool_install.INSTALL_OFFLINE and controller._retry.isActive() and notices == []
     # Later tries show nothing until something arrives.
     manager.failure = None
     online = tools_ctrl.QNetworkInformation.Reachability
@@ -225,9 +225,9 @@ def test_a_quiet_try_leaves_the_offer_and_its_button_as_they_are(qapp, make, mon
     controller, _ = make(FakeManager(missing=("deno",)))
     held = threading.Event()
     monkeypatch.setattr(controller._manager, "install", lambda names, progress, cancel: held.wait(10) and names)
-    controller._stage = tools_ctrl.INSTALL_OFFLINE
+    controller._stage = tool_install.INSTALL_OFFLINE
     controller._install(["deno"], asked=False, quiet=True)
-    assert not controller.busy and controller.actionEnabled and controller.stage == tools_ctrl.INSTALL_OFFLINE
+    assert not controller.busy and controller.actionEnabled and controller.stage == tool_install.INSTALL_OFFLINE
     controller.installMissing()  # Download tools shows the try under way
     assert controller.busy
     held.set()
@@ -303,8 +303,8 @@ def test_a_failed_extra_doesnt_stop_the_required_tools(tmp_path, monkeypatch):
         done.append(package.tool)
         return {}
 
-    monkeypatch.setattr(tool_manager, "install", fake_install)
-    monkeypatch.setattr(tool_manager, "remove_unused", lambda root: None)
+    monkeypatch.setattr(tool_install, "install", fake_install)
+    monkeypatch.setattr(tool_install, "remove_unused", lambda root: None)
     monkeypatch.setattr(tool_install, "runs_here", lambda _tool: True)
     manager = ToolManager(SimpleNamespace(settings=lambda: {}, tools_root=tmp_path))  # type: ignore[arg-type]
     failing = {"gallery-dl"}

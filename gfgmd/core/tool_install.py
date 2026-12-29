@@ -35,7 +35,8 @@ from typing import IO, Any
 from urllib.parse import urlsplit
 
 from gfgmd.core import web
-from gfgmd.core.tools import MANIFEST, read_manifest, version_check
+from gfgmd.core.locks import FileLock
+from gfgmd.core.tools import EXTRA_TOOLS, MANIFEST, read_manifest, version_check
 
 ALLOWED_HOSTS = ("github.com", "api.github.com", "objects.githubusercontent.com",
                  "release-assets.githubusercontent.com", "github-releases.githubusercontent.com",
@@ -58,6 +59,13 @@ MOVE_PAUSE_S = 0.5
 # The C library spotDL's Linux build asks for: Ubuntu 24.04, Debian 13, and Fedora 39 have it.
 SPOTDL_GLIBC = (2, 38)
 _CHUNK = 256 * 1024
+_LOCK_CHECK_S = 0.5
+
+# What a failed install means, as the window and the command line say it; the details go to the log.
+INSTALL_OFFLINE = "Couldn't download the tools. Check your internet connection and try again."
+INSTALL_UNSAFE = "The tools download didn't pass the safety checks, so nothing was installed. Try again later."
+INSTALL_SAVE = "The tools couldn't be saved on this PC. Check that the drive has free space, then try again."
+INSTALL_FAILED = "The download tools couldn't be installed. Try again."
 _KEEP_DOWNLOADS_S = 7 * 24 * 3600  # an unfinished download can go on for this long
 _HEX64 = re.compile(r"\b([0-9a-fA-F]{64})\b")
 _TAG = re.compile(r"/releases/download/([^/]+)/")
@@ -489,6 +497,51 @@ def install(package: Package, tools_root: Path, progress: Progress | None = None
     archive.unlink(missing_ok=True)
     progress("Done", 1, 1)
     return entries
+
+
+def install_all(chosen: list[Package], tools_root: Path, progress: Progress, cancel: threading.Event,
+                channel: str = "stable") -> tuple[list[str], list[tuple[Package, Exception]]]:
+    """Install packages one after the other; returns the tools installed, and the extras that failed with why.
+
+    An extra (gallery-dl, spotDL) that fails doesn't stop the others; a program every download needs raises
+    its ToolInstallError, or OSError when the drive refuses a file. The app and the command line take turns.
+    """
+    installed: list[str] = []
+    failed: list[tuple[Package, Exception]] = []
+    lock = FileLock(tools_root / "install", _LOCK_CHECK_S)
+    while not lock.acquire():
+        progress("Waiting for another install to finish", 0, 0)
+        if cancel.is_set():
+            raise ToolInstallCancelled("The install was stopped")
+    try:
+        for index, package in enumerate(chosen, start=1):
+            prefix = f"{package.label} ({index} of {len(chosen)})" if len(chosen) > 1 else package.label
+            try:
+                install(package, tools_root, lambda stage, done, total, p=prefix: progress(f"{p}: {stage}", done, total),
+                        cancel, channel=channel)
+            except ToolInstallCancelled:
+                raise
+            except (ToolInstallError, OSError) as error:
+                if package.tool not in EXTRA_TOOLS:
+                    raise
+                failed.append((package, error))
+                continue
+            installed.append(package.tool)
+        remove_unused(tools_root)
+    finally:
+        lock.release()
+    return installed, failed
+
+
+def failure_text(error: Exception) -> str:
+    """What a failed install means, in plain words."""
+    if isinstance(error, ToolDownloadError):
+        return INSTALL_OFFLINE
+    if isinstance(error, ToolVerifyError):
+        return INSTALL_UNSAFE
+    if isinstance(error, ToolStartError):
+        return f"{error.label} didn't start on this PC. Your antivirus may have blocked it."
+    return INSTALL_SAVE if isinstance(error, OSError) else INSTALL_FAILED
 
 
 def first_start(name: str, path: str, cancel: threading.Event | None = None) -> tuple[str, str]:

@@ -6,8 +6,8 @@ videos, are listed but don't fail the run unless --strict), 1 when failures rema
 Ctrl+C. Stopping keeps partial files, and the same command resumes later.
 
 With --json, stdout carries one JSON object per line for scripts and AI agents (start, item, progress,
-file, skipped, error, warning, retry, and a closing done with the exit status); `gfgmd skill` installs
-the skill that teaches coding agents to use gfgmd.
+file, skipped, error, warning, retry, and a closing done with the exit status); `gfgmd tools` installs
+the download tools, and `gfgmd skill` the skill that teaches coding agents to use gfgmd.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from typing import Any, Sequence
 
 from gfgmd.config.defaults import AppInfo, DownloadDefaults, FormatDefaults
 from gfgmd.core import web
+from gfgmd.core import tool_install
 from gfgmd.core.analyze import AnalyzeError
 from gfgmd.core.archive import archive_path
 from gfgmd.core.command import Auth, RunPaths
@@ -43,7 +44,8 @@ from gfgmd.core.search import FIRST_RESULTS, MORE_RESULTS, SearchResult, clean_q
 from gfgmd.core.search import search as run_search
 from gfgmd.core.spotify import SpotifyExecutor
 from gfgmd.core.sources import Source, as_link, canonical_url, single_video, source_from_url, video_link
-from gfgmd.core.tools import ToolSet, ToolsMissing, resolve_tools
+from gfgmd.core.tools import (EXTRA_TOOLS, TOOL_NAMES, ToolSet, ToolsMissing, find_tools, managed_tools, read_manifest,
+                              resolve_tools, tool_version)
 from gfgmd.utils import agent_skills
 from gfgmd.utils.format import (format_bytes, format_duration, format_received, format_time_left, format_views, format_wait,
                                 media_noun)
@@ -51,6 +53,7 @@ from gfgmd.utils.paths import cache_dir, default_audio_root, default_download_ro
 
 EXIT_OK, EXIT_FAILED, EXIT_INVALID, EXIT_STOPPED = 0, 1, 2, 130
 _RATE = re.compile(r"^(\d+(?:\.\d+)?)([KMG]?)(?:i?B)?(?:/s)?$", re.IGNORECASE)
+_TOOL_START_S = 60  # a program unpacked by its first start can take this long on a slow PC
 _PROGRESS_EVERY = 2.0
 _EXAMPLES = r"""examples:
   gfgmd "https://youtu.be/VIDEO_ID"
@@ -63,13 +66,18 @@ _EXAMPLES = r"""examples:
 search (YouTube, or YouTube Music's songs with --music):
   gfgmd search "lofi beats" --limit 5
 
+download tools (yt-dlp, FFmpeg, Deno, gallery-dl, spotDL):
+  gfgmd tools                   list them with their versions
+  gfgmd tools install           get the missing ones, 250 to 350 MB in all
+  gfgmd tools update            get newer versions
+
 agent skill (teaches AI coding agents to use gfgmd):
   gfgmd skill install           into ~/.agents/skills and ~/.claude/skills
   gfgmd skill install --agent cursor
   gfgmd skill show              print it, for agents that can't load skills
 """
-_TOOLS_MISSING = "The download tools aren't installed. Open the app once to install them."
-_TOOLS_BROKEN = "The download tools are missing or didn't start. Open the app once to install them again."
+_TOOLS_MISSING = "The download tools aren't installed. Run gfgmd tools install, or open the app once, to get them."
+_TOOLS_BROKEN = "The download tools are missing or didn't start. Run gfgmd tools install, or open the app once."
 _SIGN_IN = "Use --cookies or --cookies-from-browser to sign in."
 _ELSEWHERE = "Use --output-dir to save somewhere else."
 # The command line's way out where the app's message points at a control of its window (Sign in,
@@ -78,8 +86,8 @@ _CLI_HINTS = {
     "auth_required": _SIGN_IN, "cookies_stale": _SIGN_IN, "private_signin": _SIGN_IN,
     "disk_full": _ELSEWHERE, "access_denied": _ELSEWHERE, "folder_missing": _ELSEWHERE,
     "upcoming": "Add --wait-for-video to wait for it.",
-    "extractor_broken": "Open the app to update the download tools.",
-    "gallery_missing": "Open the app and update the download tools to get it.",
+    "extractor_broken": "Run gfgmd tools update to get the newest download tools.",
+    "gallery_missing": "Run gfgmd tools install to get it.",
 }
 
 
@@ -716,6 +724,117 @@ def search_command(argv: Sequence[str]) -> int:
     return console.done(EXIT_OK, message, found=len(found))
 
 
+def tools_parser() -> argparse.ArgumentParser:
+    """The `gfgmd tools` command's options."""
+    parser = argparse.ArgumentParser(prog=f"{AppInfo.CLI_NAME} tools",
+                                     description="The programs that download and convert: yt-dlp, FFmpeg, Deno, "
+                                                 "gallery-dl, and spotDL. They come from their projects' own releases, are "
+                                                 "checked against the published checksums, and are shared with the app.")
+    parser.add_argument("action", nargs="?", choices=("list", "install", "update"), default="list",
+                        help="list the tools (default), install the missing ones, or update those installed here")
+    parser.add_argument("--proxy", type=proxy_url, metavar="URL", help="download them through a proxy")
+    parser.add_argument("-v", "--verbose", action="store_true", help="also show the details of a problem")
+    parser.add_argument("--json", action="store_true", help="one JSON object per line, for scripts and AI agents")
+    return parser
+
+
+def _list_tools(console: _Console) -> int:
+    """Each tool with its version and whose copy it is; status 2 when one that every download needs is missing."""
+    root = tools_dir()
+    managed, chosen, manifest = managed_tools(root), find_tools("managed", root), read_manifest(root)
+    for name in (name for name in TOOL_NAMES if tool_install.runs_here(name)):
+        path = chosen.get(name, "")
+        origin = "" if not path else "app" if path == managed.get(name) else "path"
+        version = str(manifest[name].get("version") or "") if origin == "app" else tool_version(name, path) if path else ""
+        if console.json:
+            console.emit("tool", name=name, version=version, path=path, origin=origin or "missing")
+        else:
+            print(f"{name:<11} {f'{version}  {path}' if path else 'not installed'}", flush=True)
+    try:
+        find_dependencies()
+    except ToolsMissing:
+        return _invalid(_TOOLS_MISSING, console=console)
+    return console.done(EXIT_OK, "The download tools are ready.")
+
+
+def _missing_tools(every: list[tool_install.Package], root: Path) -> list[tool_install.Package]:
+    """The tools that aren't here, or whose copy here doesn't start."""
+    here, found = managed_tools(root), find_tools("managed", root)
+    return [package for package in every
+            if any(name not in found or (name in here and not tool_version(name, here[name], _TOOL_START_S))
+                   for name in package.programs)]
+
+
+def _outdated_tools(every: list[tool_install.Package], root: Path, console: _Console,
+                    verbose: bool) -> list[tool_install.Package]:
+    """The tools installed here that have a newer version; an extra whose site doesn't answer is passed over."""
+    here = managed_tools(root)
+    outdated = []
+    for package in every:
+        if next(iter(package.programs)) not in here:
+            continue
+        try:
+            if tool_install.update_available(package, root):
+                outdated.append(package)
+        except tool_install.ToolInstallError as error:
+            if package.tool not in EXTRA_TOOLS:
+                raise
+            console.notice(f"Couldn't look for a newer {package.label}. The one installed stays.",
+                           str(error) if verbose else "")
+    return outdated
+
+
+def tools_command(argv: Sequence[str]) -> int:
+    """`gfgmd tools`: list, install, or update the download tools."""
+    args = tools_parser().parse_args(argv)
+    console = _Console(args.json)
+    if args.action == "list":
+        return _list_tools(console)
+    web.use_proxy(args.proxy or "")
+    root = tools_dir()
+    ytdlp = read_manifest(root).get("yt-dlp")
+    channel = str(ytdlp.get("channel") or "stable") if isinstance(ytdlp, dict) else "stable"  # as chosen in the app
+    told = [0.0, ""]
+
+    def show(stage: str, done: int, total: int) -> None:
+        now = time.monotonic()
+        if stage == told[1] and now - float(told[0]) < _PROGRESS_EVERY:
+            return
+        told[:] = [now, stage]
+        if console.json:
+            console.emit("tool_progress", stage=stage, downloaded=done, total=total)
+        else:
+            print(stage + (f"  {format_received(done, total)}" if done and total > 1 else ""), flush=True)
+
+    try:
+        every = tool_install.packages(channel)
+        if args.action == "install":
+            chosen = _missing_tools(every, root)
+        elif managed_tools(root):
+            chosen = _outdated_tools(every, root, console, args.verbose)
+        else:
+            return _invalid("No download tools were installed here, so there is nothing to update. "
+                            "Run gfgmd tools install to get them.", console=console)
+        if not chosen:
+            ready = "The download tools are installed." if args.action == "install" else "The download tools are up to date."
+            return console.done(EXIT_OK, ready, installed=[])
+        installed, failed = tool_install.install_all(chosen, root, show, threading.Event(), channel)
+    except (tool_install.ToolInstallError, OSError) as error:
+        return console.done(EXIT_FAILED, _with_detail(tool_install.failure_text(error), error, args.verbose), error=True)
+    for package, error in failed:
+        console.notice(f"{package.label} wasn't installed. Downloads work without it, except for the links that need it.",
+                       str(error) if args.verbose else "")
+    labels = ", ".join(package.label for package in chosen if package.tool in installed)
+    if not installed:
+        return console.done(EXIT_FAILED, "Nothing was installed. Try again later.", error=True, installed=[])
+    return console.done(EXIT_FAILED if failed else EXIT_OK, f"Installed: {labels}.", installed=installed)
+
+
+def _with_detail(message: str, error: Exception, verbose: bool) -> str:
+    """The message, and with --verbose what went wrong in the tools' own words."""
+    return f"{message}\n  Details: {error}" if verbose else message
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the downloader and turn Ctrl+C into a stop that can be resumed."""
     console_safe()
@@ -725,7 +844,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args[:1] == ["search"]:  # nor the word "search"
         return search_command(args[1:])
     try:
-        return run(args)
+        return tools_command(args[1:]) if args[:1] == ["tools"] else run(args)
     except KeyboardInterrupt:
         console = _Console("--json" in args)
         return console.done(EXIT_STOPPED, "\nStopped. Run the same command to resume later.", error=True,

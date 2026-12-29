@@ -89,7 +89,7 @@ With `--json`, stdout carries one JSON object per line and nothing else. Read th
 - A link to a video watched inside a playlist (`watch?v=...&list=...`) downloads only that video, with a `warning` event saying so. If the user may want the playlist, ask which one they mean; add `--whole-playlist` for every video.
 - Sign-in is only for links that need it (private playlists, members-only or age-restricted videos). Use `--cookies-from-browser firefox` or `--cookies FILE` only with the user's agreement, and never ask for a password.
 - Download only what the user has the right to download.
-- When the tools are missing (exit 2, "The download tools aren't installed"), the user opens the app once to install them.
+- When the tools are missing (exit 2, "The download tools aren't installed"), tell the user that they are a download of 250 to 350 MB, then run `gfgmd tools install --json` and the first command again.
 
 ## The skill itself
 

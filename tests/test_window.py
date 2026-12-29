@@ -46,12 +46,16 @@ def item(renderer: Renderer, kind: str, text: str = "") -> QQuickItem:
 
 
 def test_the_settings_button_opens_preferences(renderer):
-    button = item(renderer, "NavPaneItem", "Preferences")
-    place = button.mapToScene(QPointF(button.width() / 2, button.height() / 2))
     preferences = "mainWin._preferencesShown"
     assert not renderer.run_js(preferences)
+    # Looked up after the window has settled: on a busy PC the sidebar still moves until then.
+    button = item(renderer, "NavPaneItem", "Preferences")
+    place = button.mapToScene(QPointF(button.width() / 2, button.height() / 2))
     QTest.mouseClick(renderer.window, Qt.MouseButton.LeftButton, pos=QPoint(int(place.x()), int(place.y())))
-    assert renderer.run_js(preferences)
+    ends = time.monotonic() + 60
+    while not (shown := renderer.run_js(preferences)) and time.monotonic() < ends:
+        pass  # run_js lets the window work
+    assert shown
     renderer.run_js("mainWin._preferences.close()")
     renderer.run_js('mainWin.openPreferences("Network")')
     assert renderer.run_js(preferences)

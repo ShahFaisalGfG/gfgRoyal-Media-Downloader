@@ -18,11 +18,9 @@ from gfgmd.config.defaults import UpdateDefaults
 from gfgmd.core.tool_install import (
     Package,
     ToolDownloadError,
-    ToolInstallCancelled,
     ToolInstallError,
-    install,
+    install_all,
     packages,
-    remove_unused,
     rollback,
     runs_here,
     update_available,
@@ -130,30 +128,17 @@ class ToolManager:
         """Install the packages for these programs; returns the tools installed.
 
         An extra program (gallery-dl, spotDL) that fails is logged and left out of the result, so the
-        programs every download needs still install; `unreached` names those whose site didn't answer. Raises ToolInstallError for a required program,
-        or OSError when the drive refuses one of its files.
+        programs every download needs still install; `unreached` names those whose site didn't answer. Raises
+        ToolInstallError for a required program, or OSError when the drive refuses one of its files.
         """
-        installed: list[str] = []
         with self._lock:
             self.unreached = []
-            chosen = self.packages_for(names)
-            for index, package in enumerate(chosen, start=1):
-                prefix = f"{package.label} ({index} of {len(chosen)})" if len(chosen) > 1 else package.label
-                try:
-                    install(package, self._context.tools_root,
-                            lambda stage, done, total, p=prefix: progress(f"{p}: {stage}", done, total),
-                            cancel, channel=str(self._prefs().get("channel", "stable")))
-                except ToolInstallCancelled:
-                    raise
-                except (ToolInstallError, OSError) as error:
-                    if package.tool not in EXTRA_TOOLS:
-                        raise
-                    write_log(f"Installing {package.label} failed: {error}", "critical")
-                    if isinstance(error, ToolDownloadError):
-                        self.unreached.append(package.tool)
-                    continue
-                installed.append(package.tool)
-            remove_unused(self._context.tools_root)
+            installed, failed = install_all(self.packages_for(names), self._context.tools_root, progress, cancel,
+                                            str(self._prefs().get("channel", "stable")))
+        for package, error in failed:
+            write_log(f"Installing {package.label} failed: {error}", "critical")
+            if isinstance(error, ToolDownloadError):
+                self.unreached.append(package.tool)
         return installed
 
     def check_updates(self) -> list[str]:

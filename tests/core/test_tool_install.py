@@ -4,6 +4,7 @@ An in-memory stand-in for GitHub serves the files, so nothing is downloaded.
 """
 
 import errno
+import functools
 import hashlib
 import io
 import json
@@ -13,10 +14,12 @@ import threading
 import urllib.error
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from gfgmd.core import tool_install
+from gfgmd.core.locks import FileLock
 from gfgmd.core.tool_install import (
     Package,
     ToolDownloadError,
@@ -352,6 +355,21 @@ def test_gallery_dl_and_spotdl_are_extras_downloads_run_without(tmp_path: Path, 
     with pytest.raises(ToolsMissing) as missing:
         resolve_tools("managed", root)
     assert missing.value.missing == ["deno"]
+
+
+def test_two_processes_take_turns_and_a_stop_ends_the_wait(tmp_path: Path) -> None:
+    """The app and `gfgmd tools` never install at once; Stop works while waiting for the other."""
+    stop = threading.Event()
+    said: list[str] = []
+    bundle = make_zip({"deno.exe": b"deno"})
+    with FileLock(tmp_path / "install"):
+        stop.set()
+        with pytest.raises(ToolInstallCancelled):
+            tool_install.install_all([package()], tmp_path, lambda stage, *_: said.append(stage), stop)
+    assert said == ["Waiting for another install to finish"]
+    server = Server({"SUMS": f"{sha(bundle)}  deno-win.zip\n".encode(), "deno-win.zip": bundle})
+    with patch.object(tool_install, "install", functools.partial(install, opener=server)):
+        assert tool_install.install_all([package()], tmp_path, lambda *_: None, threading.Event()) == (["deno"], [])
 
 
 def test_install_refuses_a_package_without_the_program(tmp_path: Path) -> None:

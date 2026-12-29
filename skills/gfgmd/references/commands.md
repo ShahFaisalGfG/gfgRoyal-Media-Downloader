@@ -73,7 +73,7 @@ gfgmd skill {install,uninstall,path,show} [options]
 - A post on Instagram, X, Reddit, Pinterest, TikTok, Facebook, Tumblr, or Bluesky saves its videos, then its pictures (with gallery-dl). A post with pictures only saves them. `--no-photos` keeps to the videos; `--audio` saves no pictures.
 - A link to a picture site (pixiv, DeviantArt, Imgur, ArtStation, Flickr) or straight to a picture file saves pictures, whatever `--audio` asks.
 - Pictures go to `Pictures\gfgRoyal Media Downloader` (or `--output-dir`). A post with one picture puts it straight in; several get a folder named after the site and the post ("Instagram DLtSAJ3t3Ia"). Pictures saved before are skipped.
-- gallery-dl is one of the download tools the app installs. Without it, a post's videos still save and the command says the pictures need it.
+- gallery-dl is one of the download tools (`gfgmd tools install`). Without it, a post's videos still save and the command says the pictures need it.
 
 ## Spotify
 
@@ -90,6 +90,18 @@ gfgmd skill {install,uninstall,path,show} [options]
 | `gfgmd search WORDS --limit N` | How many results, up to 50 (default 20) |
 
 With `--json`, each result is a `result` event (`position`, `id`, `title`, `url`, `channel`, `duration`, `views`, `thumbnail`), then `done` with `found`.
+
+## The tools command
+
+yt-dlp, FFmpeg, Deno, gallery-dl, and spotDL do the downloading and converting. The app and `gfgmd` share them.
+
+| Command | What it does |
+|---|---|
+| `gfgmd tools` | List the tools with their versions; exit status 2 when one that every download needs is missing |
+| `gfgmd tools install` | Get the missing ones and any that no longer start (250 to 350 MB in all), each checked against its project's published checksum |
+| `gfgmd tools update` | Get newer versions of those installed this way or by the app |
+
+`--proxy URL` downloads them through a proxy, `-v` or `--verbose` adds the details of a problem, and `--json` prints `tool`, `tool_progress`, and `done` events.
 
 ## The skill command
 
@@ -124,5 +136,8 @@ gfgmd "https://open.spotify.com/album/ALBUM_ID" --audio flac --json
 gfgmd "https://open.spotify.com/playlist/PLAYLIST_ID" --items 1:10 --json
 gfgmd search "lofi hip hop" --json
 gfgmd search "pasoori ali sethi" --music --limit 5 --json
+gfgmd tools --json
+gfgmd tools install --json
+gfgmd tools update --json
 gfgmd skill install --dir "C:\Users\me\my-skills" --json
 ```

@@ -13,9 +13,11 @@ With `--json`, stdout carries only JSON: one object per line, each with an `even
 | `warning` | Something to know that didn't stop the download | `message`, `detail` (with `--verbose`) |
 | `skipped` | A video that can never download (private, removed, region-locked) | `id`, `title`, `reason` |
 | `result` | `gfgmd search` found a video or song | `position`, `id`, `title`, `url`, `channel`, `duration` (seconds; 0 when unknown), `views`, `thumbnail` |
-| `done` | Always last | `ok`, `exit_code`, `message`, and when a download ran: `state` (`done`, `failed`, `stopped`, `needs_auth`, `disk_full`), `saved`, `skipped`, `attempts`, `output_dir`, and `category` for a failure |
+| `tool` | `gfgmd tools` lists a download tool | `name`, `version`, `path`, `origin` (`app` for the shared copy, `path` for one on PATH, `missing`) |
+| `tool_progress` | `gfgmd tools install` or `update` is at work | `stage` (with the tool's name and place), `downloaded` and `total` in bytes (0 outside a download) |
+| `done` | Always last | `ok`, `exit_code`, `message`, and when a download ran: `state` (`done`, `failed`, `stopped`, `needs_auth`, `disk_full`), `saved`, `skipped`, `attempts`, `output_dir`, and `category` for a failure; after `gfgmd tools install` or `update`, `installed` (the tools it installed) |
 
-`category` is one of the app's failure kinds, such as `private`, `removed`, `geo`, `auth_required`, `bot_check`, `refused` (the site answered 403), `limited_or_private`, `reload`, `network`, `rate_limited`, `stalled`, `disk_full`, `access_denied`, `folder_missing`, `upcoming`, `extractor_broken`, `unsupported`, `gallery_missing` (pictures need gallery-dl, which the app installs), or `unknown`.
+`category` is one of the app's failure kinds, such as `private`, `removed`, `geo`, `auth_required`, `bot_check`, `refused` (the site answered 403), `limited_or_private`, `reload`, `network`, `rate_limited`, `stalled`, `disk_full`, `access_denied`, `folder_missing`, `upcoming`, `extractor_broken`, `unsupported`, `gallery_missing` (pictures need gallery-dl, which `gfgmd tools install` gets), or `unknown`.
 
 ## Example
 

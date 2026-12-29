@@ -11,11 +11,11 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtNetwork import QNetworkInformation
 
 from gfgmd.core.tool_install import (
+    INSTALL_FAILED,
     ToolDownloadError,
     ToolInstallCancelled,
     ToolInstallError,
-    ToolStartError,
-    ToolVerifyError,
+    failure_text,
     packages,
 )
 from gfgmd.core.tools import EXTRA_TOOLS, REQUIRED_TOOLS, TOOL_NAMES, path_tools
@@ -42,11 +42,7 @@ _LABELS = {"yt-dlp": "yt-dlp", "ffmpeg": "FFmpeg", "ffprobe": "FFmpeg", "deno": 
 # What each extra program adds, for the note when it is missing or failed to install.
 _EXTRA_USES = {"gallery-dl": "saving pictures from posts", "spotdl": "reading long Spotify playlists"}
 
-# What the window says; the details go to the log.
-INSTALL_OFFLINE = "Couldn't download the tools. Check your internet connection and try again."
-INSTALL_UNSAFE = "The tools download didn't pass the safety checks, so nothing was installed. Try again later."
-INSTALL_SAVE = "The tools couldn't be saved on this PC. Check that the drive has free space, then try again."
-INSTALL_FAILED = "The download tools couldn't be installed. Try again."
+# What the window says beside a failed install's own text (core/tool_install.py); the details go to the log.
 INSTALL_STOPPED = "Stopped. Nothing was changed."
 _PREPARING = "Getting ready..."
 CHECK_OFFLINE = "Couldn't check for tool updates. Check your internet connection and try again."
@@ -298,10 +294,10 @@ class ToolsController(QObject):
             return _InstallResult(failure=INSTALL_STOPPED, stopped=True)
         except ToolInstallError as error:
             write_log(f"Installing the download tools failed: {error}", "critical")
-            return _InstallResult(failure=_install_text(error), offline=isinstance(error, ToolDownloadError))
+            return _InstallResult(failure=failure_text(error), offline=isinstance(error, ToolDownloadError))
         except OSError as error:
             write_log(f"Saving the download tools failed: {error}", "critical")
-            return _InstallResult(failure=INSTALL_SAVE)
+            return _InstallResult(failure=failure_text(error))
 
     def _report(self, stage: str, done: int, total: int) -> None:
         # Called on the pool thread; the timer publishes these on the GUI thread.
@@ -451,17 +447,6 @@ def extras_text(names: list[str], failed: bool = False) -> str:
         return f"{listed} couldn't be installed. Click Download tools to try again."
     one = len(parts) == 1
     return f"{listed} {'is' if one else 'are'} not installed. Click Download tools to get {'it' if one else 'them'}."
-
-
-def _install_text(error: ToolInstallError) -> str:
-    """What the window says about a failed install."""
-    if isinstance(error, ToolDownloadError):
-        return INSTALL_OFFLINE
-    if isinstance(error, ToolVerifyError):
-        return INSTALL_UNSAFE
-    if isinstance(error, ToolStartError):
-        return f"{error.label} didn't start on this PC. Your antivirus may have blocked it."
-    return INSTALL_FAILED
 
 
 def plain_version(version: str) -> str:

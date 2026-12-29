@@ -7,19 +7,20 @@ import re
 import shlex
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
 from gfgmd import cli
 from gfgmd.config.defaults import AppInfo
-from gfgmd.core import naming
+from gfgmd.core import naming, tool_install
 from gfgmd.core.errors import CATEGORIES
 from gfgmd.core.jobs import JobResult, JobSpec
 from gfgmd.core.progress import Event, Snapshot
 from gfgmd.core.runner import run_to_completion
 from gfgmd.core.sources import source_from_url
-from gfgmd.core.tools import ToolSet
+from gfgmd.core.tools import ToolSet, read_manifest
 
 URL = "https://www.youtube.com/playlist?list=PLtest123"
 TOOLS = ToolSet("FAKE-YT-DLP", "ffmpeg", "ffprobe", "deno")
@@ -114,7 +115,7 @@ def test_missing_tools_exit_2(capsys: pytest.CaptureFixture[str], tmp_path: Path
     with patch.object(cli, "find_dependencies", side_effect=ToolsMissing(["yt-dlp", "deno"])):
         assert cli.run([URL, "--output-dir", str(tmp_path)]) == 2
         err = capsys.readouterr().err
-        assert "Open the app once to install them" in err and "yt-dlp" not in err
+        assert "gfgmd tools install" in err and "yt-dlp" not in err
         assert cli.run([URL, "--output-dir", str(tmp_path), "--verbose"]) == 2
     assert "yt-dlp, deno" in capsys.readouterr().err
 
@@ -187,7 +188,7 @@ def test_broken_tools_report_how_to_reinstall(capsys: pytest.CaptureFixture[str]
     result = JobResult("failed", attempts=1, failure=Failure(CATEGORIES["tools"], "yt-dlp didn't start: [WinError 2]"))
     assert cli._report(result, tmp_path, strict=False) == 2
     err = capsys.readouterr().err
-    assert "Open the app once" in err and "WinError" not in err
+    assert "gfgmd tools install" in err and "WinError" not in err
     assert cli._report(result, tmp_path, strict=False, verbose=True) == 2
     assert "WinError 2" in capsys.readouterr().err
 
@@ -328,6 +329,106 @@ def test_the_skill_command_runs_before_a_link_is_read(tmp_path: Path, capsys: py
     assert "(installed)" in capsys.readouterr().out
 
 
+@pytest.fixture
+def new_pc(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """An empty tools folder on a PC with no tools on PATH, whose installs write a stand-in program; those named in `broken` fail."""
+    def install(package, root, progress, cancel, channel="stable"):
+        if package.tool in broken:
+            raise tool_install.ToolDownloadError(f"{package.label} answered HTTP 503")
+        progress("Downloading", 5_000_000, 10_000_000)
+        entries = {}
+        for name in package.programs:
+            (root / package.tool).mkdir(parents=True, exist_ok=True)
+            (root / package.tool / name).write_bytes(b"")
+            entries[name] = {"path": f"{package.tool}/{name}", "version": "1.2", "channel": channel if name == "yt-dlp" else ""}
+        tool_install.update_manifest(root, entries)
+        return entries
+
+    broken: set[str] = set()
+    monkeypatch.setattr(cli, "tools_dir", lambda: tmp_path)
+    monkeypatch.setattr("gfgmd.core.tools.path_tools", lambda names=(): {})
+    monkeypatch.setattr(tool_install, "install", install)
+    monkeypatch.setattr(tool_install, "remove_unused", lambda root: None)
+    monkeypatch.setattr(tool_install, "runs_here", lambda tool: True)
+    damaged: set[str] = set()
+    monkeypatch.setattr(cli, "tool_version", lambda name, path, timeout=30: "" if name in damaged else "1.2")
+    return SimpleNamespace(root=tmp_path, broken=broken, damaged=damaged)
+
+
+def test_the_tools_command_gets_the_missing_tools_once(new_pc: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
+    """A new PC needs no window: `gfgmd tools install` gets every tool, and a second run has nothing to do."""
+    assert cli.main(["tools"]) == 2
+    said = capsys.readouterr()
+    assert "yt-dlp      not installed" in said.out and "gfgmd tools install" in said.err
+    assert cli.main(["tools", "install"]) == 0
+    assert "Installed: yt-dlp, FFmpeg, Deno, gallery-dl, spotDL." in capsys.readouterr().out
+    assert cli.find_dependencies().ytdlp == str(new_pc.root / "yt-dlp" / "yt-dlp")
+    assert cli.main(["tools", "install", "--json"]) == 0
+    assert json_events(capsys.readouterr().out)[-1]["installed"] == []
+    assert cli.main(["tools", "list", "--json"]) == 0
+    events = json_events(capsys.readouterr().out)
+    assert [(event["name"], event["version"], event["origin"]) for event in events[:2]] == [
+        ("yt-dlp", "1.2", "app"), ("ffmpeg", "1.2", "app")]
+
+
+def test_a_tools_install_says_what_failed(new_pc: SimpleNamespace, capsys: pytest.CaptureFixture[str]) -> None:
+    """An extra that fails leaves the rest installed; one that every download needs ends the run."""
+    new_pc.broken.add("spotdl")
+    assert cli.main(["tools", "install", "--json"]) == 1
+    events = json_events(capsys.readouterr().out)
+    assert events[-1]["installed"] == ["yt-dlp", "ffmpeg", "deno", "gallery-dl"]
+    assert any(event["event"] == "warning" and "spotDL" in event["message"] for event in events)
+    assert cli.main(["tools"]) == 0
+    (new_pc.root / "deno" / "deno").unlink()
+    new_pc.broken.add("deno")
+    capsys.readouterr()
+    assert cli.main(["tools", "install"]) == 1
+    assert "Check your internet connection" in (err := capsys.readouterr().err) and "503" not in err
+    assert cli.main(["tools", "install", "--verbose"]) == 1
+    assert "HTTP 503" in capsys.readouterr().err
+
+
+def test_tools_update_keeps_the_chosen_channel(new_pc: SimpleNamespace, capsys: pytest.CaptureFixture[str],
+                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only what the app installed is updated, and a nightly yt-dlp stays one."""
+    (new_pc.root / "nightly").write_bytes(b"")
+    tool_install.update_manifest(new_pc.root, {"yt-dlp": {"path": "nightly", "version": "1.0", "channel": "nightly"}})
+    asked: list[str] = []
+    monkeypatch.setattr(tool_install, "update_available", lambda package, root: not asked.append(package.base_url))
+    assert cli.main(["tools", "update"]) == 0
+    assert "Installed: yt-dlp." in capsys.readouterr().out
+    assert len(asked) == 1 and "nightly" in asked[0]
+    assert read_manifest(new_pc.root)["yt-dlp"]["channel"] == "nightly"
+
+
+def test_a_tool_that_doesnt_start_is_installed_again(new_pc: SimpleNamespace,
+                                                     capsys: pytest.CaptureFixture[str]) -> None:
+    """The message about broken tools sends people to `gfgmd tools install`, so it replaces a damaged one."""
+    assert cli.main(["tools", "install"]) == 0
+    new_pc.damaged.add("ffprobe")
+    capsys.readouterr()
+    assert cli.main(["tools", "install"]) == 0
+    assert "Installed: FFmpeg." in capsys.readouterr().out
+
+
+def test_tools_update_passes_over_an_extra_that_cant_be_reached(new_pc: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+                                                                capsys: pytest.CaptureFixture[str]) -> None:
+    """One small site being down doesn't keep yt-dlp old; with nothing installed there is nothing to update."""
+    def newer(package, root) -> bool:
+        if package.tool == "gallery-dl":
+            raise tool_install.ToolDownloadError("HTTP 503")
+        return package.tool == "yt-dlp"
+
+    monkeypatch.setattr(tool_install, "update_available", newer)
+    assert cli.main(["tools", "update"]) == 2
+    assert "gfgmd tools install" in capsys.readouterr().err
+    assert cli.main(["tools", "install"]) == 0
+    capsys.readouterr()
+    assert cli.main(["tools", "update"]) == 0
+    said = capsys.readouterr()
+    assert "Installed: yt-dlp." in said.out and "newer gallery-dl" in said.err
+
+
 SKILL_DIR = Path(__file__).resolve().parents[1] / "skills" / "gfgmd"
 
 
@@ -349,6 +450,8 @@ def test_every_command_in_the_skill_parses() -> None:
     for argv in commands:
         if argv[1] == "skill":
             skill_parser.parse_args(argv[2:])
+        elif argv[1] == "tools":
+            cli.tools_parser().parse_args(argv[2:])
         elif argv[1] == "search":
             cli.search_parser().parse_args(argv[2:])
         elif argv[1] not in ("URL",):
@@ -358,7 +461,7 @@ def test_every_command_in_the_skill_parses() -> None:
 def test_the_skill_documents_every_option_and_no_others() -> None:
     """Each option of gfgmd is in the command reference, and every option the skill names exists."""
     reference = (SKILL_DIR / "references" / "commands.md").read_text(encoding="utf-8")
-    options = {flag for parser in (cli.build_parser(), cli.search_parser()) for action in parser._actions
+    options = {flag for parser in (cli.build_parser(), cli.search_parser(), cli.tools_parser()) for action in parser._actions
                for flag in action.option_strings if flag.startswith("--") and flag != "--help"}
     named = set(re.findall(r"(?<![\w-])--[a-z][a-z0-9-]+", "".join(
         doc.read_text(encoding="utf-8") for doc in SKILL_DIR.rglob("*.md"))))
@@ -451,7 +554,7 @@ def test_a_posts_pictures_without_gallery_dl_leave_the_video_saved(
     assert run_fakes(fake_ytdlp, fake_gallerydl, ["https://x.com/mixed/status/1", "--output-dir", str(tmp_path)]) == 0
     captured = capsys.readouterr()
     said = captured.out + captured.err
-    assert "Saving pictures needs gallery-dl" in said and "update the download tools to get it" in said
+    assert "Saving pictures needs gallery-dl" in said and "gfgmd tools install" in said
     assert "Finished: 1 video saved." in captured.out
 
 
