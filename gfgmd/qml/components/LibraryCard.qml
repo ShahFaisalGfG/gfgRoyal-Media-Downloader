@@ -123,6 +123,7 @@ Item {
                 elide: Text.ElideRight
             }
             AppButton {
+                Accessible.description: card.title
                 visible: card.trashed
                 kind: "ghost"
                 compact: true
@@ -131,6 +132,7 @@ Item {
                 onClicked: card.downloadAgainRequested(card.index)
             }
             AppButton {
+                Accessible.description: card.title
                 visible: card._group
                 kind: "ghost"
                 compact: true
@@ -139,6 +141,7 @@ Item {
                 onClicked: card.activated(card.index)
             }
             AppButton {
+                Accessible.description: card.title
                 kind: "ghost"
                 compact: true
                 iconName: "more"

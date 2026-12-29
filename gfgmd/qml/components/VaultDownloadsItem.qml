@@ -132,6 +132,7 @@ Rectangle {
         }
 
         AppButton {
+            Accessible.description: card.title
             visible: card.canPause
             kind: "ghost"
             compact: true
@@ -140,6 +141,7 @@ Rectangle {
             onClicked: queueController.applyToVault("pause", card.vaultId)
         }
         AppButton {
+            Accessible.description: card.title
             visible: card.canResume
             kind: "ghost"
             compact: true
@@ -148,6 +150,7 @@ Rectangle {
             onClicked: queueController.applyToVault("resume", card.vaultId)
         }
         AppButton {
+            Accessible.description: card.title
             visible: card.canRetry
             kind: "ghost"
             compact: true
@@ -164,6 +167,7 @@ Rectangle {
             onClicked: card.isOpen ? vaultController.lock(card.vaultId) : card.activate()
         }
         AppButton {
+            Accessible.description: card.title
             kind: "ghost"
             compact: true
             iconName: "more"

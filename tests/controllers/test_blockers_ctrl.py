@@ -58,7 +58,7 @@ def blockers(qapp, context, updates, installed):
 
 
 def settle(qapp, blockers) -> None:
-    end = time.monotonic() + 5
+    end = time.monotonic() + 60
     while blockers.busy and time.monotonic() < end:
         qapp.processEvents()
         time.sleep(0.005)

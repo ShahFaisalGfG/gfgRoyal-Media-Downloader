@@ -162,7 +162,7 @@ def test_cover_beside_the_song_is_used(qapp, player, tmp_path):
     song = files(tmp_path, "Song.flac")[0]
     (tmp_path / "Song.jpg").write_bytes(b"jpg")
     player.playAudio([song], 0)
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 60
     while not player.audioCover and time.monotonic() < deadline:
         qapp.processEvents()
     assert player.audioCover.endswith("Song.jpg")

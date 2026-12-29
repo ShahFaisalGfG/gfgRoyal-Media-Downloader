@@ -119,6 +119,7 @@ Rectangle {
             onClicked: group.expandToggled(group.groupKey, !group.expanded)
         }
         AppButton {
+            Accessible.description: group.title
             visible: group.trashed
             kind: "ghost"
             compact: true
@@ -127,6 +128,7 @@ Rectangle {
             onClicked: group.downloadAgainRequested(group.groupKey)
         }
         AppButton {
+            Accessible.description: group.title
             visible: !group.trashed
             kind: "ghost"
             compact: true
@@ -135,6 +137,7 @@ Rectangle {
             onClicked: appController.openPath(group.path)
         }
         AppButton {
+            Accessible.description: group.title
             kind: "ghost"
             compact: true
             iconName: "more"

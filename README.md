@@ -242,7 +242,7 @@ Pictures download with gallery-dl, one of the download tools. More in the [user 
 
 Paste a Spotify playlist, album, or song link. Spotify's own audio can't be downloaded, so each song is found on YouTube and downloaded as audio with your Audio defaults, whatever Video or Audio says:
 
-1. Download options list the link's songs with their lengths; tick the ones you want.
+1. Download options list the link's songs with their lengths; select the ones you want.
 2. The songs download into a folder named after the playlist or album, named "Artist - Title", with Spotify's title, artists, album, track number (for an album), and cover, and lyrics as for any song.
 
 A song with no good match is listed as skipped, by name. Artist and podcast links aren't supported, and no Spotify account is needed or used. [How songs are matched](docs/how-it-works.md#spotify).

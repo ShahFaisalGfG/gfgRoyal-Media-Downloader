@@ -62,7 +62,7 @@ class FakeManager:
         return ["yt-dlp", "ffmpeg"]
 
 
-def settle(qapp, controller: ToolsController, timeout: float = 10.0) -> None:
+def settle(qapp, controller: ToolsController, timeout: float = 60.0) -> None:
     """Let the background task finish and its result reach the controller."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:

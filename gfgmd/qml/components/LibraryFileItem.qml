@@ -144,6 +144,7 @@ Rectangle {
             }
         }
         AppButton {
+            Accessible.description: record.title
             visible: record.trashed
             kind: "ghost"
             compact: true
@@ -152,6 +153,7 @@ Rectangle {
             onClicked: record.downloadAgainRequested(record.historyId)
         }
         AppButton {
+            Accessible.description: record.title
             visible: !record.trashed && vaultFiles.canReveal(record.path)
             kind: "ghost"
             compact: true
@@ -160,6 +162,7 @@ Rectangle {
             onClicked: appController.revealFile(record.path)
         }
         AppButton {
+            Accessible.description: record.title
             kind: "ghost"
             compact: true
             iconName: "more"

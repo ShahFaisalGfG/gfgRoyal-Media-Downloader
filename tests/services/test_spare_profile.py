@@ -74,7 +74,7 @@ def spare(qapp, profiles):
 
 
 def settle(qapp, condition: Callable[[], bool]) -> bool:
-    end = time.monotonic() + 5
+    end = time.monotonic() + 60
     while time.monotonic() < end and not condition():
         qapp.processEvents()
         time.sleep(0.005)

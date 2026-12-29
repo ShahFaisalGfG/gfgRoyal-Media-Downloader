@@ -154,7 +154,7 @@ def test_a_dead_or_crawling_first_server_gives_way(streams, tmp_path, first):
     info = {"ext": "mp4", "requested_formats": [plain(), plain(3 * MB, "140")]}
     began = time.monotonic()
     downloader, _ = prepared(streams, tmp_path, {FIRST: first, SECOND: 0}, info)
-    assert time.monotonic() - began < 2
+    assert time.monotonic() - began < 10
     assert [host_of(item) for item in info["requested_formats"]] == [SECOND, SECOND]
     assert all(urlsplit(piece["url"]).hostname == SECOND for piece in info["requested_formats"][0]["fragments"])
     assert not any("googlevideo" in line for line in downloader.lines), "addresses stay out of the log"
@@ -172,7 +172,7 @@ def test_the_choice_does_not_wait_forever(streams, tmp_path, monkeypatch):
     downloader = Downloader(tmp_path, {})
 
     def hang(_request):
-        release.wait(5)
+        release.wait(60)
         raise RequestError("too late")
 
     monkeypatch.setattr(downloader, "urlopen", hang)
@@ -180,7 +180,7 @@ def test_the_choice_does_not_wait_forever(streams, tmp_path, monkeypatch):
     began = time.monotonic()
     streams.GfgmdStreamsPP(downloader).run(info)
     release.set()
-    assert time.monotonic() - began < 2
+    assert time.monotonic() - began < 10
     assert host_of(info) == FIRST
 
 

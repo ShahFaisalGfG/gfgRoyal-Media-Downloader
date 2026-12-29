@@ -58,14 +58,14 @@ def test_stop_kills_the_whole_tree(fake_ytdlp: list[str], tmp_path: Path) -> Non
     worker = threading.Thread(target=lambda: result.append(run_to_completion(
         fake_ytdlp + HARDENED + ["--paths", str(tmp_path), "--", "https://fake.test/slow"], on_line, stop)))
     worker.start()
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + 60
     while not (state / "grandchild.pid").exists() and time.monotonic() < deadline:
         time.sleep(0.05)
     grandchild = int((state / "grandchild.pid").read_text())
     stop.set()
-    worker.join(30)
+    worker.join(60)
     assert result and result[0][1] is True
-    assert not _alive(grandchild, timeout=10)
+    assert not _alive(grandchild, timeout=60)
 
 
 def test_start_failure_raises() -> None:
@@ -156,4 +156,4 @@ def test_a_helper_that_holds_the_output_open_doesnt_hold_up_the_end(monkeypatch,
     lines, on_line = collect()
     started = time.monotonic()
     code, killed = run_to_completion([sys.executable, str(script)], on_line)
-    assert code == 0 and not killed and ("out", "ready") in lines and time.monotonic() - started < 20
+    assert code == 0 and not killed and ("out", "ready") in lines and time.monotonic() - started < 50

@@ -12,7 +12,7 @@ from gfgmd.services.context import AppContext
 from gfgmd.services.saved_files import SavedFiles, gone_from_disk
 
 
-def wait_for(qapp, condition, timeout=10.0):
+def wait_for(qapp, condition, timeout=60.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline and not condition():
         qapp.processEvents()

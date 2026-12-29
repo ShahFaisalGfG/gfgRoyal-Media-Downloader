@@ -186,12 +186,7 @@ class _Startup:
             for source in (queue_ctrl, analyze_ctrl, browser_ctrl, library_ctrl, subs_ctrl, signins_ctrl, tools_ctrl,
                            player_ctrl, vault_ctrl, vault_files_ctrl, speed_dial_ctrl, blockers_ctrl):
                 source.notice.connect(app_ctrl.notice)
-            # The lookups that start programs (yt-dlp, FFmpeg, and Deno for their versions; gfgLock's
-            # command line) start now, off this thread, while the splash still shows, so the window
-            # opens with them under way and the tabs that show them are ready sooner.
-            tools_ctrl.refresh()
             tools_ctrl.start()
-            vault_ctrl.refresh()
 
             # Windows' own frame and Mica for every AppWindow; Mica shows through a window whose
             # surface has an alpha channel, which Qt Quick sets up only when asked before any window.
@@ -241,7 +236,12 @@ class _Startup:
             start_hidden = self._tray is not None and (
                 self._background or bool(settings.get("tray", {}).get("start_minimized")))
             if not start_hidden:
+                # The lookups that start programs (gfgLock's command line, and tools kept outside the app
+                # for their versions) wait for the window: on a slow PC they took half of its start.
+                self._root.buildRestChanged.connect(self._look_up)  # type: ignore[attr-defined]
                 self._show_window()
+            else:
+                self._look_up()
             app_ctrl.show_notices(context.store.repaired)
             if context.store.repaired:
                 write_log(context.store.repaired, "critical")
@@ -256,6 +256,11 @@ class _Startup:
                             str(error) if isinstance(error, LibraryError) else trouble_text(error))
         except Exception:  # the start-up boundary: anything here would leave no window
             self._on_failed(f"The window couldn't be built:\n{traceback.format_exc().rstrip()}")
+
+    def _look_up(self) -> None:
+        """Read the tools' versions and gfgLock's vaults, which start programs, off this thread."""
+        self._controllers["toolsController"].refresh()
+        self._controllers["vaultController"].refresh()
 
     def _window_shown(self, visibility: QWindow.Visibility) -> None:
         """Deleted files are looked for only while there is a window to show them in."""

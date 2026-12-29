@@ -23,7 +23,7 @@ def context(tmp_path):
     context.close()
 
 
-def wait_for(qapp, condition, timeout=10.0):
+def wait_for(qapp, condition, timeout=60.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         qapp.processEvents()

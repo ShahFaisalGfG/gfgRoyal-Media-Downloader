@@ -32,6 +32,7 @@ Icon 1.0 Icon.qml
 IncognitoIcon 1.0 IncognitoIcon.qml
 JobItem 1.0 JobItem.qml
 LanguagePicker 1.0 LanguagePicker.qml
+LaterLoader 1.0 LaterLoader.qml
 LibraryCard 1.0 LibraryCard.qml
 LibraryFileItem 1.0 LibraryFileItem.qml
 LibraryGroupItem 1.0 LibraryGroupItem.qml

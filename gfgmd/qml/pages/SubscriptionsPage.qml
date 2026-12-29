@@ -152,6 +152,7 @@ Item {
                         }
                     }
                     AppButton {
+                        Accessible.description: sub.title
                         visible: sub.newCount > 0 && !sub.autoDownload
                         text: "Download " + sub.newCount + " new"
                         iconName: "download"
@@ -159,6 +160,7 @@ Item {
                     }
                     Spinner { running: sub.checking }
                     AppButton {
+                        Accessible.description: sub.title
                         kind: "ghost"
                         compact: true
                         iconName: "refresh"
@@ -167,6 +169,7 @@ Item {
                         onClicked: subscriptionsController.checkNow(sub.subId)
                     }
                     AppButton {
+                        Accessible.description: sub.title
                         kind: "ghost"
                         compact: true
                         iconName: "more"

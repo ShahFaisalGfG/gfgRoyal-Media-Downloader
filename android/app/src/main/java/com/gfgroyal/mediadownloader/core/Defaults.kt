@@ -39,8 +39,8 @@ object FormatDefaults {
     const val DEFAULT_AUDIO_QUALITY = 320
     val COVER_SHAPES = listOf("square", "original")
     val SUBTITLE_OPTIONS = listOf(
-        "Off" to "none", "Embedded" to "embed", "Separate files" to "sidecar",
-        "Embedded and files" to "both",
+        "Off" to "none", "Inside the video" to "embed", "As separate files" to "sidecar",
+        "Inside the video and as files" to "both",
     )
     val SUBTITLE_MODES = SUBTITLE_OPTIONS.map { it.second }
     val SUBTITLE_FORMATS = listOf("srt", "vtt")

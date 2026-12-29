@@ -110,12 +110,19 @@ AppWindow {
     }
 
     // Open Preferences, at a section when one is named.
+    readonly property var _preferences: preferences.item  // null until it is built
+    readonly property bool _preferencesShown: mainWin._preferences !== null && mainWin._preferences.visible
     function openPreferences(section) {
-        if (section) preferences.showSection(section)
-        preferences.show()
-        preferences.raise()
-        preferences.requestActivate()
+        preferences.needed = true
+        if (section) mainWin._preferences.showSection(section)
+        mainWin._preferences.show()
+        mainWin._preferences.raise()
+        mainWin._preferences.requestActivate()
     }
+
+    // The window opens with the Downloads and Browser pages; the rest is built once it shows.
+    property bool buildRest: false
+    onFrameSwapped: mainWin.buildRest = true
 
     // Quit the app (Ctrl+Q, or closing the window without the tray), asking first while downloading.
     function quitApp() {
@@ -140,12 +147,12 @@ AppWindow {
 
     Connections {
         target: appController
-        function onNotice(message) { if (!preferences.visible) mainWin.tell(message) }
+        function onNotice(message) { if (!mainWin._preferencesShown) mainWin.tell(message) }
         function onClipboardLink(url) { clipboardOffer.offer(url) }
     }
     Connections {
         target: updateController
-        function onNotice(message) { if (!preferences.visible && !aboutDialog.visible) mainWin.tell(message) }
+        function onNotice(message) { if (!mainWin._preferencesShown && !aboutDialog.visible) mainWin.tell(message) }
     }
     // Bring the window up for something that needs an answer, even from the tray.
     function bringUp() {
@@ -254,7 +261,7 @@ AppWindow {
                 NavPaneItem {
                     Layout.fillWidth: true
                     compact: navPane.compact
-                    text: "Settings"
+                    text: "Preferences"
                     iconName: "settings"
                     onClicked: mainWin.openPreferences()
                 }
@@ -319,24 +326,46 @@ AppWindow {
                             onOpenNetworkSettings: mainWin.openPreferences("Network")
                             onOptionsOpenChanged: if (browser.optionsOpen) downloads.optionsOpen = false
                         }
-                        LibraryPage {
-                            onVaultsRequested: mainWin.page = mainWin.vaultsPage
-                            onDownloadAgainRequested: function (url, kind) {
-                                mainWin.page = 0
-                                downloads.downloadAgain(url, kind)
-                            }
-                            onAllDownloadAgainRequested: function (links) {
-                                mainWin.page = 0
-                                // Each link is one file's, so a video opened from a playlist is that video.
-                                for (var kind in links) queueController.addLinks(links[kind].join("\n"), kind, "video")
+                        LaterLoader {
+                            id: library
+                            source: "pages/LibraryPage.qml"
+                            allowed: mainWin.buildRest
+                            needed: StackLayout.isCurrentItem
+                            Connections {
+                                target: library.item
+                                function onVaultsRequested() { mainWin.page = mainWin.vaultsPage }
+                                function onDownloadAgainRequested(url, kind) {
+                                    mainWin.page = 0
+                                    downloads.downloadAgain(url, kind)
+                                }
+                                function onAllDownloadAgainRequested(links) {
+                                    mainWin.page = 0
+                                    // Each link is one file's, so a video opened from a playlist is that video.
+                                    for (var kind in links) queueController.addLinks(links[kind].join("\n"), kind, "video")
+                                }
                             }
                         }
-                        SubscriptionsPage {}
-                        SignInsPage {
-                            onOpenLink: function (url) { mainWin.page = 0; downloads.openLink(url) }
-                            onSignInRequested: function (siteKey) { mainWin.signIn(siteKey) }
+                        LaterLoader {
+                            source: "pages/SubscriptionsPage.qml"
+                            allowed: mainWin.buildRest
+                            needed: StackLayout.isCurrentItem
                         }
-                        VaultsPage {}
+                        LaterLoader {
+                            id: signIns
+                            source: "pages/SignInsPage.qml"
+                            allowed: mainWin.buildRest
+                            needed: StackLayout.isCurrentItem
+                            Connections {
+                                target: signIns.item
+                                function onOpenLink(url) { mainWin.page = 0; downloads.openLink(url) }
+                                function onSignInRequested(siteKey) { mainWin.signIn(siteKey) }
+                            }
+                        }
+                        LaterLoader {
+                            source: "pages/VaultsPage.qml"
+                            allowed: mainWin.buildRest
+                            needed: StackLayout.isCurrentItem
+                        }
                     }
 
                     RunBar {
@@ -771,9 +800,11 @@ AppWindow {
         }
     }
 
-    PreferencesWindow {
+    LaterLoader {
         id: preferences
-        transientParent: mainWin
+        source: "PreferencesWindow.qml"
+        allowed: mainWin.buildRest
+        onLoaded: mainWin._preferences.transientParent = mainWin
     }
 
     PlayerWindow {

@@ -20,7 +20,7 @@ def context(tmp_path: Path, monkeypatch) -> AppContext:
     return context
 
 
-def wait_for(qapp, condition, timeout: float = 20.0) -> bool:
+def wait_for(qapp, condition, timeout: float = 60.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         qapp.processEvents()

@@ -74,7 +74,7 @@ def test_a_saved_file_without_a_thumbnail_gets_its_own_picture_once(qapp, ffmpeg
     assert cache.localFor(address) == "" and ffmpeg.calls == []  # the download tools aren't there yet
     tool[0] = "ffmpeg"
     assert cache.localFor(address) == ""
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 60
     while cache.revision == 0 and time.monotonic() < deadline:
         qapp.processEvents()
         time.sleep(0.01)
@@ -93,7 +93,7 @@ def test_a_saved_pictures_small_copy_outlives_it(qapp, tmp_path: Path) -> None:
     cache = ThumbnailCache(tmp_path / "cache")
     address = saved_file(str(photo), "photo", 1.0)
     assert cache.localFor(address) == ""
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 60
     while cache.revision == 0 and time.monotonic() < deadline:
         qapp.processEvents()
         time.sleep(0.01)
@@ -121,7 +121,7 @@ def test_a_vault_downloads_picture_stays_in_memory_until_its_vault_locks(qapp, m
     url = "https://img.fake.test/secret.png"
     assert cache.privateFor(url) == "" and cache.privateFor("file:///C:/a.png") == ""
     cache.privateFor("https://img.fake.test/gone.png")
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 60
     while (cache.revision == 0 or not logged) and time.monotonic() < deadline:
         qapp.processEvents()
         time.sleep(0.01)

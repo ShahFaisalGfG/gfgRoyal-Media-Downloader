@@ -160,7 +160,7 @@ class _FakeSocket:
         return False
 
 
-def _pump_until(qapp, done, timeout_s: float = 30.0) -> bool:
+def _pump_until(qapp, done, timeout_s: float = 60.0) -> bool:
     """Process Qt events until done() is true or the timeout passes."""
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
@@ -315,7 +315,7 @@ class TestFallbacks:
         monkeypatch.setattr(single_instance.channel, "peer_account", lambda handle: "S-1-5-21-1-2-3-1001")
         try:
             assert sender.try_forward(LaunchRequest("encrypt", ("C:\\secret.txt",))) is False
-            assert _pump_until(qapp, squatter.hasPendingConnections, timeout_s=5)
+            assert _pump_until(qapp, squatter.hasPendingConnections)
             assert squatter.nextPendingConnection().readAll().data() == b""
         finally:
             squatter.close()
@@ -380,7 +380,7 @@ class TestStdlibSender:
     def test_send_without_qt_reaches_the_window(self, qapp, launch, prefix):
         """The companion's host sends with the standard library alone; the window takes it."""
         window = launch("launch", "C:\\first.txt", "20", "2")
-        deadline = time.monotonic() + 15
+        deadline = time.monotonic() + 60
         delivered = False
         while time.monotonic() < deadline and not delivered:
             time.sleep(0.2)

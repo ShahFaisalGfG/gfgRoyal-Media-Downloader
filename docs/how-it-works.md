@@ -53,7 +53,7 @@ Audio downloads save the song's lyrics as `<song>.lrc` beside the file, timed li
 
 Spotify's own audio can't be downloaded, so a Spotify playlist, album, or song link downloads each song from YouTube, as audio with your Audio defaults whatever Video or Audio says:
 
-1. The app reads the link's songs from Spotify's public page in about a second. Download options list them with their lengths, to tick the ones you want.
+1. The app reads the link's songs from Spotify's public page in about a second. Download options list them with their lengths, to select the ones you want.
 2. Each song is searched on YouTube by its artist and title, and the result that fits best is taken: the title's words, the artists, and the length must match (a result more than 15 seconds off is never taken), and remixes, live versions, covers, karaoke, and sped-up copies lose out unless Spotify's title names them. YouTube's own copy of the released recording is preferred.
 3. The songs download into a folder named after the playlist or album, named "Artist - Title", and get Spotify's title, artists, album, track number (for an album), and cover, with lyrics as for any song.
 

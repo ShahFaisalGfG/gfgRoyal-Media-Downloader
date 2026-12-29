@@ -2,15 +2,18 @@
 
 import re
 import sys
+import time
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtCore import QPoint, QPointF, Qt, QUrl
+from PySide6.QtQml import QQmlComponent
 from PySide6.QtQuick import QQuickItem
 from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtTest import QTest
 
 ROOT = Path(__file__).resolve().parents[1]
+QML = ROOT / "gfgmd" / "qml"
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from render_screenshots import Renderer  # noqa: E402
@@ -43,16 +46,36 @@ def item(renderer: Renderer, kind: str, text: str = "") -> QQuickItem:
 
 
 def test_the_settings_button_opens_preferences(renderer):
-    button = item(renderer, "NavPaneItem", "Settings")
+    button = item(renderer, "NavPaneItem", "Preferences")
     place = button.mapToScene(QPointF(button.width() / 2, button.height() / 2))
-    preferences = "preferences.visible"
+    preferences = "mainWin._preferencesShown"
     assert not renderer.run_js(preferences)
     QTest.mouseClick(renderer.window, Qt.MouseButton.LeftButton, pos=QPoint(int(place.x()), int(place.y())))
     assert renderer.run_js(preferences)
-    renderer.run_js("preferences.close()")
+    renderer.run_js("mainWin._preferences.close()")
     renderer.run_js('mainWin.openPreferences("Network")')
     assert renderer.run_js(preferences)
-    renderer.run_js("preferences.close()")
+    renderer.run_js("mainWin._preferences.close()")
+
+
+def test_the_window_builds_every_page_and_preferences_by_itself(renderer):
+    """What isn't on screen at the start is built after the window's first picture."""
+    main = (QML / "main.qml").read_text(encoding="utf-8")
+    later = re.findall(r"LaterLoader \{.*?source: \"([^\"]+)\"\s*allowed: mainWin\.buildRest", main, re.DOTALL)
+    assert later == ["pages/LibraryPage.qml", "pages/SubscriptionsPage.qml", "pages/SignInsPage.qml",
+                     "pages/VaultsPage.qml", "PreferencesWindow.qml"]
+    component = QQmlComponent(renderer.engine)
+    component.setData(b'import QtQuick\nimport "components"\nLaterLoader { source: "components/Icon.qml" }',
+                      QUrl.fromLocalFile(str(QML / "Later.qml")))
+    loader = component.create()
+    assert loader is not None, component.errorString()
+    assert loader.property("item") is None
+    loader.setProperty("allowed", True)
+    ends = time.monotonic() + 60
+    while loader.property("item") is None and time.monotonic() < ends:
+        QTest.qWait(10)
+    assert loader.property("item") is not None
+    loader.deleteLater()
 
 
 def test_the_tabs_are_in_the_title_bar_and_the_footer_only_with_downloads(renderer):

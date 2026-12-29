@@ -320,7 +320,7 @@ class AnalyzeController(QObject):
         """A word on what the list shows: a Spotify playlist past the 100 songs its page lists."""
         result = self._result
         if self.songsOnly and result is not None and result.kind == "playlist" and len(result.entries) >= EMBED_LIMIT:
-            return (f"Spotify's page lists the first {EMBED_LIMIT} songs. With all of them ticked, the download "
+            return (f"Spotify's page lists the first {EMBED_LIMIT} songs. With all of them selected, the download "
                     "reads the whole playlist with spotDL first, which can take a few minutes.")
         return ""
 

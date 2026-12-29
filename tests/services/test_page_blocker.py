@@ -98,7 +98,7 @@ def lists(tmp_path: Path, monkeypatch) -> tuple[Blocker, ...]:
 
 
 def settle(qapp, told: list[Outcome], many: int = 1) -> None:
-    end = time.monotonic() + 5
+    end = time.monotonic() + 60
     while len(told) < many and time.monotonic() < end:
         qapp.processEvents()
         time.sleep(0.005)

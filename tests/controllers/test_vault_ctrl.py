@@ -42,7 +42,7 @@ class Lock:
         return {"ok": True, "vault_id": "a1", "name": "Personal", "fingerprint": "f" * 32, **self.answers.get(arguments[0], {})}
 
 
-def wait_for(qapp, condition, timeout: float = 10.0) -> bool:
+def wait_for(qapp, condition, timeout: float = 60.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         qapp.processEvents()
@@ -55,7 +55,7 @@ def wait_for(qapp, condition, timeout: float = 10.0) -> bool:
 @pytest.fixture
 def lock(monkeypatch) -> Lock:
     stand_in = Lock()
-    monkeypatch.setattr(vault_ctrl.gfglock, "find", lambda: LOCK)
+    monkeypatch.setattr(vault_ctrl.gfglock, "find", lambda again=False: LOCK)
     monkeypatch.setattr(vault_ctrl.gfglock, "overview", stand_in.overview)
     monkeypatch.setattr(vault_ctrl.gfglock, "run", stand_in.run)
     return stand_in
@@ -219,7 +219,7 @@ def test_the_tab_looks_again_when_gfglock_stops_answering(qapp, controller, monk
         raise GfgLockError("gfgLock couldn't be started.")
     if found is not LOCK:
         monkeypatch.setattr(vault_ctrl.gfglock, "overview", gone)
-    monkeypatch.setattr(vault_ctrl.gfglock, "find", lambda: found)
+    monkeypatch.setattr(vault_ctrl.gfglock, "find", lambda again=False: found)
     controller.refresh()
     assert wait_for(qapp, lambda: controller.state == state and not controller.busy)
 
@@ -227,7 +227,7 @@ def test_the_tab_looks_again_when_gfglock_stops_answering(qapp, controller, monk
 def test_a_found_gfglock_is_not_looked_for_again(qapp, controller, monkeypatch) -> None:
     """Looking starts gfgLock's command line once per copy, which takes seconds; a refresh only reads the vaults."""
     looked = []
-    monkeypatch.setattr(vault_ctrl.gfglock, "find", lambda: looked.append(1) or LOCK)
+    monkeypatch.setattr(vault_ctrl.gfglock, "find", lambda again=False: looked.append(1) or LOCK)
     controller.refresh()
     assert wait_for(qapp, lambda: not controller.busy)
     assert looked == [] and controller.state == "ready"

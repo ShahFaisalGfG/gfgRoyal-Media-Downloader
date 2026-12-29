@@ -24,7 +24,6 @@ Item {
     readonly property bool _grid: vaultFiles.vaultsAsGrid
     readonly property real _dialogWidth: page.width - 2 * Theme.spaceXl
 
-    Component.onCompleted: vaultController.refresh()
     onVisibleChanged: if (visible) vaultController.refresh()
 
     function createVault() { createDialog.openFresh() }

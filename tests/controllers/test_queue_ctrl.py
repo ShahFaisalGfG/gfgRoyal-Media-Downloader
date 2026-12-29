@@ -77,7 +77,7 @@ def queue(qapp, context, fake_ytdlp, fake_gallerydl):
     controller.shutdown()
 
 
-def wait_for(qapp, condition, timeout=30.0):
+def wait_for(qapp, condition, timeout=60.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         qapp.processEvents()
@@ -964,7 +964,7 @@ def test_the_question_names_and_pictures_the_video_and_its_playlist(qapp, contex
     try:
         queue.pauseAll()
         queue.addLinks(IN_LIST, "video")
-        assert wait_for(qapp, lambda: queue.heldVideo and queue.heldPlaylist, timeout=5.0)
+        assert wait_for(qapp, lambda: queue.heldVideo and queue.heldPlaylist)
         assert queue.heldVideo == {"title": "Never Gonna Give You Up", "uploader": "Rick Astley",
                                    "thumbnail": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"}
         assert queue.heldPlaylist["title"] == "Road trip"

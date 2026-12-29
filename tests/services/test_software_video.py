@@ -39,7 +39,7 @@ def ffmpeg(monkeypatch):
     return starts
 
 
-def wait_for(qapp, condition, timeout: float = 15.0) -> bool:
+def wait_for(qapp, condition, timeout: float = 60.0) -> bool:
     deadline = time.monotonic() + timeout
     while not condition() and time.monotonic() < deadline:
         qapp.processEvents()

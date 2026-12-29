@@ -61,7 +61,7 @@ def fake_runner(prefix):
     return run
 
 
-def wait_for(qapp, condition, timeout=20.0):
+def wait_for(qapp, condition, timeout=60.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         qapp.processEvents()

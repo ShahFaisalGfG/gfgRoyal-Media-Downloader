@@ -41,6 +41,40 @@ def fake_cli(tmp_path: Path) -> tuple[str, ...]:
     return (sys.executable, str(script))
 
 
+@pytest.fixture(autouse=True)
+def versions(tmp_path: Path, monkeypatch) -> Path:
+    """Where the versions of the gfgLock copies found are remembered."""
+    file = tmp_path / "versions.json"
+    monkeypatch.setattr(gfglock, "_versions_file", lambda: file)
+    return file
+
+
+def test_a_copy_is_asked_for_its_version_only_until_its_file_changes(monkeypatch, tmp_path, versions) -> None:
+    program, asked = tmp_path / "gfglock.exe", []
+    program.write_bytes(b"one")
+    monkeypatch.setattr(gfglock, "_candidates", lambda: [(str(program), "cli")])
+    monkeypatch.setattr(gfglock, "_version", lambda command: asked.append(command) or "3.3.0")
+    for _start in range(3):
+        assert gfglock.find() == GfgLock((str(program), "cli"), "3.3.0")
+    assert len(asked) == 1
+    program.write_bytes(b"updated")
+    gfglock.find()
+    assert len(asked) == 2
+    gfglock.find(again=True)
+    assert len(asked) == 3
+    for damaged in ("{", "[]", '{"a": 1}'):
+        versions.write_text(damaged, encoding="utf-8")
+        assert gfglock.find() is not None
+
+
+def test_a_copy_too_old_for_vaults_is_asked_each_time(monkeypatch, tmp_path) -> None:
+    program, answers = tmp_path / "gfglock.exe", iter(["3.2.1", "3.2.2"])
+    program.write_bytes(b"one")
+    monkeypatch.setattr(gfglock, "_candidates", lambda: [(str(program),)])
+    monkeypatch.setattr(gfglock, "_version", lambda _command: next(answers))
+    assert [lock.version for lock in (gfglock.find(), gfglock.find()) if lock] == ["3.2.1", "3.2.2"]
+
+
 def test_the_newest_working_copy_is_found_and_its_vaults_read(monkeypatch, fake_cli) -> None:
     monkeypatch.setattr(gfglock, "_candidates", lambda: [("missing.exe",), fake_cli])
     lock = gfglock.find()

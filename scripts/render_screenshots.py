@@ -15,6 +15,7 @@ ending in _dark is the dark theme, any other the light one.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import os
 import re
 import shutil
@@ -191,6 +192,12 @@ class Renderer:
         self.window: QQuickWindow = self.engine.rootObjects()[0]  # type: ignore[assignment]
         self.window.show()
         self.app_ctrl.previewTheme(theme)
+        # The pages and Preferences that main.qml builds after the window shows, all at once here.
+        for loader in self.window.findChildren(QObject):
+            if loader.metaObject().className().startswith("LaterLoader"):
+                loader.setProperty("needed", True)
+                if loader.property("item") is None:
+                    raise RuntimeError(f"{loader.property('source').toString()} failed to load")
         _settle()
 
     # ── Made-up contents ──────────────────────────────────────────────────
@@ -529,7 +536,10 @@ def main() -> None:
     else:
         render(args.out, args.size or [README_SIZE], args.theme or ["light"], args.only or [])
     sys.stdout.flush()
-    os._exit(0)  # worker threads of the controllers have nothing left to finish
+    # Worker threads of the controllers have nothing left to finish.
+    if sys.platform == "win32":  # os._exit can hang there while Windows unloads the libraries
+        ctypes.windll.kernel32.TerminateProcess(ctypes.c_void_p(-1), 0)
+    os._exit(0)
 
 
 if __name__ == "__main__":

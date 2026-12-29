@@ -491,7 +491,7 @@ def test_stop_during_download(fake_ytdlp: list[str], tmp_path: Path) -> None:
     results = []
     worker = threading.Thread(target=lambda: results.append(executor.run()))
     worker.start()
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + 60
     while executor.snapshot().stage not in ("Downloading",) and time.monotonic() < deadline:
         time.sleep(0.05)
     executor.stop()

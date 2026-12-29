@@ -262,7 +262,7 @@ class VaultController(QObject):
     @Slot()
     def refresh(self) -> None:
         """Read gfgLock's vaults again. gfgLock is looked for only when none was found yet (the app
-        starts that while its splash shows) or the one found stops answering: starting its command
+        starts that once its window shows) or the one found stops answering: starting its command
         line once per candidate takes seconds."""
         if self._reading:
             self._read_again = True  # something may have changed after this read began
@@ -322,18 +322,21 @@ class VaultController(QObject):
     @staticmethod
     def _find() -> tuple[gfglock.GfgLock | None, gfglock.Overview, str]:
         """Look for gfgLock and read its vaults: (gfgLock or None, its vaults, why they couldn't be read)."""
-        nothing = gfglock.Overview()
-        try:
-            lock = gfglock.find()
-        except (OSError, ValueError) as failure:  # a registry entry or version that can't be read
-            write_log(f"Looking for gfgLock failed: {failure}", "critical")
-            return None, nothing, ""
-        if lock is None or not lock.new_enough:
-            return lock, nothing, ""
-        try:
-            return lock, gfglock.overview(lock), ""
-        except gfglock.GfgLockError as failure:
-            return lock, nothing, str(failure)
+        nothing, error = gfglock.Overview(), ""
+        lock: gfglock.GfgLock | None = None
+        for again in (False, True):  # a second time without the remembered versions
+            try:
+                lock = gfglock.find(again)
+            except (OSError, ValueError) as failure:  # a registry entry or version that can't be read
+                write_log(f"Looking for gfgLock failed: {failure}", "critical")
+                return None, nothing, ""
+            if lock is None or not lock.new_enough:
+                return lock, nothing, ""
+            try:
+                return lock, gfglock.overview(lock), ""
+            except gfglock.GfgLockError as failure:
+                error = str(failure)
+        return lock, nothing, error
 
     def _watch(self) -> None:
         """Count down to the auto-locks, and warn before each unless gfgLock's own window does. Using a

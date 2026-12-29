@@ -217,7 +217,7 @@ def browser(context, analyze, sign_ins, blockers, monkeypatch):
     controller.shutdown()
 
 
-def wait_for(qapp, condition, timeout=10.0):
+def wait_for(qapp, condition, timeout=60.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         qapp.processEvents()

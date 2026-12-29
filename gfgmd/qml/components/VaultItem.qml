@@ -168,6 +168,7 @@ Item {
             Spinner { running: row.isBusy }
 
             AppButton {
+                Accessible.description: row.vault.name
                 visible: !row.isOpen && !row.isBusy && !row.isMissing
                 compact: row.card
                 kind: "primary"
@@ -176,6 +177,7 @@ Item {
                 onClicked: row.unlockRequested()
             }
             AppButton {
+                Accessible.description: row.vault.name
                 visible: row.isOpen && row.vault.letter.length > 0
                 compact: row.card
                 text: "Open " + row.vault.letter + ":"
@@ -183,6 +185,7 @@ Item {
                 onClicked: vaultController.openDrive(row.vault.vaultId)
             }
             AppButton {
+                Accessible.description: row.vault.name
                 id: addButton
                 visible: row.isOpen
                 compact: row.card
@@ -191,6 +194,7 @@ Item {
                 onClicked: addMenu.popup(addButton, 0, addButton.height)
             }
             AppButton {
+                Accessible.description: row.vault.name
                 visible: row.isOpen
                 compact: row.card
                 text: "Lock"
@@ -200,6 +204,7 @@ Item {
         }
 
         AppButton {
+            Accessible.description: row.vault.name
             id: moreButton
             Layout.row: 0
             Layout.column: row.card ? 2 : 3

@@ -29,6 +29,7 @@ from gfgmd.services.update_feed import FeedError, UpdateSource, fetch_release, i
 from gfgmd.services.update_install import DownloadCancel, InstallError, download_package
 from gfgmd.system import ON_WINDOWS, program_environment
 from gfgmd.utils import paths
+from gfgmd.utils.logging import write_log
 
 if sys.platform == "win32":
     from gfgmd.services.gfglock_windows import DRIVER, PORTABLE_NAME, installed, run_installer
@@ -77,14 +78,61 @@ def _candidates() -> list[tuple[str, ...]]:
     return list(unique.values())
 
 
-def find() -> GfgLock | None:
-    """The newest gfgLock on this PC that answers its command line, or None."""
+def find(again: bool = False) -> GfgLock | None:
+    """The newest gfgLock on this PC that answers its command line, or None.
+
+    Starting that command line takes seconds on a slow PC, so a copy's version is remembered until its
+    file changes. `again` asks every copy anew, for when a remembered one doesn't work.
+    """
+    remembered = {} if again else _read_versions()
+    answers: dict[str, list[Any]] = {}
     best: GfgLock | None = None
     for command in _candidates():
-        version = _version(command)
-        if version and (best is None or is_newer(version, best.version)):
-            best = GfgLock(command, version)
+        key, stamp = "\n".join(command), _file_stamp(command[0])
+        known = remembered.get(key)
+        if stamp and isinstance(known, list) and len(known) == 3 and known[:2] == stamp:
+            version = str(known[2])
+        else:
+            version = _version(command)
+        if not version:
+            continue
+        lock = GfgLock(command, version)
+        if stamp and lock.new_enough:  # an old one is asked each time, as an update is due
+            answers[key] = [*stamp, version]
+        if best is None or is_newer(version, best.version):
+            best = lock
+    if answers != remembered:
+        _write_versions(answers)
     return best
+
+
+def _file_stamp(program: str) -> list[int]:
+    """A program's size and time, which change with an update; empty when it can't be read."""
+    try:
+        found = os.stat(program)
+    except OSError:
+        return []
+    return [found.st_size, found.st_mtime_ns]
+
+
+def _versions_file() -> Path:
+    return paths.local_subdir("gfglock") / "versions.json"
+
+
+def _read_versions() -> dict[str, Any]:
+    """The versions remembered by `find`: {command: [size, time, version]}."""
+    try:
+        found = json.loads(_versions_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):  # none yet, or cut short
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def _write_versions(versions: dict[str, list[Any]]) -> None:
+    try:
+        _versions_file().write_text(json.dumps(versions), encoding="utf-8")
+    except OSError as error:
+        write_log(f"gfgLock's version couldn't be remembered: {error}", "general")
 
 
 def _version(command: tuple[str, ...]) -> str:

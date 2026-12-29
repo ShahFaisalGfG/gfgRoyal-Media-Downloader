@@ -205,6 +205,7 @@ Rectangle {
         }
 
         AppButton {
+            Accessible.description: job.title
             visible: job._fixText.length > 0 && (job.jobState === "failed" || job.jobState === "needs_auth" || job.jobState === "paused")
             text: job._fixText
             iconName: job.action === "signin" ? "key" : job.action === "choose_folder" ? "folder"
@@ -212,6 +213,7 @@ Rectangle {
             onClicked: job.fixRequested(job.jobId, job.action)
         }
         AppButton {
+            Accessible.description: job.title
             visible: job.entryCount > 0
             kind: "ghost"
             compact: true
@@ -222,6 +224,7 @@ Rectangle {
         }
         // In the same order as a playlist video's buttons (EntryItem): Download first, then Pause or Resume.
         AppButton {
+            Accessible.description: job.title
             visible: job.canFirst
             kind: "ghost"
             compact: true
@@ -230,6 +233,7 @@ Rectangle {
             onClicked: queueController.downloadFirst(job.jobId)
         }
         AppButton {
+            Accessible.description: job.title
             visible: job.canPause
             kind: "ghost"
             compact: true
@@ -238,6 +242,7 @@ Rectangle {
             onClicked: queueController.pause(job.jobId)
         }
         AppButton {
+            Accessible.description: job.title
             visible: job.canResume
             kind: "ghost"
             compact: true
@@ -246,6 +251,7 @@ Rectangle {
             onClicked: queueController.resume(job.jobId)
         }
         AppButton {
+            Accessible.description: job.title
             visible: job.canRetry && job.jobState !== "done"
             kind: "ghost"
             compact: true
@@ -254,6 +260,7 @@ Rectangle {
             onClicked: queueController.retry(job.jobId)
         }
         AppButton {
+            Accessible.description: job.title
             kind: "ghost"
             compact: true
             iconName: "more"

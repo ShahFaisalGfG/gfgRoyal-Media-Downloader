@@ -185,6 +185,7 @@ Rectangle {
         }
 
         AppButton {
+            Accessible.description: entry.title
             visible: entry.canFirstItem
             kind: "ghost"
             compact: true
@@ -193,6 +194,7 @@ Rectangle {
             onClicked: queueController.firstEntry(entry.jobId, entry.itemId)
         }
         AppButton {
+            Accessible.description: entry.title
             visible: entry.canPauseItem
             kind: "ghost"
             compact: true
@@ -201,6 +203,7 @@ Rectangle {
             onClicked: queueController.pauseEntry(entry.jobId, entry.itemId)
         }
         AppButton {
+            Accessible.description: entry.title
             visible: entry.canResumeItem
             kind: "ghost"
             compact: true
@@ -209,6 +212,7 @@ Rectangle {
             onClicked: queueController.resumeEntry(entry.jobId, entry.itemId)
         }
         AppButton {
+            Accessible.description: entry.title
             visible: entry.canRetryItem
             kind: "ghost"
             compact: true
@@ -217,6 +221,7 @@ Rectangle {
             onClicked: queueController.retryEntry(entry.jobId, entry.itemId)
         }
         AppButton {
+            Accessible.description: entry.title
             visible: entry.canRedownload && entry.deleted
             kind: "ghost"
             compact: true
@@ -225,6 +230,7 @@ Rectangle {
             onClicked: entry.downloadAgainRequested(entry.url, entry.kind)
         }
         AppButton {
+            Accessible.description: entry.title
             kind: "ghost"
             compact: true
             iconName: "more"

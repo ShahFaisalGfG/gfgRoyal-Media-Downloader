@@ -165,12 +165,14 @@ Item {
                         }
                         Spinner { running: site.busy }
                         AppButton {
+                            Accessible.description: site.label
                             visible: site.windowOpen
                             kind: "ghost"
                             text: "Cancel"
                             onClicked: signInsController.cancelBrowserWindow(site.siteKey)
                         }
                         AppButton {
+                            Accessible.description: site.label
                             visible: site.windowOpen
                             kind: "primary"
                             text: "Done"
@@ -187,6 +189,7 @@ Item {
                             color: Theme.textMuted
                         }
                         AppButton {
+                            Accessible.description: site.label
                             visible: !site.busy && !site.windowOpen
                             kind: site.status === "expired" ? "primary" : "secondary"
                             text: site.status === "ok" ? "Sign in again" : "Sign in"
@@ -197,6 +200,7 @@ Item {
                             onClicked: page.signInRequested(site.siteKey)
                         }
                         AppButton {
+                            Accessible.description: site.label
                             visible: !site.busy && !site.windowOpen
                             kind: "ghost"
                             iconName: "more"

@@ -151,7 +151,7 @@ Rectangle {
                 height: 66
                 color: "transparent"
                 Accessible.role: Accessible.ListItem
-                Accessible.name: row.title + (row.detail ? ", " + row.detail : "") + (row.checked ? ", ticked" : "")
+                Accessible.name: row.title + (row.detail ? ", " + row.detail : "") + (row.checked ? ", selected" : "")
                 Accessible.selected: row.checked
 
                 HoverHandler { id: rowHover }
@@ -174,7 +174,7 @@ Rectangle {
 
                     AppCheckBox {
                         checked: row.checked
-                        Accessible.name: "Tick " + row.title
+                        Accessible.name: "Select " + row.title
                         onToggled: searchController.setChecked(row.resultId, checked)
                     }
                     Thumb {

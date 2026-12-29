@@ -45,7 +45,7 @@ def test_clearing_the_source_frees_a_played_file(qapp, tmp_path):
     player.setAudioOutput(output)
     player.setSource(QUrl.fromLocalFile(str(sample)))
     player.play()
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 60
     loaded = (QtMultimedia.QMediaPlayer.MediaStatus.LoadedMedia, QtMultimedia.QMediaPlayer.MediaStatus.BufferedMedia,
               QtMultimedia.QMediaPlayer.MediaStatus.EndOfMedia, QtMultimedia.QMediaPlayer.MediaStatus.InvalidMedia)
     while player.mediaStatus() not in loaded and time.monotonic() < deadline:

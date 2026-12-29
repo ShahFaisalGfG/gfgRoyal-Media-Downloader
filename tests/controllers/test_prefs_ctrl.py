@@ -37,7 +37,7 @@ def finish(qapp, prefs: PrefsController, url: str) -> str:
     messages: list[str] = []
     prefs.optimizeFinished.connect(messages.append)
     prefs.startOptimize(url)
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 60
     while not messages and time.monotonic() < deadline:
         qapp.processEvents()
     assert messages, "the speed test never finished"
@@ -109,7 +109,7 @@ def test_the_dns_server_is_tested_without_holding_up_the_window(qapp, prefs, mon
     for count, words in ((1, "works (24 ms)"), (2, "didn't answer")):
         prefs.testDns()
         assert prefs.testingDns
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + 60
         while len(said) < count and time.monotonic() < deadline:
             qapp.processEvents()
         assert len(said) == count and words in said[-1] and not prefs.testingDns

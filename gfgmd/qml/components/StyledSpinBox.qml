@@ -35,6 +35,8 @@ SpinBox {
         inputMethodHints: Qt.ImhDigitsOnly
         selectByMouse: true
         clip: true
+        // The keyboard is in this box, not in the control around it, so it carries the control's name.
+        Accessible.name: spin.Accessible.name
     }
 
     down.indicator: Rectangle {

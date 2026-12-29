@@ -428,7 +428,7 @@ AppWindow {
                                             prefsWin.save("formats.sponsorblock_categories", list)
                                         } else {
                                             checked = true
-                                            prefsToast.show("Keep at least one ticked.")
+                                            prefsToast.show("Keep at least one selected.")
                                         }
                                     }
                                 }
