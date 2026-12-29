@@ -161,12 +161,21 @@ fun SettingsScreen(
         BrowserSection(model, browser::clearData, onHistory, seekDns, onDnsShown)
         VaultSection(model)
 
+        // F-Droid's build asks before each update until the daily one is allowed: what is asked for, null for nothing.
+        val askFirst = BuildConfig.FDROID && !prefs.toolsAutoUpdate
+        var consent by rememberSaveable { mutableStateOf<Boolean?>(null) }
+        consent?.let { everyDay ->
+            ToolConsentDialog(everyDay) { allowed ->
+                consent = null
+                if (allowed) { if (everyDay) model.answerToolUpdates(true) else model.updateTools() }
+            }
+        }
         SettingsSection("Download tools") {
             SettingsRow("yt-dlp", subtitle = tools.version.ifEmpty { null }, icon = CloudIcon) {
-                PillButton(if (tools.updating) "Updating" else "Update", model::updateTools, kind = PillKind.Tonal, enabled = !tools.updating)
+                PillButton(if (tools.updating) "Updating" else "Update", { if (askFirst) consent = false else model.updateTools() }, kind = PillKind.Tonal, enabled = !tools.updating)
             }
             Toggle(Icons.Rounded.Update, "Update automatically", checked = prefs.toolsAutoUpdate) { on ->
-                model.updatePrefs { it.copy(toolsAutoUpdate = on) }
+                if (on && askFirst) consent = true else model.updatePrefs { it.copy(toolsAutoUpdate = on) }
             }
             Pick(NewIcon, "Release", listOf("stable" to "Stable", "nightly" to "Nightly"),
                 prefs.toolsChannel, divider = true) { value -> model.updatePrefs { it.copy(toolsChannel = value, toolsTag = "") } }
@@ -181,7 +190,10 @@ fun SettingsScreen(
         }
 
         TintedCard(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-            SettingsRow("About", icon = GfgIcons.Info, onClick = { about = true },
+            if (!BuildConfig.FDROID) {
+                Toggle(NewIcon, "Check for app updates", "Once a day", prefs.appAutoCheck, divider = false) { on -> model.updatePrefs { it.copy(appAutoCheck = on) } }
+            }
+            SettingsRow("About", icon = GfgIcons.Info, divider = !BuildConfig.FDROID, onClick = { about = true },
                 subtitle = if (update is AppUpdateState.Available) "Update available" else null)
         }
     }

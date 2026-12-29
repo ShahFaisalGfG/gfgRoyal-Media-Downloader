@@ -836,6 +836,7 @@ Item {
     // Preferences), and the download goes on there.
     FolderDialog {
         id: folderDialog
+        currentFolder: appController.documentsFolder
         property int jobId: -1
         // The download's kind: its folder preference is the video, audio, or pictures folder.
         property string kind: "video"

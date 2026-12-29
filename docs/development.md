@@ -45,6 +45,8 @@ The companion extension is in `companion/` (Node.js 22): `npm install`, `npm run
 
 Versions follow [Semantic Versioning](https://semver.org/); the version lives in `pyproject.toml`, and a `v<version>` tag builds and publishes a release with its notes from `release_notes/`. Every exe the build makes carries the app's name as its product name and the version from `pyproject.toml`.
 
+The installers have a test of their own on GitHub's machines (`installers.yml`, on every push to `dev` that changes them): `scripts/test_installers.ps1` installs the released version, updates it, starts the app, runs the command line, uninstalls, and installs again, for one user and for all users. Raise the released version in the workflow after each release.
+
 ## Signing Releases
 
 The release workflow signs through SignPath when the repository has the variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, and `SIGNPATH_POLICY_SLUG` and the secret `SIGNPATH_API_TOKEN`; without them it publishes unsigned files. Each release makes two signing requests, and each waits up to two hours for approval in SignPath:

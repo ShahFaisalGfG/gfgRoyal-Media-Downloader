@@ -325,22 +325,26 @@ Item {
     // ── Pickers ─────────────────────────────────────────────────────────
     FileDialog {
         id: addFilesPicker
+        currentFolder: appController.documentsFolder
         title: "Add files to " + (page._vault.name || "")
         fileMode: FileDialog.OpenFiles
         onAccepted: vaultFiles.addTo(page._vault.vaultId, selectedFiles)
     }
     FolderDialog {
         id: addFolderPicker
+        currentFolder: appController.documentsFolder
         title: "Add a folder to " + (page._vault.name || "")
         onAccepted: vaultFiles.addTo(page._vault.vaultId, [selectedFolder])
     }
     FolderDialog {
         id: existingPicker
+        currentFolder: appController.documentsFolder
         title: "Choose a vault folder"
         onAccepted: vaultController.addExisting(selectedFolder.toString())
     }
     FolderDialog {
         id: locationPicker
+        currentFolder: appController.documentsFolder
         title: "Choose where to keep the vault's encrypted folder"
         onAccepted: createDialog.folder = vaultController.folderInside(selectedFolder.toString())
     }
@@ -352,8 +356,10 @@ Item {
         property string error: ""
         property bool confirmFinished: false
         readonly property bool busy: vaultController.creating
-        readonly property string blocker: nameField.text.trim().length === 0 ? "Give the vault a name."
-            : vaultController.passwordBlocker(createPassword.text, createConfirm.text, createDialog.confirmFinished)
+        // Without a typed name, the vault takes the one the empty box shows.
+        readonly property string vaultName: nameField.text.trim() || nameField.placeholderText
+        readonly property string blocker:
+            vaultController.passwordBlocker(createPassword.text, createConfirm.text, createDialog.confirmFinished)
 
         function openFresh() {
             createDialog._forget()
@@ -367,7 +373,7 @@ Item {
         function submit() {
             if (createDialog.busy || createDialog.blocker.length > 0) return
             createDialog.error = ""
-            vaultController.createVault(nameField.text.trim(), createDialog.folder, createPassword.text, saveHere.checked)
+            vaultController.createVault(createDialog.vaultName, createDialog.folder, createPassword.text, saveHere.checked)
         }
         function _forget() {
             createPassword.text = ""

@@ -158,7 +158,8 @@ _RULES: tuple[tuple[str, re.Pattern[str]], ...] = tuple((key, re.compile(pattern
               r"no supported javascript runtime|js runtime|challenge solver|n challenge solving failed"),
     # A connection cut or blocked on the way (seen with TikTok, which some networks block): yt-dlp
     # words these like its own bugs ("please report this issue"), but updating it doesn't help.
-    ("network", r"curl: \(\d+\)|ssl_connect|connection closed abruptly|read timed out"),
+    ("network", r"curl: \(\d+\)|ssl_connect|connection closed abruptly|read timed out|"
+                r"bytes read, \d+ more expected"),
     # Without the site's own words for a bot check, a refusal is only that: no sign-in is known to fix it.
     ("refused", r"HTTP Error 403"),
     ("extractor_broken", r"unable to extract|please report this issue|unable to download (?:api )?json|"

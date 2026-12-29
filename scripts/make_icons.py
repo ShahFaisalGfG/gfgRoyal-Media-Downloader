@@ -41,6 +41,8 @@ ICO_NAME = "gfgRoyal-Media-Downloader.ico"
 # The companion browser extension's toolbar and store icons, drawn the same way.
 COMPANION_DIR = os.path.join(_REPO_ROOT, "companion", "public", "icon")
 COMPANION_SIZES = (16, 32, 48, 128)
+# The Android app's listing on F-Droid.
+LISTING_ICON = os.path.join(_REPO_ROOT, "fastlane", "metadata", "android", "en-US", "images", "icon.png")
 ICO_SIZES = (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)
 
 
@@ -163,6 +165,7 @@ def main() -> None:
     os.makedirs(COMPANION_DIR, exist_ok=True)
     for size in COMPANION_SIZES:
         render(size).save(os.path.join(COMPANION_DIR, f"{size}.png"))
+    render(512).save(LISTING_ICON)
     print(f"Wrote {len(PNGS)} PNGs and {ICO_NAME} to {ICON_DIR}, and the companion's icons to {COMPANION_DIR}")
 
 

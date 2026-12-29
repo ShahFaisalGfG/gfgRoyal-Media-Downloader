@@ -8,6 +8,7 @@ import pytest
 from gfgmd.core import analyze as analyze_module
 from gfgmd.core.analyze import AnalyzeError, analyze, analyze_list, audio_tracks, chosen_size, estimate_size, items_spec, parse_info
 from gfgmd.core.options import DownloadOptions
+from gfgmd.core.progress import listed_entries
 from gfgmd.core.runner import run_to_completion
 from gfgmd.core.tools import ToolSet
 
@@ -24,6 +25,20 @@ def test_parse_playlist() -> None:
     assert (result.kind, result.title, result.uploader, result.selectable) == ("playlist", "List", "Me", True)
     assert [(e.id, e.index, e.thumbnail) for e in result.entries] == [("a", 1, "m"), ("b", 5, "")]
     assert result.entries[1].availability == "private"
+
+
+def test_a_podcasts_episodes_are_listed_though_the_feed_names_no_ids() -> None:
+    """yt-dlp leaves out their IDs; the one each file will get is in its link, or the link stands in for it."""
+    first = "https://pod.example/1.mp3#__youtubedl_smuggle=%7B%22force_videoid%22%3A+%22ep-1%22%7D"
+    info = {"_type": "playlist", "title": "A podcast", "extractor_key": "Generic", "entries": [
+        {"_type": "url_transparent", "url": first, "title": "Pilot"},
+        {"_type": "url_transparent", "url": "https://pod.example/2.mp3", "title": "Second"},
+        {"_type": "url_transparent", "url": "https://pod.example/3.mp3#t=5&__youtubedl_smuggle=nonsense", "title": "Third"}]}
+    ids = ["ep-1", "https://pod.example/2.mp3", "https://pod.example/3.mp3#t=5&__youtubedl_smuggle=nonsense"]
+    result = parse_info(info)
+    assert result.selectable and [(e.id, e.index, e.title) for e in result.entries] == [
+        (ids[0], 1, "Pilot"), (ids[1], 2, "Second"), (ids[2], 3, "Third")]
+    assert [(e["id"], e["index"]) for e in listed_entries(info)] == [(ids[0], 1), (ids[1], 2), (ids[2], 3)]
 
 
 def test_channel_tabs_are_not_selectable() -> None:

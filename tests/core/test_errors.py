@@ -88,6 +88,9 @@ def test_cut_connections_are_network_trouble_not_a_broken_yt_dlp() -> None:
                "BoringSSL SSL_connect: Connection closed abruptly; please report this issue on GitHub")
     assert classify(message).category.key == "network"
     assert classify("ERROR: [facebook] 1: Unable to download webpage: Read timed out.").category.key == "network"
+    assert classify("ERROR: [generic] feed: Error reading response: 67584 bytes read, 2 more expected (caused by "
+                    "<IncompleteRead: 67584 bytes read, 2 more expected>); please report this issue on  "
+                    "https://github.com/yt-dlp/yt-dlp/issues").category.key == "network"
 
 
 def test_a_folder_that_cant_be_written_says_why() -> None:

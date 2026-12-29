@@ -1,0 +1,1 @@
+The first version for Android: videos, music, and pictures from YouTube and hundreds of other sites, a Browser with ads and trackers blocked, built-in players, lyrics, and downloads into gfgLock vaults.

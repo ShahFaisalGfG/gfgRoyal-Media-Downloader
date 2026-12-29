@@ -165,7 +165,7 @@ private val RULES: List<Pair<String, Regex>> = listOf(
     "file_locked" to "WinError 32|being used by another process",
     "tools" to "ffmpeg (?:is )?not (?:found|installed)|ffprobe (?:is )?not found|" +
         "no supported javascript runtime|js runtime|challenge solver|n challenge solving failed",
-    "network" to "curl: \\(\\d+\\)|ssl_connect|connection closed abruptly|read timed out",
+    "network" to "curl: \\(\\d+\\)|ssl_connect|connection closed abruptly|read timed out|bytes read, \\d+ more expected",
     // Without the site's own words for a bot check, a refusal is only that: no sign-in is known to fix it.
     "refused" to "HTTP Error 403",
     "extractor_broken" to "unable to extract|please report this issue|unable to download (?:api )?json|" +

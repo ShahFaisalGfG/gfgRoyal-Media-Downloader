@@ -82,6 +82,12 @@ v1.0.1 adds a Windows 11 look, a built-in browser, search, parts of videos and o
 - On some PCs a sign-in made in Microsoft Edge wasn't found after **Done**. **Sign in** now opens Google Chrome whenever it is installed, ahead of your default browser; Edge and the others stay under **Other ways**, and a failed sign-in's message points to Chrome.
 - Videos from some sites, PeerTube's among them, showed a standard list of qualities instead of their own, with no sizes.
 - On some PCs spotDL "couldn't be installed" until tried a few times: the check that it runs gave its first start 30 seconds, while Windows Security scans a new program and spotDL unpacks itself on every start. The first start now gets up to two minutes and three tries, and the log says why a tool didn't run.
+- A link sent to the app on its first start failed because the download tools were still on their way. It now waits for them.
+- A podcast's episodes, and other lists that name no IDs, didn't show in Download options, so they couldn't be picked.
+- A download whose title never arrived kept saying "Reading the link" after it had failed. It is now called by its link.
+- A connection cut off while a link was read was reported as a change of the site, with the advice to update the download tools.
+- Long lists barely moved when the mouse wheel was turned fast.
+- Windows for choosing files and folders opened in the app's own program folder. They now open in Documents.
 
 ## Install
 

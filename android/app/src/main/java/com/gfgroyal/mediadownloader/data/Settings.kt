@@ -2,6 +2,7 @@ package com.gfgroyal.mediadownloader.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.gfgroyal.mediadownloader.BuildConfig
 import com.gfgroyal.mediadownloader.core.DEFAULT_SEARCH
 import com.gfgroyal.mediadownloader.core.DNS_AUTO
 import com.gfgroyal.mediadownloader.core.DownloadOptions
@@ -37,10 +38,14 @@ data class Preferences(
     /** The name of every vault this app was paired with, by its id: its downloads stay in the list after unpairing. */
     val vaultNames: Map<String, String> = emptyMap(),
     val saveToVault: Boolean = false,
-    val toolsAutoUpdate: Boolean = true,
+    /** F-Droid's build updates yt-dlp only after a yes, and asks once by itself ([toolsAsked]). */
+    val toolsAutoUpdate: Boolean = !BuildConfig.FDROID,
+    val toolsAsked: Boolean = !BuildConfig.FDROID,
     val toolsChannel: String = "stable",
     val toolsTag: String = "",
     val toolsCheckedAt: Long = 0,
+    /** Whether the app looks for a new version of itself once a day (F-Droid's build never does). */
+    val appAutoCheck: Boolean = true,
     val appCheckedAt: Long = 0,
     /** "system" (follow the phone's light or dark mode), "light", or "dark". */
     val theme: String = ThemeDefaults.DEFAULT_THEME,
@@ -117,9 +122,11 @@ class Settings(context: Context) {
             vaultNames = readNames(prefs.getString("vault_names", "").orEmpty()) + currentVault(),
             saveToVault = prefs.getBoolean("save_to_vault", false),
             toolsAutoUpdate = prefs.getBoolean("tools_auto_update", defaults.toolsAutoUpdate),
+            toolsAsked = prefs.getBoolean("tools_asked", defaults.toolsAsked),
             toolsChannel = prefs.getString("tools_channel", defaults.toolsChannel) ?: defaults.toolsChannel,
             toolsTag = prefs.getString("tools_tag", defaults.toolsTag) ?: defaults.toolsTag,
             toolsCheckedAt = prefs.getLong("tools_checked_at", 0),
+            appAutoCheck = prefs.getBoolean("app_auto_check", defaults.appAutoCheck),
             appCheckedAt = prefs.getLong("app_checked_at", 0),
             theme = prefs.getString("theme", null)?.takeIf { it in ThemeDefaults.SUPPORTED_THEMES } ?: defaults.theme,
             forceSimpleEffects = prefs.getBoolean("force_simple_effects", false),
@@ -179,6 +186,7 @@ class Settings(context: Context) {
             .putString("vault_names", JSONObject(next.vaultNames).toString())
             .putBoolean("save_to_vault", next.saveToVault && next.vaultId.isNotEmpty())
             .putBoolean("tools_auto_update", next.toolsAutoUpdate)
+            .putBoolean("tools_asked", next.toolsAsked)
             .putString("tools_channel", next.toolsChannel)
             .putString("theme", next.theme.takeIf { it in ThemeDefaults.SUPPORTED_THEMES } ?: ThemeDefaults.DEFAULT_THEME)
             .putBoolean("force_simple_effects", next.forceSimpleEffects)
@@ -200,6 +208,7 @@ class Settings(context: Context) {
             .putBoolean("lock_incognito", next.lockIncognito)
             .putString("tools_tag", next.toolsTag)
             .putLong("tools_checked_at", next.toolsCheckedAt)
+            .putBoolean("app_auto_check", next.appAutoCheck)
             .putLong("app_checked_at", next.appCheckedAt)
             .apply()
         state.value = next

@@ -1078,10 +1078,13 @@ def _harmless(error: str) -> bool:
 
 
 def read_journal(journal: Path) -> list[dict[str, Any]]:
-    """The finished files yt-dlp wrote to its journal, skipping a line cut short by a crash."""
+    """The finished files yt-dlp wrote to its journal, skipping a line cut short by a crash.
+
+    One that can't be read (its drive was pulled out) lists nothing for now; the download's next try reads it.
+    """
     try:
         text = journal.read_text(encoding="utf-8", errors="replace")
-    except FileNotFoundError:
+    except OSError:
         return []
     entries: list[dict[str, Any]] = []
     for line in text.splitlines():

@@ -29,7 +29,7 @@ from gfgmd.config.defaults import DownloadDefaults, FormatDefaults
 from gfgmd.controllers.queue_rows import (FINISHED_ITEMS, PAUSABLE, RESUMABLE, ROLES, TROUBLED, WAITING_GROUP,
                                           collection_values, entries_by_group, entry_key, entry_row, item_controls,
                                           job_group, job_key, job_row, jobs_by_group, kind_of, record_facts,
-                                          running_values, saved_picture, vault_key, vault_row, videos_at_once_values)
+                                          running_values, saved_picture, untitled, vault_key, vault_row, videos_at_once_values)
 from gfgmd.core.archive import archive_path, read_archive_ids
 from gfgmd.core.auth import Checkout
 from gfgmd.core.captions import companion_files, sidecars
@@ -48,7 +48,7 @@ from gfgmd.core.naming import (
     AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, group_of, remove_empty_folders, remove_empty_scratch, remove_partials)
 from gfgmd.core.options import DownloadOptions
 from gfgmd.core.page_media import page_source
-from gfgmd.core.progress import Event, Snapshot
+from gfgmd.core.progress import PHASE_DOWNLOAD, PHASE_POST, Event, Snapshot
 from gfgmd.core.repeats import same_file, saved_as
 from gfgmd.core.runner import Runner, run_to_completion
 from gfgmd.core.schedule import limit_at, next_queue_start, per_job_limit
@@ -317,6 +317,8 @@ class QueueController(QObject):
         self._model = DictListModel(ROLES, "rowKey", self)
         self._runner = TaskRunner(DownloadDefaults.MAX_CONCURRENT + 2, self)
         self._running: dict[int, _Running] = {}
+        # The download tools are on their way (wait_for_tools), so nothing starts yet.
+        self._tools_coming = False
         self._snapshots: dict[int, Snapshot] = {}
         # Each download's newest saved file (for its Play button), read from the library once per job.
         self._last_files: dict[int, str] = {}
@@ -1280,6 +1282,12 @@ class QueueController(QObject):
         self._when_done = "nothing"
         self.changed.emit()
 
+    def wait_for_tools(self, coming: bool) -> None:
+        """Whether the missing download tools are being fetched, as on a first start: downloads wait for them."""
+        if coming != self._tools_coming:
+            self._tools_coming = coming
+            self._after_change()
+
     def retry_after_tools(self) -> None:
         """The download tools were installed or updated: downloads that failed for them try again."""
         waiting = [job for job in self._context.store.jobs(("failed",))
@@ -1334,7 +1342,7 @@ class QueueController(QObject):
 
     def _pump(self) -> None:
         """Start queued jobs while there is room."""
-        if self._paused or self._hold_until > time.time():
+        if self._paused or self._tools_coming or self._hold_until > time.time():
             return
         now = time.time()
         limit = self._concurrency()
@@ -2372,6 +2380,8 @@ class QueueController(QObject):
         self._trashed.discard(job_id)
         row = job_row(job, self._context.site(job["site"]).label, last_file, counts, expanded,
                       options.get("kind", "video"), record if not total else None)
+        if self._tools_coming and job["state"] == "queued":
+            row["statusText"] = "Waiting for the download tools"
         snap = self._snapshots.get(job_id) if job_id in self._running else None
         active = active_items(snap) if snap is not None else {}
         items = store.job_items(job_id) if total and row["expanded"] else []
@@ -2430,6 +2440,8 @@ class QueueController(QObject):
         if total <= 1:
             values = running_values(snap)
             values["itemText"] = ""
+            if not job["title"] and snap.phase in (PHASE_DOWNLOAD, PHASE_POST):
+                values["title"] = untitled(job["url"], reading=False)
             return values
         kind = json.loads(job["options_json"]).get("kind", "video")
         return collection_values(snap, counts, total, kind, numbers)

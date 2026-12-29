@@ -145,11 +145,10 @@ fun chaptersOf(info: JsonObject): List<Chapter> = info["chapters"].array.orEmpty
     if (title.isNotEmpty() && start != null && end != null && end > start) Chapter(title, start, end) else null
 }
 
-/** One listed video as an Entry ([position] is its place when yt-dlp doesn't number it); null without an ID. */
+/** One listed video as an Entry ([position] is its place when yt-dlp doesn't number it); null when nothing tells it from the others. */
 fun entryFrom(entry: JsonObject, position: Int): Entry? {
-    if (!entry["id"].truthy()) return null
+    val id = entryId(entry).ifEmpty { return null }
     val url = entry["url"].text().ifEmpty { entry["webpage_url"].text() }
-    val id = entry["id"].text()
     return Entry(
         id = id,
         title = entry["title"].text().ifEmpty { titleFromUrl(url) }.ifEmpty { id },

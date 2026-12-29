@@ -45,7 +45,7 @@ fun AboutScreen(model: MainViewModel, contentPadding: PaddingValues, onBack: () 
         backLabel = "Back",
         onBack = onBack,
         contentPadding = contentPadding,
-    ) { UpdateControls(model) }
+    ) { if (!BuildConfig.FDROID) UpdateControls(model) }
 }
 
 /** The update check's button, whatever step it is on, and how the last check ended. */

@@ -368,6 +368,7 @@ Item {
 
     FileDialog {
         id: cookiesDialog
+        currentFolder: appController.documentsFolder
         title: "Choose the sign-in file (cookies.txt)"
         nameFilters: ["Sign-in files (*.txt)", "All files (*)"]
         onAccepted: signInsController.importFile(methodDialog.siteKey, appController.localPath(selectedFile.toString()))

@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
 import java.io.RandomAccessFile
+import java.net.URLDecoder
 
 /*
  * Turn yt-dlp's output lines into events, and events into one job's progress snapshot
@@ -156,6 +157,21 @@ fun titleFromUrl(url: String): String {
 /** True for an entry that is itself a list (a channel's Videos or Shorts tab), not one video. */
 fun isContainer(entry: JsonObject): Boolean = entry["_type"].text() == "playlist" || entry["ie_key"].text().endsWith("Tab")
 
+private const val HIDDEN_IN_LINK = "#__youtubedl_smuggle="
+
+/**
+ * A listed video's ID. A podcast's or another feed's list names none: yt-dlp puts the one it will give the file
+ * in the link, and without that the link itself tells the entries apart. "" when there is no link either.
+ */
+fun entryId(entry: JsonObject): String {
+    if (entry["id"].truthy()) return entry["id"].text()
+    val url = entry["url"].text()
+    val hidden = runCatching {
+        STRICT_JSON.parseToJsonElement(URLDecoder.decode(url.substringAfter(HIDDEN_IN_LINK, "").substringBefore('&'), "UTF-8")).obj
+    }.getOrNull()
+    return hidden?.get("force_videoid").text().ifEmpty { url }
+}
+
 /** One video a playlist file lists. */
 data class ListedEntry(val id: String, val title: String, val index: Int, val duration: Double, val url: String, val thumbnail: String)
 
@@ -165,10 +181,10 @@ fun listedEntries(info: JsonObject, offset: Int = 0): List<ListedEntry> {
     val places = (info["requested_entries"] as? JsonArray)?.takeIf { it.size == entries.size }
     return entries.mapIndexedNotNull { position, element ->
         val entry = element.obj ?: return@mapIndexedNotNull null
-        if (isContainer(entry) || !entry["id"].truthy()) return@mapIndexedNotNull null
+        if (isContainer(entry) || entryId(entry).isEmpty()) return@mapIndexedNotNull null
         val place = places?.get(position).integer()?.toInt() ?: (position + 1)
         ListedEntry(
-            id = entry["id"].text(),
+            id = entryId(entry),
             title = entry["title"].text().ifEmpty { titleFromUrl(entry["url"].text()) },
             index = offset + place,
             duration = entry["duration"].number() ?: 0.0,

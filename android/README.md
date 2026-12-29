@@ -78,7 +78,7 @@ yt-dlp supports, straight into your phone's Download folder.
   **Settings > Downloads > Background downloads** keeps Android's battery saving from stopping them.
 - **Light and dark.** The app follows your phone's light or dark mode, or keeps the one you pick in
   Settings.
-- **Updates.** The app checks for a new version once a day (or tap **Check for updates** in
+- **Updates.** The app checks for a new version once a day, unless you turn that off in Settings (or tap **Check for updates** in
   **Settings > About**), downloads it, and installs it after you confirm.
 
 ## Screenshots
@@ -94,7 +94,8 @@ yt-dlp supports, straight into your phone's Download folder.
 
 The app is published as APK files on the project's GitHub releases (tagged `android-vX.Y.Z`): one per
 processor type, and a larger universal one that runs on any phone. Google Play doesn't allow YouTube
-downloaders, so it isn't there.
+downloaders, so it isn't there. [On F-Droid](docs/f-droid.md) describes the build for F-Droid, which asks before
+it downloads a newer yt-dlp.
 
 The Android app is free software under the GNU General Public License version 3 (see [LICENSE](LICENSE)),
 because it includes youtubedl-android, which is GPL-3.0. The desktop app stays under the MIT licence.

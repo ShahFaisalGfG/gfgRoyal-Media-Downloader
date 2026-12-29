@@ -73,6 +73,13 @@ This page lists the changes in each version of gfgRoyal Media Downloader, newest
 - 🛑 A download the site answers with the same error ten times in a row ends instead of trying forever; a lost connection still keeps trying
 - 🔑 A copied vault recovery key stays out of the clipboard history and leaves the clipboard after 2 minutes
 - 🐞 Fixed: an unexpected error while gfgLock was downloading or working on a vault left it busy until the app closed
+- 🐞 Fixed: a link sent to the app on its first start failed for want of the download tools, which were still on their way; it waits for them
+- 🐞 Fixed: `gfgmd` ended with an error of its own when the drive it saved to was pulled out; it says that the folder can't be used
+- 🐞 Fixed: a podcast's episodes, and other lists that name no IDs, didn't show in Download options, so they couldn't be picked
+- 🐞 Fixed: a download whose title never arrived kept saying "Reading the link" after it had failed; it is called by its link
+- 🐞 Fixed: a connection cut off while a link was read was reported as a change of the site
+- 🐞 Fixed: long lists barely moved when the mouse wheel was turned fast
+- 🐞 Fixed: windows for choosing files and folders opened in the app's own program folder; they open in Documents
 - 🔒 A gfgLock vault open in gfgLock asks for its password here too, since its files are now closed to other programs
 
 ## v1.0.0 - November 2026

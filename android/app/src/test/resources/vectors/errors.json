@@ -296,6 +296,14 @@
   "action": ""
  },
  {
+  "text": "ERROR: [generic] feed: Error reading response: 67584 bytes read, 2 more expected; please report this issue",
+  "signed_in": true,
+  "single": false,
+  "key": "network",
+  "policy": "RETRY",
+  "action": ""
+ },
+ {
   "text": "ERROR: [youtube] x: n challenge solving failed",
   "signed_in": true,
   "single": false,

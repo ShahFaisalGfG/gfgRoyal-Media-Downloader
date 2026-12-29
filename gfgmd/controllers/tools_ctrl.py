@@ -150,6 +150,10 @@ class ToolsController(QObject):
     def busy(self) -> bool:
         return self._busy and not self._quiet
 
+    def coming(self) -> bool:
+        """True while programs every download needs are missing and being fetched."""
+        return self._busy and bool(self._missing)
+
     # Preferences > Tools has one button, which takes the next step: Download tools while any program
     # is missing, Update tools once a check found newer versions (only those install), and Check for
     # updates otherwise.

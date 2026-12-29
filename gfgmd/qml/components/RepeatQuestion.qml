@@ -28,8 +28,8 @@ AppDialog {
     onAboutToShow: question._again = false
     onAccepted: playerController.playFrom(question.file.path, [question.file.path])
     onClosed: queueController.answerRepeats(question._again)
-    onOneChanged: question.standardButton(Dialog.Yes).visible = question.one
     Component.onCompleted: {
+        question.standardButton(Dialog.Yes).visible = Qt.binding(() => question.one)
         question.standardButton(Dialog.Yes).text = "Open"
         question.standardButton(Dialog.No).text = "Download again"
         question.standardButton(Dialog.No).clicked.connect(function () { question._again = true })

@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from gfgmd.config.defaults import DownloadDefaults
 from gfgmd.core.runner import TURN_STREAM, TURN_WAIT
@@ -190,6 +190,19 @@ def is_container(entry: dict[str, Any]) -> bool:
     return entry.get("_type") == "playlist" or str(entry.get("ie_key") or "").endswith("Tab")
 
 
+def entry_id(entry: dict[str, Any]) -> str:
+    """A listed video's ID. A podcast's or another feed's list names none: yt-dlp puts the one it will give the
+    file in the link, and without that the link itself tells the entries apart. "" when there is no link either."""
+    if entry.get("id"):
+        return str(entry["id"])
+    url = str(entry.get("url") or "")
+    try:
+        hidden = json.loads(parse_qs(urlsplit(url).fragment)["__youtubedl_smuggle"][0])
+        return str(hidden["force_videoid"])
+    except (KeyError, TypeError, ValueError):
+        return url
+
+
 def listed_entries(info: dict[str, Any], offset: int = 0) -> list[dict[str, Any]]:
     """The videos a playlist file lists, in order: id, title, index, duration, url, and thumbnail.
 
@@ -204,12 +217,12 @@ def listed_entries(info: dict[str, Any], offset: int = 0) -> list[dict[str, Any]
     places = places if isinstance(places, list) and len(places) == len(entries) else None
     listed = []
     for position, entry in enumerate(entries):
-        if not isinstance(entry, dict) or is_container(entry) or not entry.get("id"):
+        if not isinstance(entry, dict) or is_container(entry) or not entry_id(entry):
             continue
         place = places[position] if places is not None else position + 1
         index = offset + (place if isinstance(place, int) else position + 1)
         listed.append({
-            "id": str(entry["id"]),
+            "id": entry_id(entry),
             "title": str(entry.get("title") or title_from_url(str(entry.get("url") or ""))),
             "index": index,
             "duration": _number(entry.get("duration")) or 0.0,

@@ -233,6 +233,8 @@ private fun AppScreen(
     onSignInOpened: () -> Unit,
     onSignedIn: () -> Boolean,
 ) {
+    val prefs by model.prefs.collectAsStateWithLifecycle()
+    if (!prefs.toolsAsked) ToolConsentDialog(everyDay = true, onAnswer = model::answerToolUpdates)
     val pager = rememberPagerState { TABS.size }
     val tab = pager.currentPage
     val scope = rememberCoroutineScope()

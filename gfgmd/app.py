@@ -176,6 +176,7 @@ class _Startup:
             self._saved_files.changed.connect(library_ctrl.refresh)
             self._saved_files.changed.connect(queue_ctrl.files_changed)
             queue_ctrl.quitRequested.connect(self._quit_now)
+            tools_ctrl.changed.connect(lambda: queue_ctrl.wait_for_tools(tools_ctrl.coming()))
             tools_ctrl.toolsReady.connect(queue_ctrl.refresh_settings)
             tools_ctrl.toolsReady.connect(queue_ctrl.retry_after_tools)
             tools_ctrl.toolsReady.connect(blockers_ctrl.toolsReady)
@@ -517,6 +518,8 @@ def main() -> None:
     if ON_WINDOWS:
         os.environ.setdefault("QT_QPA_PLATFORM", "windows")
     os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
+    # Qt's own 15000 moves a list less the faster the wheel turns: 34 pixels a notch, where a slow one gives 71.
+    os.environ.setdefault("QT_QUICK_FLICKABLE_WHEEL_DECELERATION", "6000")
     prepare_app()
 
     app = QApplication(sys.argv)

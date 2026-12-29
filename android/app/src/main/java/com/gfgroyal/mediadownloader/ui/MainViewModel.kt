@@ -8,6 +8,7 @@ import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.gfgroyal.mediadownloader.BuildConfig
 import com.gfgroyal.mediadownloader.MediaDownloaderApp
 import com.gfgroyal.mediadownloader.app
 import com.gfgroyal.mediadownloader.browser.Offer
@@ -210,7 +211,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { graph.signIns.saved.collect(::goOnAfterSignIn) }
         graph.updateToolsIfDue()
         // The app's own update check, once a day, as the desktop's: Settings shows what it found.
-        if (System.currentTimeMillis() - prefs.value.appCheckedAt > MediaDownloaderApp.DAY_MILLIS) checkAppUpdate(quiet = true)
+        if (!BuildConfig.FDROID && prefs.value.appAutoCheck && System.currentTimeMillis() - prefs.value.appCheckedAt > MediaDownloaderApp.DAY_MILLIS) checkAppUpdate(quiet = true)
     }
 
     /** A download's Sign in was tapped: it is tried again once its site is signed in. */
@@ -793,6 +794,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 dnsTest.value = false
             }
         }
+    }
+
+    /** The answer to keeping yt-dlp up to date (F-Droid's build asks): a yes updates it now, and every day. */
+    fun answerToolUpdates(allowed: Boolean) {
+        graph.settings.update { it.copy(toolsAutoUpdate = allowed, toolsAsked = true) }
+        if (allowed) updateTools()
     }
 
     /** Update yt-dlp now (Settings > Download tools). */

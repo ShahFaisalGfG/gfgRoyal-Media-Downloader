@@ -261,6 +261,13 @@ def test_a_download_folder_that_cant_be_made_says_so(fake_ytdlp: list[str], tmp_
     assert result.failure.category.action == "choose_folder"
 
 
+def test_a_journal_that_cant_be_read_lists_nothing(tmp_path: Path) -> None:
+    """The drive was pulled out: the download ends with its own reason, not with this error."""
+    journal = tmp_path / "files.jsonl"
+    journal.mkdir()  # reading a folder as a file fails on every system
+    assert jobs.read_journal(journal) == []
+
+
 def test_a_summary_leaves_out_nothing_saved() -> None:
     from gfgmd.core.errors import CATEGORIES, Failure
     from gfgmd.core.jobs import JobResult

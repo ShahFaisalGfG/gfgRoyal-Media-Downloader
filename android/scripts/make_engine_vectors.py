@@ -149,6 +149,8 @@ def error_vectors() -> list[dict]:
               for message, signed_in, single, _ in params(test_errors, "test_private_content_asks_for_a_sign_in_when_signed_out")]
     cases += [{"text": "ERROR: [TikTok] 1: Unable to download webpage: curl: (35) BoringSSL SSL_connect: Connection "
                        "closed abruptly; please report this issue", "signed_in": True, "single": False},
+              {"text": "ERROR: [generic] feed: Error reading response: 67584 bytes read, 2 more expected; please report "
+                       "this issue", "signed_in": True, "single": False},
               {"text": "ERROR: [youtube] x: n challenge solving failed", "signed_in": True, "single": False}]
     for case in cases:
         failure = errors.classify(case["text"], "id1", signed_in=case["signed_in"], single=case["single"])
@@ -337,6 +339,10 @@ def analyze_vectors() -> list[dict]:
                       {"title": "no id"}, {"id": "c", "url": "https://soundcloud.com/band/world-on-fire-1"}]}, {}),
         ({"id": "harbour-1", "title": "Harbour walk (1)", "extractor": "html5", "formats": []}, {}),
         ({"_type": "playlist", "title": "Ch", "entries": [{"_type": "url", "id": "UC1", "ie_key": "YoutubeTab"}]}, {}),
+        ({"_type": "playlist", "title": "A podcast", "extractor_key": "Generic", "entries": [
+            {"_type": "url_transparent", "title": "Pilot",
+             "url": "https://pod.example/1.mp3#__youtubedl_smuggle=%7B%22force_videoid%22%3A+%22ep-1%22%7D"},
+            {"_type": "url_transparent", "title": "Second", "url": "https://pod.example/2.mp3"}]}, {}),
         ({"id": "v", "title": "V", "duration": 30, "live_status": "not_live", "uploader": "U", "artist": "A",
           "formats": [{"format_id": "137", "vcodec": "avc1", "acodec": "none", "width": 1920, "height": 1080, "filesize": 3000},
                       {"format_id": "136", "vcodec": "avc1", "acodec": "none", "width": 1280, "height": 720, "filesize_approx": 2000},

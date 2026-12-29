@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.util.Log
+import com.gfgroyal.mediadownloader.BuildConfig
 import com.gfgroyal.mediadownloader.core.SavePlace
 import com.gfgroyal.mediadownloader.core.listFolderOf
 import com.gfgroyal.mediadownloader.core.AUDIO_EXTENSIONS
@@ -157,6 +158,8 @@ class JobRunner(
         var fromDetails = options.items.isEmpty() && options.listUrls.isEmpty()
         // Whether the next try prefers streams in pieces to plain files: it changes when a try's server sent nothing at all.
         var pieces = false
+        // How often the file couldn't be finished. An MP4 can't hold every video (VP8, say), so a single one is then saved as an MKV, which can.
+        var unfinished = 0
         // How one video failed with the site's sign-in, while (and after) it was tried once without.
         var withSignIn: List<Failure> = emptyList()
         var signedOut = false
@@ -196,16 +199,18 @@ class JobRunner(
                 // video goes with the page's own session instead.
                 val checkout = if (details == null && !start.fromPage && !signedOut) signIns.checkout(start.url, dirs.work) else null
                 if (options.listUrls.isNotEmpty()) File(dirs.work, "urls.txt").writeText(urlArgs(options.listUrls, dirs.work.path).second)
-                val command = downloadCommand(canonicalUrl(source, start.url), source, options, ytdlp.tools, paths,
+                val asMkv = unfinished >= TRIES_AS_MP4 && options.kind == "video" && options.container == "mp4"
+                val saved = if (asMkv) options.copy(container = "mkv") else options
+                val command = downloadCommand(canonicalUrl(source, start.url), source, saved, ytdlp.tools, paths,
                     auth = checkout?.auth, skipIds = skipIds, marker = marker, quick = quick && checkout == null,
                     urls = options.listUrls, folder = if (options.listUrls.isEmpty()) "" else folderName(run.title.ifEmpty { "Mix" }),
                     details = details != null, pieces = pieces)
                 val (code, stalled) = try {
-                    if (refused != null) 0 to "" else runAttempt(command, details?.toString().orEmpty(), tracker, control, run, options, dirs)
+                    if (refused != null) 0 to "" else runAttempt(command, details?.toString().orEmpty(), tracker, control, run, saved, dirs)
                 } finally {
                     checkout?.let(signIns::checkin)
                 }
-                saveFiles(tracker, run, options, dirs)
+                saveFiles(tracker, run, saved, dirs)
 
                 when (control.reason) {
                     StopReason.CANCEL -> {
@@ -280,6 +285,7 @@ class JobRunner(
                     }
                     Policy.RETRY -> {
                         if (attempt >= MAX_ATTEMPTS) return finish(run.job, JobState.FAILED, headline.category.final, headline.category.action)
+                        if (headline.category.key == "postprocess" && run.job.itemCount <= 1 && ++unfinished == TRIES_AS_MP4) continue // at once: what is downloaded only goes into another kind of file
                         if (waitToRetry(attempt, headline, tracker, control, run)) {
                             return finish(run.job, if (control.reason == StopReason.CANCEL) JobState.CANCELLED else JobState.PAUSED, "",
                                 stage = if (control.reason == StopReason.CANCEL) "Cancelled" else "Paused")
@@ -412,6 +418,7 @@ class JobRunner(
     }
 
     private suspend fun updateTools(run: Progress): Boolean {
+        if (BuildConfig.FDROID && !settings.current.toolsAutoUpdate) return false // it needs a yes first (ui/ToolConsent.kt)
         run.job = run.job.copy(stage = "Updating the download tools")
         jobs.update(run.job)
         return try {
@@ -617,6 +624,8 @@ class JobRunner(
     companion object {
         private const val TAG = "JobRunner"
         const val MAX_ATTEMPTS = 5
+        /** This many tries go into an MP4 before the video is saved as an MKV. */
+        private const val TRIES_AS_MP4 = 2
         /** A job's source kind when it saves the audio of a video in the Library (its url is the video's). */
         const val EXTRACT = "extract"
         /** What the Library is told of a private download's file. */

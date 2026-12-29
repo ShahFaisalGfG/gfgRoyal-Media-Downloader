@@ -18,6 +18,10 @@ val abiCodes = mapOf("armeabi-v7a" to 1, "x86" to 2, "arm64-v8a" to 3, "x86_64" 
 // release builds stay unsigned and debug builds use the local debug key.
 val releaseKeystore: String? = System.getenv("GFGMD_ANDROID_KEYSTORE")
 
+// F-Droid's build (-Pgfgmd.fdroid=true, set in its recipe): F-Droid brings the app's updates, and yt-dlp is
+// updated only after the user said yes, as its inclusion policy asks.
+val fdroid = providers.gradleProperty("gfgmd.fdroid").getOrElse("false").toBoolean()
+
 android {
     namespace = "com.gfgroyal.mediadownloader"
     compileSdk = 36
@@ -30,6 +34,7 @@ android {
         versionCode = 1
         versionName = "1.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("boolean", "FDROID", fdroid.toString())
     }
 
     signingConfigs {
@@ -93,6 +98,7 @@ android {
     // expressions (ICU) and runtime differ from the PC's Java in ways only a device shows.
     sourceSets["androidTest"].java.srcDir("src/test/java")
     sourceSets["androidTest"].resources.srcDir("src/test/resources")
+    if (fdroid) sourceSets["release"].manifest.srcFile("src/fdroid/AndroidManifest.xml")
 }
 
 kotlin {

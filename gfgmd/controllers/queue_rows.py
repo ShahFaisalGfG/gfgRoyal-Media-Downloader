@@ -13,6 +13,7 @@ from typing import Any
 
 from gfgmd.core.naming import format_label
 from gfgmd.core.progress import PHASE_DOWNLOAD, PHASE_POST, PHASE_WAIT, Snapshot
+from gfgmd.core.sources import shown_address
 from gfgmd.core.store import PRIVATE_ORIGIN
 from gfgmd.services.thumbnails import saved_file
 from gfgmd.utils.format import (about_time, file_facts, format_bytes, format_duration, format_received, format_time_left,
@@ -198,6 +199,11 @@ def saved_picture(record: dict[str, Any]) -> str:
     return saved_file(str(record["filepath"]), str(record["kind"]), record["finished"])
 
 
+def untitled(url: str, reading: bool) -> str:
+    """What a download is called until its title is known: its link, so that one that failed can be told apart."""
+    return "Reading the link..." if reading else shown_address(url)
+
+
 def job_row(job: dict[str, Any], site_label: str, last_file: str, counts: dict[str, int], expanded: bool,
             noun_kind: str, record: dict[str, Any] | None = None) -> dict[str, Any]:
     """One download's row as stored (a running one gets its live values on top). A finished download
@@ -224,7 +230,7 @@ def job_row(job: dict[str, Any], site_label: str, last_file: str, counts: dict[s
         progress = finished / total if total else 0.0
     return {
         **BLANK,
-        "rowKey": job_key(job["id"]), "rowType": "job", "jobId": job["id"], "title": job["title"] or "Reading the link...",
+        "rowKey": job_key(job["id"]), "rowType": "job", "jobId": job["id"], "title": job["title"] or untitled(job["url"], state in ("queued", "running")),
         "url": job["url"], "site": site_label, "kind": kind_of(options),
         "thumbnail": picture,
         "jobState": state, "statusText": STATE_TEXT.get(state, ""), "progress": progress, "detail": detail,

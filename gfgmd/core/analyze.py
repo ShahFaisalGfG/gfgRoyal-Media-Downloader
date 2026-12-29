@@ -11,7 +11,7 @@ from typing import Any, Callable, Iterable
 from gfgmd.core.command import Auth, analyze_command, list_command, run_marker
 from gfgmd.core.errors import Failure, classify
 from gfgmd.core.options import DownloadOptions
-from gfgmd.core.progress import is_container, parse_line, pick_thumbnail, title_from_url
+from gfgmd.core.progress import entry_id, is_container, parse_line, pick_thumbnail, title_from_url
 from gfgmd.core.runner import run_to_completion
 from gfgmd.core.tools import ToolSet
 
@@ -162,13 +162,15 @@ def chapters_of(info: dict[str, Any]) -> list[Chapter]:
 
 
 def entry_from(entry: dict[str, Any], position: int) -> Entry | None:
-    """One listed video as an Entry (`position` is its place when yt-dlp doesn't number it); None without an ID."""
-    if not entry.get("id"):
+    """One listed video as an Entry (`position` is its place when yt-dlp doesn't number it); None when nothing
+    tells it from the others."""
+    known = entry_id(entry)
+    if not known:
         return None
     url = str(entry.get("url") or entry.get("webpage_url") or "")
     return Entry(
-        id=str(entry["id"]),
-        title=str(entry.get("title") or title_from_url(url) or entry["id"]),
+        id=known,
+        title=str(entry.get("title") or title_from_url(url) or known),
         index=int(entry.get("playlist_index") or position),
         duration=_number(entry.get("duration")),
         url=url,

@@ -382,6 +382,16 @@ def test_downloads_that_needed_the_tools_try_again_once_updated(qapp, queue, con
     assert notices and "trying again" in notices[-1]
 
 
+def test_downloads_wait_while_the_tools_are_fetched(qapp, queue, context):
+    """A link given on the first start waits for the tools instead of failing for want of them."""
+    queue.wait_for_tools(True)
+    queue.addLinks("https://fake.test/ok", "video")
+    assert states(context) == ["queued"]
+    assert queue.model.get(0)["statusText"] == "Waiting for the download tools"
+    queue.wait_for_tools(False)
+    assert wait_for(qapp, lambda: states(context) == ["done"])
+
+
 def test_quit_when_done_is_handed_to_the_app(qapp, queue):
     """Quit after the countdown asks the app to quit (past the window's close-to-tray), never the PC."""
     asked = []
@@ -1096,6 +1106,20 @@ def test_download_again_saves_a_picture_again(qapp, queue, context, tmp_path):
 
 def job_rows(queue) -> list[dict]:
     return [row for row in queue.model.rows() if row["rowType"] == "job"]
+
+
+def test_a_download_without_a_title_is_called_by_its_link_once_it_stops_reading(qapp, queue, context):
+    queue.pauseAll()
+    queue.addLinks("https://www.fake.test/gone.mp4", "video")
+    job = context.store.jobs()[0]
+    titles = {state: job_row({**job, "title": "", "state": state}, "", "", {}, False, "video")["title"]
+              for state in ("queued", "running", "failed", "paused", "retry_wait")}
+    assert titles == {"queued": "Reading the link...", "running": "Reading the link...", "failed": "fake.test/gone.mp4",
+                      "paused": "fake.test/gone.mp4", "retry_wait": "fake.test/gone.mp4"}
+    job = {**job, "title": "", "state": "running"}
+    assert "title" not in queue._live_values(job, Snapshot(), {}, [])
+    assert queue._live_values(job, Snapshot(phase=PHASE_DOWNLOAD), {}, [])["title"] == "fake.test/gone.mp4"
+    assert "title" not in queue._live_values({**job, "title": "Known"}, Snapshot(phase=PHASE_DOWNLOAD), {}, [])
 
 
 def test_downloads_show_what_is_happening_first(qapp, queue, context):

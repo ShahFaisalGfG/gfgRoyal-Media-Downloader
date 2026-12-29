@@ -2,6 +2,7 @@
 
 Usage (from the repository root, with one Android emulator running):
   .venv\\Scripts\\python.exe android\\scripts\\make_screenshots.py [--serial 127.0.0.1:16384]
+With --listing, only F-Droid's PNG copies in fastlane/ are written again.
 
 A copy of the app with its own ID (".demo") is built, installed, filled with made-up downloads and drawn
 pictures, photographed, and removed again, so nothing on the emulator is read or changed. Only the link
@@ -41,6 +42,9 @@ LINK = "https://video.blender.org/videos/watch/6402b77c-b61f-4a06-96ca-c8420a2be
 WIDTH = 540
 QUALITY = 88
 TABS = ("downloads", "browser", "library", "settings")
+# F-Droid's listing: its folder and its screenshots, in their order there.
+LISTING = ROOT / "fastlane" / "metadata" / "android" / "en-US" / "images" / "phoneScreenshots"
+LISTED = ("downloads", "sheet", "browser", "library", "player")
 MB = 1024 * 1024
 DATABASE_SECONDS = 40  # the longest the first start may take to make the database
 SETTLE_SECONDS = 4
@@ -222,12 +226,24 @@ def photograph(device: Device, out: Path, theme: str) -> None:
     shoot(device, out / f"sheet{suffix}.webp")
 
 
+def store_pictures(screenshots: Path) -> None:
+    """The listing's pictures for F-Droid, which reads PNG at the top of the repository: the light screenshots."""
+    LISTING.mkdir(parents=True, exist_ok=True)
+    for number, name in enumerate(LISTED, 1):
+        target = LISTING / f"{number}_{name}.png"
+        if not QImage(str(screenshots / f"{name}.webp")).save(str(target)):
+            raise SystemExit(f"{target} couldn't be written")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--serial", default="", help="the emulator's adb name, when more than one is connected")
     parser.add_argument("--out", type=Path, default=ANDROID / "screenshots", help="folder for the pictures")
     parser.add_argument("--no-build", action="store_true", help="use the demo app the last run built")
+    parser.add_argument("--listing", action="store_true", help="only write the listing's pictures from the screenshots in --out")
     args = parser.parse_args()
+    if args.listing:
+        return store_pictures(args.out)
     device = Device(args.serial)
     if not args.no_build:
         build()
@@ -244,6 +260,7 @@ def main() -> None:
                 photograph(device, args.out, theme)
     finally:
         device.run("uninstall", PACKAGE, check=False)
+    store_pictures(args.out)
 
 
 if __name__ == "__main__":

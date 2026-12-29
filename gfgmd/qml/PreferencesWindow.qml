@@ -1104,7 +1104,7 @@ AppWindow {
                     Card {
                         Layout.fillWidth: true
                         title: "Updates"
-                        description: updateController.canSelfUpdate ? "Only the app's name and version are sent to GitHub."
+                        description: updateController.canSelfUpdate ? "Nothing about you is sent to GitHub."
                             : "This copy can't update itself. It links to new versions."
 
                         SettingRow {
@@ -1254,6 +1254,7 @@ AppWindow {
 
     FolderDialog {
         id: folderDialog
+        currentFolder: appController.documentsFolder
         // The setting the chosen folder is saved to: the video, audio, or pictures folder.
         property string key: "downloads.folder"
         title: folderDialog.key === "downloads.audio_folder" ? "Choose the audio folder"
