@@ -89,6 +89,7 @@ v1.0.1 adds a Windows 11 look, a built-in browser, search, parts of videos and o
 - A connection cut off while a link was read was reported as a change of the site, with the advice to update the download tools.
 - Long lists barely moved when the mouse wheel was turned fast.
 - Windows for choosing files and folders opened in the app's own program folder. They now open in Documents.
+- Typing in a list of choices finds the entry that begins with the letters typed together, where each letter searched on its own before.
 
 ## Install
 

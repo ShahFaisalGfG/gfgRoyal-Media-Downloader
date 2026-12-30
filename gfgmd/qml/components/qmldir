@@ -75,6 +75,7 @@ Thumb 1.0 Thumb.qml
 TitleBar 1.0 TitleBar.qml
 Toast 1.0 Toast.qml
 ToolsCard 1.0 ToolsCard.qml
+TypeAhead 1.0 TypeAhead.qml
 UpdateButton 1.0 UpdateButton.qml
 UpdateNotice 1.0 UpdateNotice.qml
 VaultFiles 1.0 VaultFiles.qml
