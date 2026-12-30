@@ -77,7 +77,7 @@ ICONS = {
     "workflow": "text_bullet_list_ltr",
     "captions": "closed_caption",
 }
-# The rest of the icons in Media Downloader and gfgLock, drawn from these fonts on Linux only.
+# The rest of the icons in Media Downloader, gfgLock, and CC-Gen-Ultimate, drawn from these fonts on Linux only.
 LINUX_ICONS = {
     "add": "add",
     "remove": "subtract",
@@ -157,6 +157,7 @@ LINUX_ICONS = {
     "rename": "rename",
     "import": "arrow_import",
     "heartFilled": "heart",
+    "edit": "edit",
 }
 
 

@@ -30,8 +30,8 @@ from gfgmd.core.store import LibraryError, trouble_text
 from gfgmd.core.youtube import fetch as youtube_fetch
 from gfgmd.services import autostart
 from gfgmd.services.companion import cookies_from_extension
-from gfgmd.system import ON_WINDOWS, hold_app_marks, release_app_marks
-from gfgmd.system.desktop import prepare_app
+from gfgmd.system import ON_WINDOWS, hold_app_marks, release_app_marks, restore_environment
+from gfgmd.system.desktop import QuitSignals, prepare_app
 from gfgmd.ui.boot_thread import BootThread
 from gfgmd.ui.splash_screen import SplashScreen
 from gfgmd.ui.window_chrome import WindowChrome, mica_available
@@ -509,6 +509,7 @@ def _log_unexpected(kind: type[BaseException], error: BaseException, trace: Trac
 
 def main() -> None:
     """Start the app: hand a later launch (and its links) to the open window, or boot a new one."""
+    restore_environment()
     # Material, with the app's own tooltip (gfgmd/qml/GfgmdStyle); found through the engine's import path.
     QQuickStyle.setStyle("GfgmdStyle")
     # The players use Qt's FFmpeg backend (hardware decoding where the GPU allows); the bundle ships
@@ -555,8 +556,10 @@ def main() -> None:
     app.setQuitOnLastWindowClosed(False)
 
     startup = _Startup(app, instance, background, links)
+    ending = QuitSignals(app.quit)
     code = app.exec()
     startup.shutdown()
+    ending.close()
     library.release()
     startup.install_update()
     sys.exit(code)

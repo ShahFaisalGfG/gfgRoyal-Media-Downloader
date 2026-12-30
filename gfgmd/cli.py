@@ -46,6 +46,7 @@ from gfgmd.core.spotify import SpotifyExecutor
 from gfgmd.core.sources import Source, as_link, canonical_url, single_video, source_from_url, video_link
 from gfgmd.core.tools import (EXTRA_TOOLS, TOOL_NAMES, ToolSet, ToolsMissing, find_tools, managed_tools, read_manifest,
                               resolve_tools, tool_version)
+from gfgmd.system import restore_environment
 from gfgmd.utils import agent_skills
 from gfgmd.utils.format import (format_bytes, format_duration, format_received, format_time_left, format_views, format_wait,
                                 media_noun)
@@ -837,6 +838,7 @@ def _with_detail(message: str, error: Exception, verbose: bool) -> str:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the downloader and turn Ctrl+C into a stop that can be resumed."""
+    restore_environment()
     console_safe()
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] == ["skill"]:  # no link is ever the word "skill"
