@@ -87,6 +87,7 @@ v1.0.1 adds a Windows 11 look, a built-in browser, search, parts of videos and o
 - A podcast's episodes, and other lists that name no IDs, didn't show in Download options, so they couldn't be picked.
 - A download whose title never arrived kept saying "Reading the link" after it had failed. It is now called by its link.
 - A connection cut off while a link was read was reported as a change of the site, with the advice to update the download tools.
+- Uninstalling a copy that had been updated left an empty folder behind.
 - Long lists barely moved when the mouse wheel was turned fast.
 - Windows for choosing files and folders opened in the app's own program folder. They now open in Documents.
 - Typing in a list of choices finds the entry that begins with the letters typed together, where each letter searched on its own before.
