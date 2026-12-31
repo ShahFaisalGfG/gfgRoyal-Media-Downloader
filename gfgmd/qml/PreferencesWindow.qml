@@ -298,7 +298,7 @@ AppWindow {
                             hint: prefsController.downloadFolder
                             RowLayout {
                                 spacing: Theme.spaceSm
-                                AppButton { text: "Change"; iconName: "folder"; onClicked: { folderDialog.key = "downloads.folder"; folderDialog.open() } }
+                                AppButton { text: "Change"; iconName: "folder"; onClicked: folderDialog.choose("downloads.folder", prefsController.downloadFolder) }
                                 AppButton { kind: "ghost"; iconName: "folderOpen"; toolTipText: "Open the video folder"; onClicked: appController.openPath(prefsController.downloadFolder) }
                             }
                         }
@@ -307,7 +307,7 @@ AppWindow {
                             hint: prefsController.audioFolder
                             RowLayout {
                                 spacing: Theme.spaceSm
-                                AppButton { text: "Change"; iconName: "folder"; onClicked: { folderDialog.key = "downloads.audio_folder"; folderDialog.open() } }
+                                AppButton { text: "Change"; iconName: "folder"; onClicked: folderDialog.choose("downloads.audio_folder", prefsController.audioFolder) }
                                 AppButton { kind: "ghost"; iconName: "folderOpen"; toolTipText: "Open the audio folder"; onClicked: appController.openPath(prefsController.audioFolder) }
                             }
                         }
@@ -316,7 +316,7 @@ AppWindow {
                             hint: prefsController.photoFolder
                             RowLayout {
                                 spacing: Theme.spaceSm
-                                AppButton { text: "Change"; iconName: "folder"; onClicked: { folderDialog.key = "downloads.photo_folder"; folderDialog.open() } }
+                                AppButton { text: "Change"; iconName: "folder"; onClicked: folderDialog.choose("downloads.photo_folder", prefsController.photoFolder) }
                                 AppButton { kind: "ghost"; iconName: "folderOpen"; toolTipText: "Open the pictures folder"; onClicked: appController.openPath(prefsController.photoFolder) }
                             }
                         }
@@ -1254,9 +1254,15 @@ AppWindow {
 
     FolderDialog {
         id: folderDialog
-        currentFolder: appController.documentsFolder
         // The setting the chosen folder is saved to: the video, audio, or pictures folder.
         property string key: "downloads.folder"
+
+        function choose(setting, folder) {
+            folderDialog.key = setting
+            folderDialog.currentFolder = appController.pickerFolder(folder)
+            folderDialog.open()
+        }
+
         title: folderDialog.key === "downloads.audio_folder" ? "Choose the audio folder"
              : folderDialog.key === "downloads.photo_folder" ? "Choose the pictures folder" : "Choose the video folder"
         onAccepted: {

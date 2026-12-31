@@ -24,7 +24,7 @@ $OtherSystem = @(
     "gfgmd.services.autostart_linux", "gfgmd.services.browsers_linux", "gfgmd.services.gfglock_linux",
     "gfgmd.services.page_blocker", "gfgmd.services.page_place_linux", "gfgmd.services.update_linux",
     "gfgmd.services.webengine", "gfgmd.system.channel_linux", "gfgmd.system.desktop_linux", "gfgmd.system.linux",
-    "gfgmd.system.notices_linux"
+    "gfgmd.system.dialogs_linux", "gfgmd.system.notices_linux"
 )
 
 function Get-OtherSystemArgs {

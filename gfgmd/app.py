@@ -31,7 +31,7 @@ from gfgmd.core.youtube import fetch as youtube_fetch
 from gfgmd.services import autostart
 from gfgmd.services.companion import cookies_from_extension
 from gfgmd.system import ON_WINDOWS, hold_app_marks, release_app_marks, restore_environment
-from gfgmd.system.desktop import QuitSignals, prepare_app
+from gfgmd.system.desktop import QuitSignals, dialog_arguments, prepare_app
 from gfgmd.ui.boot_thread import BootThread
 from gfgmd.ui.splash_screen import SplashScreen
 from gfgmd.ui.window_chrome import WindowChrome, mica_available
@@ -528,7 +528,7 @@ def main() -> None:
     os.environ.setdefault("QT_QUICK_FLICKABLE_WHEEL_DECELERATION", "6000")
     prepare_app()
 
-    app = QApplication(sys.argv)
+    app = QApplication(sys.argv + dialog_arguments())
     app.setStyle("Fusion")
     app.setApplicationName(AppInfo.APP_NAME)
     app.setApplicationVersion(AppInfo.APP_VERSION)

@@ -92,7 +92,7 @@ class AppController(QObject):
     @Property(QUrl, constant=True)
     def documentsFolder(self) -> QUrl:
         """Where the file and folder pickers begin, in place of the app's own folder."""
-        return QUrl.fromLocalFile(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation))
+        return self.pickerFolder("")
 
     @Property(str, constant=True)
     def fileManager(self) -> str:
@@ -215,6 +215,14 @@ class AppController(QObject):
         except ValueError:
             return False
         return True
+
+    @Slot(str, result=QUrl)
+    def pickerFolder(self, folder: str) -> QUrl:
+        """Where the picker for this folder begins: in it, or in the nearest one above that is there."""
+        while folder and not os.path.isdir(folder):
+            above = os.path.dirname(folder)
+            folder = above if above != folder else ""
+        return QUrl.fromLocalFile(folder or QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation))
 
     @Slot(str, result=str)
     def localPath(self, url: str) -> str:

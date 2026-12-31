@@ -485,6 +485,9 @@ Item {
                             else if (action === "choose_folder") {
                                 folderDialog.jobId = jobId
                                 folderDialog.kind = jobRow.kind
+                                folderDialog.currentFolder = appController.pickerFolder(
+                                    jobRow.kind === "audio" ? prefsController.audioFolder
+                                    : jobRow.kind === "photo" ? prefsController.photoFolder : prefsController.downloadFolder)
                                 folderDialog.open()
                             }
                             else {
@@ -836,7 +839,6 @@ Item {
     // Preferences), and the download goes on there.
     FolderDialog {
         id: folderDialog
-        currentFolder: appController.documentsFolder
         property int jobId: -1
         // The download's kind: its folder preference is the video, audio, or pictures folder.
         property string kind: "video"

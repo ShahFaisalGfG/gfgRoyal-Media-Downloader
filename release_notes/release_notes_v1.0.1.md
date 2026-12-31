@@ -43,6 +43,7 @@ v1.0.1 adds a Windows 11 look, a built-in browser, search, parts of videos and o
 - **Two packages:** an AppImage that runs on distributions from 2022 or later and updates itself, and a `.deb` for Ubuntu, Debian, and Linux Mint, with a menu entry and the `gfgmd` command.
 - **The whole app:** the Browser with ads and trackers blocked and Incognito, the download tools fetched by themselves, the players, the Library, subscriptions, gfgLock vaults, and the companion extension.
 - **In the Browser there, H.264, HEVC, and AAC don't play inside pages**, as its engine comes without them. VP9, AV1, and Opus do, and a video that doesn't play in a page can still be downloaded. On Ubuntu 23.10 and later the Browser needs the `.deb`.
+- **It feels at home:** notifications and file dialogs are your desktop's own, on KDE Plasma, GNOME, and others.
 - [gfgRoyal Media Downloader on Linux](https://github.com/ShahFaisalGfG/gfgRoyal-Media-Downloader/blob/main/docs/linux.md) covers installing, updating, and where things are.
 
 ## A polished look
@@ -89,7 +90,7 @@ v1.0.1 adds a Windows 11 look, a built-in browser, search, parts of videos and o
 - A connection cut off while a link was read was reported as a change of the site, with the advice to update the download tools.
 - Uninstalling a copy that had been updated left an empty folder behind.
 - Long lists barely moved when the mouse wheel was turned fast.
-- Windows for choosing files and folders opened in the app's own program folder. They now open in Documents.
+- Windows for choosing files and folders opened in the app's own program folder. They now open in Documents, and for a download folder at the one in use.
 - Typing in a list of choices finds the entry that begins with the letters typed together, where each letter searched on its own before.
 
 ## Install

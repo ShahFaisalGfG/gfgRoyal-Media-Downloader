@@ -7,6 +7,7 @@
 #   system_theme()         "light" or "dark"
 #   animations_on()        False when the user turned animations off
 #   caps_lock_on()
+#   dialog_arguments()     what the app object needs on Linux to open the desktop's own file dialogs
 #   keep_awake(on)         no sleep while downloads run (the screen may still turn off)
 #   perform_power(action)  sleep, hibernate, or shut the PC down; OSError when that isn't allowed
 #   desktop_notices(parent)  the desktop's own notifications; None on Windows, where the app shows its card
@@ -26,13 +27,17 @@ from gfgmd.utils.helpers import resource_path
 if sys.platform == "win32":
     from gfgmd.system.desktop_windows import (QuitSignals, animations_on, caps_lock_on, keep_awake, open_path,
                                               perform_power, prepare_app, print_file, show_in_folder, system_theme)
+
+    def dialog_arguments() -> list[str]:
+        return []
 else:
     from gfgmd.system.desktop_linux import (QuitSignals, animations_on, caps_lock_on, keep_awake, open_path,
                                             perform_power, prepare_app, print_file, show_in_folder, system_theme)
+    from gfgmd.system.dialogs_linux import dialog_arguments
     from gfgmd.system.notices_linux import DesktopNotices
 
-__all__ = ["QuitSignals", "animations_on", "caps_lock_on", "desktop_notices", "keep_awake", "open_path", "perform_power",
-           "prepare_app", "print_file", "show_in_folder", "system_theme"]
+__all__ = ["QuitSignals", "animations_on", "caps_lock_on", "desktop_notices", "dialog_arguments", "keep_awake",
+           "open_path", "perform_power", "prepare_app", "print_file", "show_in_folder", "system_theme"]
 
 
 def desktop_notices(parent: QObject) -> Any:

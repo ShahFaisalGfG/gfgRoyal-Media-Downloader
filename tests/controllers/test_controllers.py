@@ -403,6 +403,15 @@ def test_several_links_share_one_set_of_choices(qapp, context, paused_queue):
     controller.shutdown()
 
 
+def test_a_folder_is_chosen_from_the_one_in_use(qapp, tmp_path):
+    from PySide6.QtCore import QUrl
+    from gfgmd.controllers.app_ctrl import AppController
+    app = AppController()
+    assert app.pickerFolder(str(tmp_path)) == QUrl.fromLocalFile(str(tmp_path))
+    assert app.pickerFolder(str(tmp_path / "not made" / "yet")) == QUrl.fromLocalFile(str(tmp_path))
+    assert app.pickerFolder("") == app.documentsFolder
+
+
 def test_the_link_box_knows_a_link_by_its_form(qapp):
     """The Download button inside the link box shows for these; nothing is fetched to decide."""
     from gfgmd.controllers.app_ctrl import AppController
