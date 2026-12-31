@@ -170,6 +170,9 @@ Filename: "{#RepoUrl}"; Description: "View README on GitHub"; Flags: shellexec n
 [UninstallDelete]
 ; What v1.0.0's Setup wrote for the browser extension.
 Type: files; Name: "{app}\com.gfgroyal.mediadownloader.json"
+; A folder an update found already there: its uninstall log doesn't list it, and with it the
+; install folder would stay behind, empty.
+Type: dirifempty; Name: "{app}\icons"
 
 #include "update_support.iss"
 

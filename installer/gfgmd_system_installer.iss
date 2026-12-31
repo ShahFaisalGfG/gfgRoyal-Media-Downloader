@@ -73,6 +73,8 @@ procedure KeepUserData();
 begin
   if MoveItem(RoamingDir() + '\settings.json', KeptDir(RoamingDir()) + '\settings.json') then
     UserDataMoved := True;
+  if MoveItem(RoamingDir() + '\updates.json', KeptDir(RoamingDir()) + '\updates.json') then
+    UserDataMoved := True;
   if MoveItem(RoamingDir() + '\logs', KeptDir(RoamingDir()) + '\logs') then
     UserDataMoved := True;
   if MoveItem(LocalDir(), KeptDir(LocalDir())) then
@@ -85,6 +87,7 @@ begin
   if not UserDataMoved then
     Exit;
   MoveItem(KeptDir(RoamingDir()) + '\settings.json', RoamingDir() + '\settings.json');
+  MoveItem(KeptDir(RoamingDir()) + '\updates.json', RoamingDir() + '\updates.json');
   MoveItem(KeptDir(RoamingDir()) + '\logs', RoamingDir() + '\logs');
   RemoveDir(KeptDir(RoamingDir()));
   MoveItem(KeptDir(LocalDir()), LocalDir());
