@@ -60,6 +60,7 @@ class AppController(QObject):
         self._theme = desktop.system_theme() if raw == "system" else raw
         self._preview = ""
         self._animations = desktop.animations_on()
+        self._desktop_notices = desktop.desktop_notices(self)
 
     # ── Properties ──────────────────────────────────────────────────────────
 
@@ -72,6 +73,11 @@ class AppController(QObject):
     def animations(self) -> bool:
         """False while the user has turned the system's animations off (Theme.motion follows it)."""
         return self._animations
+
+    @Property(QObject, constant=True)
+    def desktopNotices(self) -> QObject | None:
+        """The desktop's own notifications, which NotificationCard.qml uses on Linux; None on Windows."""
+        return self._desktop_notices
 
     @Property(bool, constant=True)
     def onWindows(self) -> bool:

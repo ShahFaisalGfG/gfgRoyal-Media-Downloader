@@ -9,12 +9,19 @@
 #   caps_lock_on()
 #   keep_awake(on)         no sleep while downloads run (the screen may still turn off)
 #   perform_power(action)  sleep, hibernate, or shut the PC down; OSError when that isn't allowed
+#   desktop_notices(parent)  the desktop's own notifications; None on Windows, where the app shows its card
 #   QuitSignals(quit)      closes the app the usual way when the system asks it to end
 # Unlike the rest of the package, these may use Qt: only the window needs them.
 
 from __future__ import annotations
 
 import sys
+from typing import Any
+
+from PySide6.QtCore import QCoreApplication, QObject
+
+from gfgmd.config.defaults import AppInfo
+from gfgmd.utils.helpers import resource_path
 
 if sys.platform == "win32":
     from gfgmd.system.desktop_windows import (QuitSignals, animations_on, caps_lock_on, keep_awake, open_path,
@@ -22,6 +29,18 @@ if sys.platform == "win32":
 else:
     from gfgmd.system.desktop_linux import (QuitSignals, animations_on, caps_lock_on, keep_awake, open_path,
                                             perform_power, prepare_app, print_file, show_in_folder, system_theme)
+    from gfgmd.system.notices_linux import DesktopNotices
 
-__all__ = ["QuitSignals", "animations_on", "caps_lock_on", "keep_awake", "open_path", "perform_power",
+__all__ = ["QuitSignals", "animations_on", "caps_lock_on", "desktop_notices", "keep_awake", "open_path", "perform_power",
            "prepare_app", "print_file", "show_in_folder", "system_theme"]
+
+
+def desktop_notices(parent: QObject) -> Any:
+    if sys.platform == "win32":
+        return None
+    notices = DesktopNotices(AppInfo.APP_NAME, "gfgmd",
+                             resource_path("gfgmd/assets/icons/Square44x44Logo.targetsize-256.png"), parent)
+    app = QCoreApplication.instance()
+    if app is not None:
+        app.aboutToQuit.connect(notices.stop)
+    return notices

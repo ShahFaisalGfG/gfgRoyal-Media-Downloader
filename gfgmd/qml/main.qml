@@ -504,7 +504,7 @@ AppWindow {
             vaultNotice.show(name + " locks in " + when, "It hasn't been used for a while.", extendText, "Lock now")
         }
         function onChanged() {
-            if (vaultNotice.visible && !vaultController.vaults.some(v => v.vaultId === vaultNotice.vaultId && v.open))
+            if (vaultNotice.showing && !vaultController.vaults.some(v => v.vaultId === vaultNotice.vaultId && v.open))
                 vaultNotice.dismiss()
         }
     }
